@@ -34,6 +34,12 @@ import 'trust_level_requirements_page.dart';
 
 import 'package:m3e_ui/m3e_ui.dart';
 
+import '../models/stored_account.dart';
+import '../providers/account_providers.dart';
+import '../services/account/account_manager_service.dart';
+import '../widgets/account/account_flow_helper.dart';
+import '../widgets/account/account_switcher_sheet.dart';
+import 'account_management_page.dart';
 import '../widgets/common/loading_dialog.dart';
 import '../widgets/common/notification_icon_button.dart';
 import '../widgets/common/flair_badge.dart';
@@ -258,6 +264,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Future<void> _logout() async {
+    final activeAccount = AccountManagerService.instance.activeAccount;
+    if (activeAccount != null) {
+      await AccountFlowHelper.confirmAndRemoveAccount(context, activeAccount);
+      return;
+    }
+
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -454,43 +466,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               )
             : null,
         centerTitle: false,
-        actions: isLoggedIn
-            ? [
-                // 状态指示（固定占位，避免后方图标闪烁）
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: _isRefreshing
-                      ? const SizedBox(
-                          key: ValueKey('refreshing'),
-                          width: 48,
-                          height: 48,
-                          child: Center(child: LoadingSpinner(size: 18)),
-                        )
-                      : isOffline
-                      ? SizedBox(
-                          key: const ValueKey('offline'),
-                          width: 48,
-                          height: 48,
-                          child: Icon(
-                            Symbols.cloud_off_rounded,
-                            color: theme.colorScheme.outline,
-                          ),
-                        )
-                      : const SizedBox(key: ValueKey('idle'), width: 0),
-                ),
-                IconButton(
-                  icon: const Icon(Symbols.manage_accounts_rounded),
-                  tooltip: context.l10n.profile_editProfile,
-                  onPressed: _openProfileEdit,
-                ),
-                // 侧栏模式下通知角标已在侧栏头像上显示
-                if (!Responsive.showNavigationRail(context))
-                  const Padding(
-                    padding: EdgeInsets.only(right: 8.0),
-                    child: NotificationIconButton(),
-                  ),
-              ]
-            : null,
+        actions: _buildAppBarActions(theme, isLoggedIn, isOffline),
       ),
       // 「我的」页是**导航枢纽**:所有入口(话题/设置/资料…)一律开
       // 新页面,不做右栏平行视界(曾接过 panes 宿主,用户拍板退役:
@@ -510,6 +486,73 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return scaffold;
   }
 
+  List<Widget>? _buildAppBarActions(
+    ThemeData theme,
+    bool isLoggedIn,
+    bool isOffline,
+  ) {
+    final accountState = ref.watch(accountStateProvider);
+    final hasStoredAccounts = accountState.accounts.isNotEmpty;
+    if (!isLoggedIn && !hasStoredAccounts) return null;
+
+    final switchButton = IconButton(
+      key: const ValueKey('profile-switch-account-btn'),
+      icon: Badge(
+        smallSize: 8,
+        isLabelVisible: accountState.hasExpiredAccounts,
+        child: const Icon(Symbols.switch_account_rounded),
+      ),
+      tooltip: context.l10n.account_switchTitle,
+      onPressed: () => AccountSwitcherSheet.show(context),
+    );
+
+    if (!isLoggedIn) {
+      return [
+        Padding(
+          padding: const EdgeInsets.only(right: 8.0),
+          child: switchButton,
+        ),
+      ];
+    }
+
+    return [
+      // 状态指示（固定占位，避免后方图标闪烁）
+      AnimatedSwitcher(
+        duration: const Duration(milliseconds: 200),
+        child: _isRefreshing
+            ? const SizedBox(
+                key: ValueKey('refreshing'),
+                width: 48,
+                height: 48,
+                child: Center(child: LoadingSpinner(size: 18)),
+              )
+            : isOffline
+            ? SizedBox(
+                key: const ValueKey('offline'),
+                width: 48,
+                height: 48,
+                child: Icon(
+                  Symbols.cloud_off_rounded,
+                  color: theme.colorScheme.outline,
+                ),
+              )
+            : const SizedBox(key: ValueKey('idle'), width: 0),
+      ),
+      switchButton,
+      IconButton(
+        icon: const Icon(Symbols.manage_accounts_rounded),
+        tooltip: context.l10n.profile_editProfile,
+        onPressed: _openProfileEdit,
+      ),
+      // 侧栏模式下通知角标已在侧栏头像上显示
+      if (!Responsive.showNavigationRail(context))
+        const Padding(
+          padding: EdgeInsets.only(right: 8.0),
+          child: NotificationIconButton(),
+        ),
+    ];
+  }
+
   /// 手机端：保持原有单列布局
   Widget _buildMobileBody(ThemeData theme) {
     final userState = ref.watch(currentUserProvider);
@@ -518,6 +561,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     final isLoadingInitial = userState.isLoading && !userState.hasValue;
     final hasError = userState.hasError && !userState.hasValue;
     final errorMessage = userState.error?.toString() ?? '';
+    final storedAccounts = isLoggedIn
+        ? const <StoredAccount>[]
+        : ref.watch(storedAccountsProvider);
 
     return DesktopRefreshIndicator(
       refreshNotifier: masterRefreshNotifier,
@@ -548,6 +594,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           else if (isLoggedIn)
             _buildStatsCardWithGuide(),
 
+          if (!isLoggedIn && storedAccounts.isNotEmpty) ...[
+            _buildSavedAccountsQuickCard(theme, storedAccounts),
+            const SizedBox(height: 20),
+          ],
+
           _buildBalanceCards(),
 
           if (isLoggedIn) ...[
@@ -576,6 +627,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     final isLoadingInitial = userState.isLoading && !userState.hasValue;
     final hasError = userState.hasError && !userState.hasValue;
     final errorMessage = userState.error?.toString() ?? '';
+    final storedAccounts = isLoggedIn
+        ? const <StoredAccount>[]
+        : ref.watch(storedAccountsProvider);
 
     return Column(
       children: [
@@ -598,6 +652,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                   _buildError(theme, errorMessage)
                 else if (isLoggedIn)
                   _buildStatsCardWithGuide(),
+
+                if (!isLoggedIn && storedAccounts.isNotEmpty) ...[
+                  _buildSavedAccountsQuickCard(theme, storedAccounts),
+                  const SizedBox(height: 20),
+                ],
 
                 _buildBalanceCards(),
 
@@ -961,6 +1020,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
   Widget _buildSystemAndToolsCard(ThemeData theme) {
     final browserTabs = ref.watch(browserTabsProvider);
+    final accountCount = ref.watch(
+      accountStateProvider.select((s) => s.accounts.length),
+    );
     final activeDownloads = ref.watch(
       downloadProvider.select(
         (items) => items
@@ -1032,12 +1094,149 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
+          icon: Symbols.switch_account_rounded,
+          iconColor: context.appColors.indigo,
+          title: context.l10n.account_manageTitle,
+          status: accountCount > 1 ? '$accountCount' : null,
+          onTap: () => Navigator.push(
+            context,
+            InteractionPageRoute(
+              builder: (_) => const AccountManagementPage(),
+            ),
+          ),
+        ),
+        _buildOptionTile(
           icon: Symbols.settings_rounded,
           iconColor: context.appColors.blueGrey,
           title: context.l10n.profile_settings,
           // 导航枢纽语义:开新页面(本页无 EmbeddedStackScope,
           // openSettings 自然走全屏 push,与其他入口一致)。
           onTap: () => EmbeddedStackScope.openSettings(context),
+        ),
+      ],
+    );
+  }
+
+  /// 当前处于未登录态（如某账号被动过期后）且本机仍有已保存账号时，提供一键切回或重登入口。
+  Widget _buildSavedAccountsQuickCard(
+    ThemeData theme,
+    List<StoredAccount> accounts,
+  ) {
+    final scheme = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.l10n.account_savedAccountsTitle,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      context.l10n.account_savedAccountsReloginHint,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  InteractionPageRoute(
+                    builder: (_) => const AccountManagementPage(),
+                  ),
+                ),
+                child: Text(context.l10n.account_manageAction),
+              ),
+            ],
+          ),
+        ),
+        SegmentedCardGroup(
+          children: [
+            for (final account in accounts)
+              InkWell(
+                onTap: () =>
+                    AccountFlowHelper.switchOrReloginAccount(context, account),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      SmartAvatar(
+                        imageUrl: account.getAvatarUrl(size: 80).isNotEmpty
+                            ? account.getAvatarUrl(size: 80)
+                            : null,
+                        radius: 19,
+                        fallbackText: account.displayName,
+                        backgroundColor: scheme.surfaceContainerHighest,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              account.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              '@${account.username}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (account.sessionExpired)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: scheme.errorContainer,
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes.borderRadius(6),
+                            ),
+                          ),
+                          child: Text(
+                            context.l10n.account_expiredBadge,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onErrorContainer,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        )
+                      else
+                        Icon(
+                          Symbols.login_rounded,
+                          size: 20,
+                          color: context.emphasis.accent,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
       ],
     );

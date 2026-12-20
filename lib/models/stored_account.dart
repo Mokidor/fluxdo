@@ -1,4 +1,6 @@
+import '../utils/avatar_url.dart';
 import '../utils/time_utils.dart';
+import '../utils/url_helper.dart';
 import 'user.dart';
 
 /// 本地已保存的账号元数据（不含敏感凭证与会话 Cookie）。
@@ -56,6 +58,15 @@ class StoredAccount {
     final trimmed = name?.trim();
     if (trimmed != null && trimmed.isNotEmpty) return trimmed;
     return username;
+  }
+
+  String getAvatarUrl({int size = 120}) {
+    if (animatedAvatar != null && animatedAvatar!.isNotEmpty) {
+      return UrlHelper.resolveUrlWithCdn(animatedAvatar!);
+    }
+    if (avatarTemplate == null || avatarTemplate!.isEmpty) return '';
+    final template = AvatarUrl.resolve(avatarTemplate!, size: size);
+    return UrlHelper.resolveUrlWithCdn(template);
   }
 
   bool get hasProvisionalKey => accountKey.startsWith('uname:');

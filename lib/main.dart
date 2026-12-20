@@ -35,6 +35,7 @@ import 'services/crash_context_reporter.dart';
 import 'providers/app_state_refresher.dart';
 import 'services/highlighter_service.dart';
 import 'services/launch_splash_handoff.dart';
+import 'widgets/account/account_switcher_sheet.dart';
 import 'widgets/common/notification_icon_button.dart';
 import 'widgets/common/app_glass_settings.dart';
 
@@ -1327,7 +1328,7 @@ class MainPage extends ConsumerStatefulWidget {
   ConsumerState<MainPage> createState() => _MainPageState();
 }
 
-enum _AuthErrorDialogAction { confirm, clearData }
+enum _AuthErrorDialogAction { confirm, clearData, switchAccount }
 
 class _MainPageState extends ConsumerState<MainPage>
     with WidgetsBindingObserver {
@@ -2004,6 +2005,9 @@ class _MainPageState extends ConsumerState<MainPage>
     final advice = AuthIssueNoticeService.instance
         .consumeLatestPassiveLogoutAdvice();
     final content = _buildAuthErrorDialogMessage(message, advice);
+    final hasOtherValidAccount = AccountManagerService.instance.accounts.any(
+      (a) => !a.sessionExpired,
+    );
 
     final action = await showAppDialog<_AuthErrorDialogAction>(
       context: context,
@@ -2017,6 +2021,12 @@ class _MainPageState extends ConsumerState<MainPage>
               onPressed: () =>
                   Navigator.pop(context, _AuthErrorDialogAction.clearData),
               child: Text(S.current.auth_clearDataAction),
+            ),
+          if (hasOtherValidAccount)
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(context, _AuthErrorDialogAction.switchAccount),
+              child: Text(S.current.auth_switchOtherAccountAction),
             ),
           FilledButton(
             onPressed: () =>
@@ -2041,6 +2051,8 @@ class _MainPageState extends ConsumerState<MainPage>
       await Navigator.of(
         context,
       ).push(InteractionPageRoute(builder: (_) => const DataManagementPage()));
+    } else if (mounted && action == _AuthErrorDialogAction.switchAccount) {
+      await AccountSwitcherSheet.show(context);
     }
   }
 
@@ -2138,6 +2150,9 @@ class _MainPageState extends ConsumerState<MainPage>
               // 同一 IconData 用 fill:1 表达选中态，避免不同字形错位
               : Icon(e.selectedIconData, fill: 1),
           label: e.label(context),
+          onLongPress: e.id == NavEntryIds.profile
+              ? () => AccountSwitcherSheet.show(context)
+              : null,
         ),
     ];
 

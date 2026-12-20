@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:window_manager/legacy.dart';
@@ -20,6 +21,7 @@ class AdaptiveDestination {
     required this.icon,
     required this.selectedIcon,
     required this.label,
+    this.onLongPress,
   });
 
   /// 稳定 id（home / profile / notifications / ...），用于 NavActionBus 定向派发
@@ -28,6 +30,7 @@ class AdaptiveDestination {
   final Widget icon;
   final Widget selectedIcon;
   final String label;
+  final VoidCallback? onLongPress;
 }
 
 /// 侧边导航栏组件 (平板/桌面)
@@ -107,6 +110,12 @@ class AdaptiveNavigationRail extends StatelessWidget {
                 extended: extended,
                 colorScheme: colorScheme,
                 onTap: () => onDestinationSelected(index),
+                onLongPress: dest.onLongPress == null
+                    ? null
+                    : () {
+                        HapticFeedback.mediumImpact();
+                        dest.onLongPress!();
+                      },
               );
             }),
             if (categoryShortcuts != null)
@@ -139,6 +148,12 @@ class AdaptiveNavigationRail extends StatelessWidget {
                 extended: extended,
                 colorScheme: colorScheme,
                 onTap: () => onDestinationSelected(index),
+                onLongPress: dest.onLongPress == null
+                    ? null
+                    : () {
+                        HapticFeedback.mediumImpact();
+                        dest.onLongPress!();
+                      },
               );
             }),
             // 底部导航项
@@ -159,6 +174,12 @@ class AdaptiveNavigationRail extends StatelessWidget {
                 extended: extended,
                 colorScheme: colorScheme,
                 onTap: () => onDestinationSelected(index),
+                onLongPress: dest.onLongPress == null
+                    ? null
+                    : () {
+                        HapticFeedback.mediumImpact();
+                        dest.onLongPress!();
+                      },
               );
             }),
             const SizedBox(height: 16),
@@ -188,6 +209,7 @@ class _NavigationRailItem extends StatelessWidget {
     required this.extended,
     required this.colorScheme,
     required this.onTap,
+    this.onLongPress,
   });
 
   final Widget icon;
@@ -196,6 +218,7 @@ class _NavigationRailItem extends StatelessWidget {
   final bool extended;
   final ColorScheme colorScheme;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -220,6 +243,7 @@ class _NavigationRailItem extends StatelessWidget {
               borderRadius: context.shapes.borderRadius(16),
             ),
             onTap: onTap,
+            onLongPress: onLongPress,
             child: SizedBox(
               height: 56,
               child: extended
@@ -408,13 +432,23 @@ class _AdaptiveBottomNavigationState
           ? NavigationDestinationLabelBehavior.alwaysHide
           : null,
       destinations: widget.destinations.map((d) {
-        return NavigationDestination(
+        final destination = NavigationDestination(
           icon: d.icon,
           selectedIcon: _ActiveDestinationIcon(
             dest: d,
             defaultIcon: d.selectedIcon,
           ),
           label: d.label,
+        );
+        if (d.onLongPress == null) return destination;
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onLongPress: () {
+            _cancelPendingSingleTap();
+            HapticFeedback.mediumImpact();
+            d.onLongPress!();
+          },
+          child: destination,
         );
       }).toList(),
     );
@@ -806,6 +840,13 @@ class _CapsuleNavBarState extends State<_CapsuleNavBar>
                             selected: i == widget.selectedIndex,
                             labelless: widget.labelless,
                             onTap: () => widget.onDestinationSelected(i),
+                            onLongPress:
+                                widget.destinations[i].onLongPress == null
+                                ? null
+                                : () {
+                                    HapticFeedback.mediumImpact();
+                                    widget.destinations[i].onLongPress!();
+                                  },
                           ),
                         ),
                     ],
@@ -831,12 +872,14 @@ class _CapsuleNavItem extends StatelessWidget {
     required this.selected,
     required this.labelless,
     required this.onTap,
+    this.onLongPress,
   });
 
   final AdaptiveDestination dest;
   final bool selected;
   final bool labelless;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -865,6 +908,7 @@ class _CapsuleNavItem extends StatelessWidget {
             borderRadius: BorderRadius.all(context.shapes.radius(9999)),
           ),
           onTap: onTap,
+          onLongPress: onLongPress,
           child: labelless
               // 无字态：图标在条目内居中
               ? Center(child: icon)

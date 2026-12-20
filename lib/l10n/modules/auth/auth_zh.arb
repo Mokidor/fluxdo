@@ -107,5 +107,66 @@
         "type": "String"
       }
     }
-  }
+  },
+  "account_switchTitle": "切换账号",
+  "account_manageTitle": "账号管理",
+  "account_manageAction": "管理",
+  "account_addAction": "添加账号",
+  "account_currentBadge": "当前",
+  "account_expiredBadge": "登录已过期",
+  "account_reloginAction": "重新登录",
+  "account_switchAction": "切换",
+  "account_removeAction": "移除",
+  "account_switchingLoading": "正在切换账号…",
+  "account_preparingAddLoading": "正在准备登录环境…",
+  "account_restoringLoading": "正在恢复原账号…",
+  "account_switchedToast": "已切换至 @{username}",
+  "@account_switchedToast": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "account_lastActive": "上次活跃：{time}",
+  "@account_lastActive": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "account_removeTitle": "退出并移除账号",
+  "account_removeContent": "确定要退出并从本机移除 @{username} 吗？该账号的本地会话与缓存将被清除。",
+  "@account_removeContent": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "account_removeAndAutoSwitchContent": "确定要退出并移除当前账号 @{username} 吗？退出后将自动切换至 @{nextUsername}。",
+  "@account_removeAndAutoSwitchContent": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      },
+      "nextUsername": {
+        "type": "String"
+      }
+    }
+  },
+  "account_removedToast": "已移除账号 @{username}",
+  "@account_removedToast": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "account_savedAccountsTitle": "已保存的账号",
+  "account_savedAccountsReloginHint": "点击账号可直接切换或重新登录",
+  "account_emptyTitle": "暂无已保存账号",
+  "account_emptySubtitle": "登录后可在此添加、切换和管理多个 Linux.do 账号",
+  "auth_switchOtherAccountAction": "切换其他账号"
 }

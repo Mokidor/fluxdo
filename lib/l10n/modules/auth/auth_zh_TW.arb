@@ -100,5 +100,28 @@
         "type": "String"
       }
     }
-  }
+  },
+  "account_switchTitle": "切換帳號",
+  "account_manageTitle": "帳號管理",
+  "account_manageAction": "管理",
+  "account_addAction": "新增帳號",
+  "account_currentBadge": "目前",
+  "account_expiredBadge": "登入已過期",
+  "account_reloginAction": "重新登入",
+  "account_switchAction": "切換",
+  "account_removeAction": "移除",
+  "account_switchingLoading": "正在切換帳號…",
+  "account_preparingAddLoading": "正在準備登入環境…",
+  "account_restoringLoading": "正在恢復原帳號…",
+  "account_switchedToast": "已切換至 @{username}",
+  "account_lastActive": "上次活躍：{time}",
+  "account_removeTitle": "登出並移除帳號",
+  "account_removeContent": "確定要登出並從本機移除 @{username} 嗎？該帳號的本機工作階段與快取將被清除。",
+  "account_removeAndAutoSwitchContent": "確定要登出並移除目前帳號 @{username} 嗎？登出後將自動切換至 @{nextUsername}。",
+  "account_removedToast": "已移除帳號 @{username}",
+  "account_savedAccountsTitle": "已儲存的帳號",
+  "account_savedAccountsReloginHint": "點擊帳號可直接切換或重新登入",
+  "account_emptyTitle": "暫無已儲存帳號",
+  "account_emptySubtitle": "登入後可在此新增、切換和管理多個 Linux.do 帳號",
+  "auth_switchOtherAccountAction": "切換其他帳號"
 }

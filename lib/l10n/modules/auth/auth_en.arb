@@ -93,5 +93,28 @@
         "type": "String"
       }
     }
-  }
+  },
+  "account_switchTitle": "Switch account",
+  "account_manageTitle": "Manage accounts",
+  "account_manageAction": "Manage",
+  "account_addAction": "Add account",
+  "account_currentBadge": "Current",
+  "account_expiredBadge": "Expired",
+  "account_reloginAction": "Sign in again",
+  "account_switchAction": "Switch",
+  "account_removeAction": "Remove",
+  "account_switchingLoading": "Switching account…",
+  "account_preparingAddLoading": "Preparing sign-in…",
+  "account_restoringLoading": "Restoring previous account…",
+  "account_switchedToast": "Switched to @{username}",
+  "account_lastActive": "Last active: {time}",
+  "account_removeTitle": "Sign out and remove account",
+  "account_removeContent": "Sign out and remove @{username} from this device? Local session and cache for this account will be cleared.",
+  "account_removeAndAutoSwitchContent": "Sign out and remove @{username}? You will automatically switch to @{nextUsername}.",
+  "account_removedToast": "Removed @{username}",
+  "account_savedAccountsTitle": "Saved accounts",
+  "account_savedAccountsReloginHint": "Tap an account to switch or sign in again",
+  "account_emptyTitle": "No saved accounts",
+  "account_emptySubtitle": "Sign in to add, switch, and manage multiple Linux.do accounts here",
+  "auth_switchOtherAccountAction": "Switch account"
 }

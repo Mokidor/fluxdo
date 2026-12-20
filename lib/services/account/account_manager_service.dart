@@ -408,6 +408,7 @@ class AccountManagerService extends ChangeNotifier {
         isAdding: false,
         allowLegacyFallback: _accounts.length <= 1,
       );
+      await _userApiKeyService.adoptDeviceStagedKeyToAccount(target.accountKey);
       await _persistLiveCookiesToAccount(target.accountKey);
       await _snapshotActivePrefsToSlot(prefs, target.accountKey);
       notifyListeners();

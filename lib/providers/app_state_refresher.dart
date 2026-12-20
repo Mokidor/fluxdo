@@ -115,6 +115,22 @@ class AppStateRefresher {
     );
   }
 
+  /// 取消「添加账号」并回滚至原活跃账号后，恢复此前暂停的 MessageBus 频道订阅与通知计数。
+  static void restoreAfterAddAccountRollback(ProviderContainer container) {
+    container.invalidate(messageBusInitProvider);
+    container.invalidate(notificationChannelProvider);
+    container.invalidate(notificationAlertChannelProvider);
+    container.invalidate(chatNotificationAlertProvider);
+    container.invalidate(logoutChannelProvider);
+    container.invalidate(pmTrackingProvider);
+    container.invalidate(doNotDisturbProvider);
+    container.invalidate(userStatusProvider);
+    container.invalidate(userDraftCountProvider);
+    container.invalidate(reviewableCountsProvider);
+    container.invalidate(topicTrackingStateMetaProvider);
+    container.invalidate(topicTrackingStateProvider);
+  }
+
   static Future<void> resetForLogout(
     ProviderContainer container, {
     bool preserveSavedAccountPlugins = false,
