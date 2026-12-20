@@ -545,27 +545,43 @@ mixin _TopicsMixin on _DiscourseServiceBase {
     }
   }
 
-  /// 更新话题元数据
+  /// 更新话题元数据（标题、分类/等级权限、标签）。
+  ///
+  /// 对齐 Discourse `Topic.update`（`PUT /t/-/:id.json`）：
+  /// - 使用 `application/json` 发送，确保清空标签时 `"tags": []` 不会被表单编码丢弃
+  ///   （否则切换到不允许原标签的等级/子分类时会残留旧标签触发 422）；
+  /// - 标签按 `{id, name}` / `{name}` 对象数组序列化，兼容 Discourse 2026+ 参数规范；
+  /// - 网络与业务错误统一保持 `DioException` 交由 `ErrorInterceptor` 提示，不二次包装。
   Future<void> updateTopic({
     required int topicId,
     String? title,
     int? categoryId,
     List<String>? tags,
+    List<Tag>? existingTags,
   }) async {
-    try {
-      final data = <String, dynamic>{};
-      if (title != null) data['title'] = title;
-      if (categoryId != null) data['category_id'] = categoryId;
-      if (tags != null) data['tags[]'] = tags;
-
-      await _dio.put(
-        '/t/-/$topicId.json',
-        data: data,
-        options: Options(contentType: Headers.formUrlEncodedContentType),
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
+    final data = <String, dynamic>{};
+    if (title != null) data['title'] = title;
+    if (categoryId != null) data['category_id'] = categoryId;
+    if (tags != null) {
+      final existingByName = <String, int>{
+        if (existingTags != null)
+          for (final tag in existingTags)
+            if (tag.id != null && tag.id! > 0 && tag.name.isNotEmpty)
+              tag.name: tag.id!,
+      };
+      data['tags'] = tags.map((name) {
+        final id = existingByName[name];
+        return id != null
+            ? <String, dynamic>{'id': id, 'name': name}
+            : <String, dynamic>{'name': name};
+      }).toList();
     }
+
+    await _dio.put(
+      '/t/-/$topicId.json',
+      data: data,
+      options: Options(contentType: Headers.jsonContentType),
+    );
   }
 
   /// 获取话题 AI 摘要。

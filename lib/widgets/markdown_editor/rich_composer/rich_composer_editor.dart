@@ -1722,7 +1722,21 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   ///
   /// [commitInlineEdits] 为 true（默认）时会先提交所有未落盘的内联孤岛编辑；
   /// 后台定时镜像传 false，仅同步当前文档快照，不打断正在进行中的原位编辑态。
-  bool flushToController({bool commitInlineEdits = true}) {
+  /// [allowUnmodifiedDuringImport] 为 true 时，若初始异步导入尚未完成且原文镜像
+  /// 未被修改（编辑器会话尚未挂载、用户尚未编辑正文），直接放行沿用当前原文。
+  bool flushToController({
+    bool commitInlineEdits = true,
+    bool allowUnmodifiedDuringImport = false,
+  }) {
+    if (allowUnmodifiedDuringImport &&
+        _importing &&
+        !_documentReplaced &&
+        _rawMirror.isCurrent) {
+      _serializeDebounce?.cancel();
+      _serializeDeadline?.cancel();
+      _serializeDeadline = null;
+      return true;
+    }
     if (_documentReplaced || _importing || !_rawMirror.isCurrent) {
       _serializeDebounce?.cancel();
       _serializeDeadline?.cancel();

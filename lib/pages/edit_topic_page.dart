@@ -156,11 +156,15 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                       !_listEquals(_selectedTags, _originalTags ?? []))))) ||
       (_canEditContent && _contentController.text != (_originalContent ?? ''));
 
-  /// 富文本未就绪或导出失败时，绝不能消费 controller 中的旧镜像。
-  bool _flushRichContent() {
+  /// 富文本未就绪或导出失败时，绝不能消费 controller 中的旧镜像；
+  /// 但仅具备话题元数据（标题、分类/等级权限、标签）编辑权限时并未挂载正文编辑器，直接放行。
+  bool _flushRichContent({bool allowUnmodifiedDuringImport = false}) {
+    if (!_canEditContent) return true;
     final rich = _richKey.currentState;
     final ready = rich != null
-        ? rich.flushToController()
+        ? rich.flushToController(
+            allowUnmodifiedDuringImport: allowUnmodifiedDuringImport,
+          )
         : (_showPreview ||
               _richFallback ||
               !ref.read(preferencesProvider).useRichComposer);
@@ -323,7 +327,15 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
   }
 
   void _onCategorySelected(Category category) {
-    setState(() => _selectedCategory = category);
+    setState(() {
+      _selectedCategory = category;
+      // 目标分类关闭全局标签且未配置标签组白名单时，allowedTags 即完整合法标签集；
+      // 自动剔除旧分类残留的不兼容标签，避免切到等级权限子分类后服务端 422 拒绝。
+      if (!category.allowGlobalTags && category.allowedTagGroups.isEmpty) {
+        final allowed = category.allowedTags.toSet();
+        _selectedTags = _selectedTags.where(allowed.contains).toList();
+      }
+    });
     // 分类决定 warden 最小字数，切换后立即重算
     _refreshMinContentLength();
   }
@@ -485,8 +497,9 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
       return;
     }
 
-    // 富文本模式:镜像 debounce 窗口内提交也不丢内容,先强制序列化
-    if (!_flushRichContent()) return;
+    // 富文本模式:镜像 debounce 窗口内提交也不丢内容,先强制序列化；
+    // 若用户仅修改分类/等级权限且正文仍处初始异步导入、尚未产生任何编辑，直接沿用原文。
+    if (!_flushRichContent(allowUnmodifiedDuringImport: true)) return;
     final approved = ComposerSubmissionSnapshot(_submissionValues());
     if (_formKey.currentState?.validate() != true) {
       // 预览模式下验证错误不可见，切回编辑模式并提示
@@ -549,7 +562,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
 
     if (!mounted || _closePending || _allowClose) return;
     if (!approved.verify(
-      synchronize: _flushRichContent,
+      synchronize: () => _flushRichContent(allowUnmodifiedDuringImport: true),
       read: _submissionValues,
     )) {
       return;
@@ -583,13 +596,14 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
           title: titleChanged ? newTitle : null,
           categoryId: categoryChanged ? _selectedCategory!.id : null,
           tags: tagsChanged ? _selectedTags : null,
+          existingTags: widget.topicDetail.tags,
         );
       }
 
       // 元数据请求也可能等待网络；正文写入前不能发送等待期间的旧快照。
       if (!mounted || _allowClose) return;
       if (!approved.verify(
-        synchronize: _flushRichContent,
+        synchronize: () => _flushRichContent(allowUnmodifiedDuringImport: true),
         read: _submissionValues,
       )) {
         return;

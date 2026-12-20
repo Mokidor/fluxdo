@@ -172,28 +172,24 @@ mixin _PostsMixin on _DiscourseServiceBase {
     required String raw,
     String? editReason,
   }) async {
-    try {
-      final data = <String, dynamic>{
-        'post[raw]': raw,
-      };
-      if (editReason != null && editReason.isNotEmpty) {
-        data['post[edit_reason]'] = editReason;
-      }
-
-      final response = await _dio.put(
-        '/posts/$postId.json',
-        data: data,
-        options: Options(contentType: Headers.formUrlEncodedContentType),
-      );
-
-      final respData = response.data;
-      if (respData is Map && respData['post'] != null) {
-        return Post.fromJson(respData['post'] as Map<String, dynamic>);
-      }
-      throw Exception(S.current.error_updatePostFailed);
-    } on DioException catch (e) {
-      _throwApiError(e);
+    final data = <String, dynamic>{
+      'post[raw]': raw,
+    };
+    if (editReason != null && editReason.isNotEmpty) {
+      data['post[edit_reason]'] = editReason;
     }
+
+    final response = await _dio.put(
+      '/posts/$postId.json',
+      data: data,
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+
+    final respData = response.data;
+    if (respData is Map && respData['post'] != null) {
+      return Post.fromJson(respData['post'] as Map<String, dynamic>);
+    }
+    throw Exception(S.current.error_updatePostFailed);
   }
 
   /// 添加话题书签
