@@ -197,6 +197,28 @@ class LocalDraftStore {
     DraftsSignal.notifyLocalChanged();
   }
 
+  /// 移除指定账号时仅清理该账号名下的本地草稿条目，保留其他账号草稿。
+  Future<void> clearAccount(String accountId) async {
+    if (accountId.isEmpty) return;
+    final normalized = accountId.toLowerCase();
+    final box = await _boxFactory();
+    final keysToDelete = <dynamic>[];
+    for (final key in box.keys.toList()) {
+      try {
+        final parts = jsonDecode(key as String) as List;
+        if (parts.length == 2 &&
+            parts[0] is String &&
+            (parts[0] as String).toLowerCase() == normalized) {
+          keysToDelete.add(key);
+        }
+      } catch (_) {}
+    }
+    if (keysToDelete.isNotEmpty) {
+      await box.deleteAll(keysToDelete);
+      DraftsSignal.notifyLocalChanged();
+    }
+  }
+
   Future<void> _pruneExpired(Box<Map> box) async {
     final cutoff = _now().toUtc().subtract(retention);
     final expiredKeys = <dynamic>[];

@@ -5,8 +5,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../app_logger.dart';
+import '../../storage/secret_store.dart';
+import '../../storage/system_secret_store.dart';
 import 'csrf_session_trace.dart';
-import '../../storage/resilient_secure_storage.dart';
 
 /// Cookie 同步服务
 /// 管理 CSRF token，支持自动刷新（对齐 Discourse 官方前端策略）
@@ -15,9 +16,12 @@ class CsrfTokenService {
   factory CsrfTokenService() => _instance;
   CsrfTokenService._internal();
 
-  static const String _csrfTokenKey = 'linux_do_csrf_token';
+  static const String namespace = 'csrf';
+  static const String _legacyCsrfTokenKey = 'linux_do_csrf_token';
 
-  final ResilientSecureStorage _storage = ResilientSecureStorage();
+  SecretStore _secretStore = SystemSecretStore.instance;
+  String? _activeAccountId;
+  bool _allowLegacyFallback = true;
 
   String? _csrfToken;
   int _mutationVersion = 0;
@@ -31,6 +35,78 @@ class CsrfTokenService {
   Future<String?> Function()? debugReadTokenOverride;
 
   @visibleForTesting
+  void setSecretStoreForTesting(SecretStore? store) {
+    _secretStore = store ?? SystemSecretStore.instance;
+  }
+
+  SecretKey _currentSecretKey() => SecretKey(
+    namespace: namespace,
+    name: 'token',
+    accountId: _activeAccountId,
+    fallbackPolicy: SecretFallbackPolicy.memoryOnly,
+    legacyKeys: _allowLegacyFallback
+        ? const [_legacyCsrfTokenKey]
+        : const <String>[],
+  );
+
+  static SecretScope scopeForAccount(String accountId) =>
+      SecretScope(namespace: namespace, accountId: accountId);
+
+  /// 绑定当前活跃账号作用域，并同步内存中的 CSRF Token（切号或进入添加账号上下文时调用）。
+  void bindAccountScope(
+    String? accountId, {
+    String? restoredToken,
+    bool allowLegacyFallback = false,
+  }) {
+    _mutationVersion++;
+    _activeAccountId = (accountId != null && accountId.isNotEmpty)
+        ? accountId
+        : null;
+    _allowLegacyFallback = allowLegacyFallback;
+    _lastFailureAt = null;
+    _activeCsrfRequest = null;
+    CsrfSessionTrace.clear();
+    if (restoredToken != null && restoredToken.isNotEmpty) {
+      _hasExplicitMutation = true;
+      _csrfToken = restoredToken;
+    } else {
+      _hasExplicitMutation = true;
+      _csrfToken = null;
+    }
+  }
+
+  Future<void> migrateAccountScope({
+    required String fromAccountId,
+    required String toAccountId,
+  }) async {
+    if (fromAccountId == toAccountId) return;
+    final fromKey = SecretKey(
+      namespace: namespace,
+      name: 'token',
+      accountId: fromAccountId,
+      fallbackPolicy: SecretFallbackPolicy.memoryOnly,
+    );
+    final toKey = SecretKey(
+      namespace: namespace,
+      name: 'token',
+      accountId: toAccountId,
+      fallbackPolicy: SecretFallbackPolicy.memoryOnly,
+    );
+    final value = await _secretStore.read(fromKey);
+    if (value != null && value.isNotEmpty) {
+      await _secretStore.write(toKey, value);
+    }
+    await _secretStore.deleteScope(scopeForAccount(fromAccountId));
+    if (_activeAccountId == fromAccountId) {
+      _activeAccountId = toAccountId;
+    }
+  }
+
+  Future<void> deleteAccountScope(String accountId) async {
+    await _secretStore.deleteScope(scopeForAccount(accountId));
+  }
+
+  @visibleForTesting
   void resetForTesting() {
     _mutationVersion++;
     _hasExplicitMutation = false;
@@ -38,7 +114,10 @@ class CsrfTokenService {
     _csrfToken = null;
     _lastFailureAt = null;
     _activeCsrfRequest = null;
+    _activeAccountId = null;
+    _allowLegacyFallback = true;
     debugReadTokenOverride = null;
+    _secretStore = SystemSecretStore.instance;
   }
 
   /// 取 CSRF 用的 Dio。
@@ -89,7 +168,7 @@ class CsrfTokenService {
     final reader = debugReadTokenOverride;
     final raw = reader != null
         ? await reader()
-        : await _storage.read(key: _csrfTokenKey);
+        : await _secretStore.read(_currentSecretKey());
     _initialized = true;
     // 读取期间若已写入新 token 或执行清空/登出，禁止旧持久化值反向覆写。
     if (_hasExplicitMutation || version != _mutationVersion) return;
@@ -103,11 +182,12 @@ class CsrfTokenService {
     _mutationVersion++;
     _hasExplicitMutation = true;
     _csrfToken = token;
+    final targetKey = _currentSecretKey();
     // 持久化是尽力而为:内存里的 token 已经可用,落盘只为跨进程复用。
     // keychain 不可用(权限/插件缺失/系统异常)不该让本次刷新算失败,
     // 更不该冒泡成未处理的异步错误。
     unawaited(
-      _storage.write(key: _csrfTokenKey, value: token).catchError((Object e) {
+      _secretStore.write(targetKey, token).catchError((Object e) {
         debugPrint('[CsrfTokenService] CSRF token 持久化失败(忽略): $e');
       }),
     );
@@ -120,8 +200,9 @@ class CsrfTokenService {
     _csrfToken = null;
     // BAD CSRF 说明业务请求已到达服务端(非 CF 拦截),放行下一次刷新
     _lastFailureAt = null;
+    final targetKey = _currentSecretKey();
     unawaited(
-      _storage.delete(key: _csrfTokenKey).catchError((Object e) {
+      _secretStore.delete(targetKey).catchError((Object e) {
         debugPrint('[CsrfTokenService] CSRF token 清除失败(忽略): $e');
       }),
     );
@@ -253,7 +334,7 @@ class CsrfTokenService {
     _lastFailureAt = null;
     // 内存态已清,落盘失败不影响登出正确性
     try {
-      await _storage.delete(key: _csrfTokenKey);
+      await _secretStore.delete(_currentSecretKey());
     } catch (e) {
       debugPrint('[CsrfTokenService] CSRF token 清除失败(忽略): $e');
     }

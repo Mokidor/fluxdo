@@ -699,6 +699,220 @@ class CookieJarService {
     }
   }
 
+  /// 判断是否为设备级 Cloudflare 通行证 / 挑战 Cookie（切号与添加账号时保留，不随账号隔离或清除）。
+  static bool isCloudflareCookieName(String name) {
+    final lower = name.trim().toLowerCase();
+    return lower == 'cf_clearance' ||
+        lower.startsWith('__cf') ||
+        lower.startsWith('cf_');
+  }
+
+  /// 导出当前 CookieJar 中属于应用主域及子域的账号级会话 Cookie（排除设备级 Cloudflare Cookie 与过期条目）。
+  Future<List<CanonicalCookie>> exportAccountCookies() async {
+    if (!_initialized) await initialize();
+    final all = await loadAllCanonicalCookies();
+    return all
+        .where(
+          (cookie) =>
+              !cookie.isExpired &&
+              cookie.value.isNotEmpty &&
+              cookie.value != 'del' &&
+              !isCloudflareCookieName(cookie.name) &&
+              matchesAppHost(cookie.normalizedDomain ?? cookie.domain),
+        )
+        .toList(growable: false);
+  }
+
+  /// 切换当前活跃账号的会话 Cookie（用于切号、添加账号进入干净上下文、单账号退出或回滚恢复）。
+  ///
+  /// 关键不变量：
+  /// 1. 停止并排空 [SessionCookieSentinel]，清除正向同步阻断并使 [WebViewCookiePriming] 失效；
+  /// 2. 清理 CookieJar 与 WebView 中所有非 Cloudflare 的站点/子域 Cookie（保留 `cf_clearance` 在双端有效）；
+  /// 3. 将 [nextCookies] 按原始域名与 hostOnly 属性权威写入 CookieJar 并执行 [enforceAuthCookiePolicy]。
+  Future<void> switchAccountCookies(
+    List<CanonicalCookie> nextCookies, {
+    Set<String> extraHosts = const {},
+    bool clearWebView = true,
+  }) async {
+    if (!_initialized) await initialize();
+
+    try {
+      final baseUri = Uri.parse(AppConstants.baseUrl);
+      final baseHost = baseUri.host.toLowerCase();
+      final knownHosts = <String>{
+        ...(await getKnownHostsForDomain(baseHost)).map((h) => h.toLowerCase()),
+        for (final host in extraHosts)
+          if (host.trim().isNotEmpty && matchesAppHost(host))
+            host.trim().toLowerCase().replaceFirst(RegExp(r'^\.'), ''),
+      };
+
+      await SessionCookieSentinel.instance.cancelAllSweeps();
+      SessionCookieSentinel.instance.clearAuthForwardSyncBlock();
+      WebViewCookiePriming.instance.invalidate();
+
+      final currentAll = await loadAllCanonicalCookies();
+      final namesToDelete = <String>{...authCookieNames};
+      final pathsByName = <String, Set<String>>{
+        for (final name in authCookieNames) name: <String>{'/'},
+      };
+
+      for (final cookie in currentAll) {
+        final effectiveDomain = cookie.normalizedDomain ?? cookie.domain;
+        if (!matchesAppHost(effectiveDomain)) continue;
+        if (cookie.normalizedDomain != null &&
+            cookie.normalizedDomain!.isNotEmpty) {
+          knownHosts.add(cookie.normalizedDomain!.toLowerCase());
+        }
+        if (isCloudflareCookieName(cookie.name)) continue;
+        namesToDelete.add(cookie.name);
+        (pathsByName[cookie.name] ??= <String>{'/'}).add(
+          cookie.path.isEmpty ? '/' : cookie.path,
+        );
+      }
+
+      for (final cookie in nextCookies) {
+        final norm = cookie.normalizedDomain;
+        if (norm != null && norm.isNotEmpty && matchesAppHost(norm)) {
+          knownHosts.add(norm.toLowerCase());
+        }
+      }
+
+      // 1. 清理 CookieJar 中的非 Cloudflare Cookie（保留 cf_clearance 等设备通行证）
+      final jar = _cookieJar;
+      if (jar is EnhancedPersistCookieJar) {
+        for (final name in namesToDelete) {
+          await jar.deleteByName(baseUri, name);
+        }
+      } else {
+        final cfCookies = currentAll
+            .where((c) => !c.isExpired && isCloudflareCookieName(c.name))
+            .toList(growable: false);
+        await _cookieJar!.deleteAll();
+        if (cfCookies.isNotEmpty) {
+          await _cookieJar!.saveFromResponse(
+            baseUri,
+            cfCookies.map((c) => c.toIoCookie()).toList(growable: false),
+          );
+        }
+      }
+
+      // 2. 写入目标账号的会话 Cookie（若为进入干净添加账号态则 nextCookies 为空）
+      final validIncoming = nextCookies
+          .where(
+            (c) =>
+                !c.isExpired &&
+                c.value.isNotEmpty &&
+                c.value != 'del' &&
+                !isCloudflareCookieName(c.name) &&
+                matchesAppHost(c.normalizedDomain ?? c.domain),
+          )
+          .toList(growable: false);
+
+      if (validIncoming.isNotEmpty) {
+        final groupedByHost = <String, List<CanonicalCookie>>{};
+        for (final cookie in validIncoming) {
+          final originHost = Uri.tryParse(cookie.originUrl ?? '')?.host;
+          final host =
+              (cookie.normalizedDomain ??
+                      ((originHost != null && originHost.isNotEmpty)
+                          ? originHost
+                          : baseHost))
+                  .toLowerCase();
+          (groupedByHost[host] ??= <CanonicalCookie>[]).add(cookie);
+        }
+        for (final entry in groupedByHost.entries) {
+          final hostUri = Uri.parse('https://${entry.key}');
+          if (jar is EnhancedPersistCookieJar) {
+            await jar.saveCanonicalCookies(
+              hostUri,
+              entry.value,
+              trusted: true,
+            );
+          } else {
+            await _cookieJar!.saveFromResponse(
+              hostUri,
+              entry.value.map((c) => c.toIoCookie()).toList(growable: false),
+            );
+          }
+        }
+        await enforceAuthCookiePolicy(reason: 'account_switch');
+      }
+
+      await SessionCookieSentinel.instance.drain();
+
+      // 3. 清理 WebView 中旧账号的非 Cloudflare Cookie，保持 cf_clearance 在 WebView 内有效
+      if (clearWebView) {
+        _rawWriter.invalidateReads();
+        try {
+          try {
+            final allWvCookies = await webViewCookieManager.getAllCookies();
+            for (final wc in allWvCookies) {
+              if (!matchesAppHost(wc.domain)) continue;
+              final normHost = normalizeWebViewCookieDomain(wc.domain);
+              if (normHost != null &&
+                  normHost.isNotEmpty &&
+                  matchesAppHost(normHost)) {
+                knownHosts.add(normHost.toLowerCase());
+              }
+              if (isCloudflareCookieName(wc.name)) continue;
+              namesToDelete.add(wc.name);
+              (pathsByName[wc.name] ??= <String>{'/'}).add(
+                (wc.path == null || wc.path!.isEmpty) ? '/' : wc.path!,
+              );
+            }
+          } catch (_) {
+            // 部分平台或无宿主插件的单测环境不支持 getAllCookies，回退按域名扫描
+          }
+
+          for (final host in knownHosts.toList(growable: false)) {
+            try {
+              final wvCookies = await _effectiveStrategy.readCookiesFromWebView(
+                webViewCookieManager,
+                'https://$host',
+              );
+              for (final wc in wvCookies) {
+                if (isCloudflareCookieName(wc.name)) continue;
+                namesToDelete.add(wc.name);
+                (pathsByName[wc.name] ??= <String>{'/'}).add(
+                  (wc.path == null || wc.path!.isEmpty) ? '/' : wc.path!,
+                );
+              }
+            } catch (_) {}
+          }
+
+          try {
+            await _rawWriter.clearSharedAuthCookieCopies(
+              AppConstants.baseUrl,
+              authCookieNames,
+            );
+          } catch (_) {}
+
+          for (final name in namesToDelete) {
+            if (isCloudflareCookieName(name)) continue;
+            await _deleteWebViewCookieVariants(
+              name,
+              knownHosts,
+              baseHost: baseHost,
+              pathCandidates:
+                  (pathsByName[name] ?? const <String>{'/'}).toList(
+                    growable: false,
+                  ),
+            );
+          }
+        } finally {
+          _rawWriter.invalidateReads();
+          WebViewCookiePriming.instance.invalidate();
+        }
+      } else {
+        WebViewCookiePriming.instance.invalidate();
+      }
+
+      CookieLogger.delete(name: 'non_cf_account_switch', source: 'switchAccountCookies');
+    } catch (e) {
+      debugPrint('[CookieJar] Failed to switch account cookies: $e');
+    }
+  }
+
   /// 清除所有 Cookie（包括 WebView cookie store）
   Future<void> clearAll() async {
     if (!_initialized) await initialize();
@@ -763,9 +977,11 @@ class CookieJarService {
     String name,
     Set<String> hosts, {
     String? baseHost,
+    List<String> pathCandidates = const ['/'],
   }) async {
     final effectiveBaseHost =
         (baseHost ?? Uri.parse(AppConstants.baseUrl).host).toLowerCase();
+    final effectivePaths = pathCandidates.isEmpty ? const ['/'] : pathCandidates;
     final useRawWriter = _rawWriter.isSupported;
     for (final rawHost in hosts) {
       final host = rawHost.toLowerCase();
@@ -785,7 +1001,7 @@ class CookieJarService {
             url: url,
             name: name,
             domainCandidates: domainCandidates.toList(growable: false),
-            pathCandidates: const ['/'],
+            pathCandidates: effectivePaths,
           );
           continue;
         } catch (e) {
@@ -797,17 +1013,19 @@ class CookieJarService {
       }
       final webUri = WebUri(url);
       for (final domain in domainCandidates) {
-        try {
-          await webViewCookieManager.deleteCookie(
-            url: webUri,
-            name: name,
-            domain: domain,
-            path: '/',
-          );
-        } catch (e) {
-          debugPrint(
-            '[CookieJar] Failed to delete WebView cookie $name for host=$host domain=$domain: $e',
-          );
+        for (final candidatePath in effectivePaths) {
+          try {
+            await webViewCookieManager.deleteCookie(
+              url: webUri,
+              name: name,
+              domain: domain,
+              path: candidatePath,
+            );
+          } catch (e) {
+            debugPrint(
+              '[CookieJar] Failed to delete WebView cookie $name for host=$host domain=$domain: $e',
+            );
+          }
         }
       }
     }

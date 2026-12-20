@@ -37,6 +37,7 @@ class DataBackupService {
     'user_summary_cache',
     'cdk_user_info',
     'ldc_user_info',
+    'connect_stats_',
     'update_', // update_cache / update_cache_time / update_etag
     'sticker_market_', // 贴纸市场缓存(真配置 base_url 在下面精确回捞)
     'bookmark_last_full_sync_',
@@ -46,7 +47,11 @@ class DataBackupService {
     'metaverse_cards_v1',
     'metaverse_link_defaults_v1',
     'metaverse_market_cache_v1_',
-    // ── 会话 / 凭证(跨设备无效或有害)──
+    // ── 会话 / 凭证 / 多账号状态(跨设备无效或带账号授权语义)──
+    'accounts_', // 多账号注册表与活跃账号指针
+    'ldc_enabled', // LDC 账号级启用状态(含按账号槽位 ldc_enabled:*)
+    'cdk_enabled', // CDK 账号级启用状态(含按账号槽位 cdk_enabled:*)
+    'ldc.payment.biometric.', // 账号级生物识别支付开关
     'linux_do_', // csrf_token / username
     'cookie_',
     'auth_passive_logout_history',

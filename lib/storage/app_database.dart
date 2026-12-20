@@ -528,6 +528,28 @@ class AppDatabase {
     await Future.wait([for (final name in targets) _closeBox(name)]);
   }
 
+  /// 移除账号时关闭并删除该账号的全部账号级 Hive box 磁盘文件（不影响其他账号与全局共享 box）。
+  static Future<void> deleteBoxesForAccount(String accountId) async {
+    if (accountId.isEmpty) return;
+    final candidates = <String>{
+      for (final name in _coordinators.keys)
+        if (_belongsToAccount(name, accountId)) name,
+      _bookmarkBoxName(accountId),
+      _exportHistoryBoxName(accountId),
+      _normalizeBoxName('$_chatCacheBoxPrefix$accountId'),
+      _normalizeBoxName('$_chatCacheBoxPrefix${_sanitize(accountId)}'),
+    };
+    await closeBoxesForAccount(accountId);
+    if (!_initialized || kIsWeb) return;
+    for (final name in candidates) {
+      try {
+        await Hive.deleteBoxFromDisk(name);
+      } catch (e) {
+        debugPrint('[AppDatabase] 删除账号 box "$name" 失败(忽略): $e');
+      }
+    }
+  }
+
   static Future<void> _closeBox(String rawName) async {
     final name = _normalizeBoxName(rawName);
     final coord = _coordinators[name];

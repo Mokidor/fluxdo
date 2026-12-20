@@ -10,7 +10,8 @@ import 'package:uuid/uuid.dart';
 import '../constants.dart';
 import 'log/log_writer.dart';
 import 'network/cookie/cookie_jar_service.dart';
-import 'storage/resilient_secure_storage.dart';
+import 'storage/secret_store.dart';
+import 'storage/system_secret_store.dart';
 
 /// User API Key 授权与会话自愈服务
 ///
@@ -42,15 +43,41 @@ class UserApiKeyService {
   static final UserApiKeyService _instance = UserApiKeyService._();
   factory UserApiKeyService() => _instance;
 
-  static const _keyPrivateKey = 'user_api_key_rsa_private';
-  static const _keyApiKey = 'user_api_key_key';
-  static const _keyClientId = 'user_api_key_client_id';
+  static const String namespace = 'user_api_key';
+  static const _legacyPrivateKey = 'user_api_key_rsa_private';
+  static const _legacyApiKey = 'user_api_key_key';
+  static const _legacyClientId = 'user_api_key_client_id';
   /// 跨设备扫码专用 client_id(与浏览器授权 client 隔离)。
   /// 稳定复用,使服务端 create 时 destroy_all 只清掉上一枚分享 key。
-  static const _keyQrClientId = 'user_api_key_qr_client_id';
+  static const _legacyQrClientId = 'user_api_key_qr_client_id';
   // nonce 持久化:跨重启存活。冷启动 getInitialLink 会重放上次的
   // auth_redirect 深链,内存态 nonce 会丢失导致每次重启误报"回调解析失败"。
-  static const _keyPendingNonce = 'user_api_key_pending_nonce';
+  static const _legacyPendingNonce = 'user_api_key_pending_nonce';
+
+  static const SecretKey _privateKeySecret = SecretKey(
+    namespace: namespace,
+    name: 'rsa_private',
+    fallbackPolicy: SecretFallbackPolicy.memoryOnly,
+    legacyKeys: [_legacyPrivateKey],
+  );
+  static const SecretKey _clientIdSecret = SecretKey(
+    namespace: namespace,
+    name: 'client_id',
+    fallbackPolicy: SecretFallbackPolicy.memoryOnly,
+    legacyKeys: [_legacyClientId],
+  );
+  static const SecretKey _qrClientIdSecret = SecretKey(
+    namespace: namespace,
+    name: 'qr_client_id',
+    fallbackPolicy: SecretFallbackPolicy.memoryOnly,
+    legacyKeys: [_legacyQrClientId],
+  );
+  static const SecretKey _pendingNonceSecret = SecretKey(
+    namespace: namespace,
+    name: 'pending_nonce',
+    fallbackPolicy: SecretFallbackPolicy.memoryOnly,
+    legacyKeys: [_legacyPendingNonce],
+  );
 
   static const String authRedirect = 'discourse://auth_redirect';
   static const String applicationName = 'FluxDO';
@@ -70,25 +97,107 @@ class UserApiKeyService {
   /// 自愈冷却:失败后短期内不再重试,避免 key 已撤销时反复打服务端
   static const Duration _selfHealCooldown = Duration(minutes: 10);
 
-  final _storage = ResilientSecureStorage();
+  SecretStore _secretStore = SystemSecretStore.instance;
   final _cookieJar = CookieJarService();
+  String? _activeAccountId;
+  bool _allowLegacyApiKeyFallback = true;
 
   DateTime? _lastSelfHealFailureAt;
   Future<Map<String, dynamic>?>? _activeSelfHeal;
 
+  @visibleForTesting
+  void setSecretStoreForTesting(SecretStore? store) {
+    _secretStore = store ?? SystemSecretStore.instance;
+  }
+
+  static SecretScope scopeForAccount(String accountId) =>
+      SecretScope(namespace: namespace, accountId: accountId);
+
+  SecretKey _apiKeySecretFor(String? accountId, {bool allowLegacy = false}) =>
+      SecretKey(
+        namespace: namespace,
+        name: 'api_key',
+        accountId: (accountId != null && accountId.isNotEmpty)
+            ? accountId
+            : null,
+        fallbackPolicy: SecretFallbackPolicy.memoryOnly,
+        legacyKeys: allowLegacy ? const [_legacyApiKey] : const [],
+      );
+
+  /// 绑定当前活跃账号作用域（切号或进入添加账号上下文时同步更新，并清零上一账号的自愈冷却）。
+  void bindAccountScope(
+    String? accountId, {
+    bool allowLegacyFallback = false,
+  }) {
+    _activeAccountId = (accountId != null && accountId.isNotEmpty)
+        ? accountId
+        : null;
+    _allowLegacyApiKeyFallback = allowLegacyFallback;
+    _lastSelfHealFailureAt = null;
+  }
+
+  Future<void> migrateAccountScope({
+    required String fromAccountId,
+    required String toAccountId,
+  }) async {
+    if (fromAccountId == toAccountId) return;
+    final existing = await _secretStore.read(
+      _apiKeySecretFor(fromAccountId),
+    );
+    if (existing != null && existing.isNotEmpty) {
+      await _secretStore.write(_apiKeySecretFor(toAccountId), existing);
+    }
+    await _secretStore.deleteScope(scopeForAccount(fromAccountId));
+    if (_activeAccountId == fromAccountId) {
+      _activeAccountId = toAccountId;
+    }
+  }
+
+  /// 授权流在尚未确认账号身份前暂存在 device 作用域时，登录确认账号后归档到该账号作用域。
+  Future<void> adoptDeviceStagedKeyToAccount(String accountId) async {
+    final staged = await _secretStore.read(_apiKeySecretFor(null));
+    if (staged == null || staged.isEmpty) return;
+    await _secretStore.write(_apiKeySecretFor(accountId), staged);
+    await _secretStore.delete(_apiKeySecretFor(null));
+  }
+
+  Future<void> deleteAccountScope(String accountId) async {
+    await _secretStore.deleteScope(scopeForAccount(accountId));
+  }
+
+  /// 取消浏览器授权添加账号流程时清理待处理 nonce，避免稍后残留回调误写新账号。
+  Future<void> clearPendingNonce() async {
+    await _secretStore.delete(_pendingNonceSecret);
+  }
+
   // ---------- 存储 ----------
 
-  Future<bool> hasKey() async {
-    final key = await _storage.read(key: _keyApiKey);
+  Future<bool> hasKey({String? accountId}) async {
+    final key = await readApiKey(accountId: accountId);
     return key != null && key.isNotEmpty;
   }
 
-  Future<String?> readApiKey() => _storage.read(key: _keyApiKey);
+  Future<String?> readApiKey({String? accountId}) {
+    final targetId = accountId ?? _activeAccountId;
+    final allowLegacy =
+        accountId == null && _allowLegacyApiKeyFallback;
+    return _secretStore.read(
+      _apiKeySecretFor(targetId, allowLegacy: allowLegacy),
+    );
+  }
 
   /// 清除本地凭证(用户显式登出或重置时调用)
-  Future<void> clearKey() async {
-    await _storage.delete(key: _keyApiKey);
-    _lastSelfHealFailureAt = null;
+  Future<void> clearKey({String? accountId}) async {
+    final targetId = accountId ?? _activeAccountId;
+    await _secretStore.delete(
+      _apiKeySecretFor(
+        targetId,
+        allowLegacy: accountId == null && _allowLegacyApiKeyFallback,
+      ),
+    );
+    if (accountId == null || accountId == _activeAccountId) {
+      _lastSelfHealFailureAt = null;
+    }
   }
 
   /// 撤销一枚指定的 User API Key(服务端 revoked_at 置位)。
@@ -119,12 +228,15 @@ class UserApiKeyService {
   }
 
   /// 显式登出时尽力撤销服务端 key(失败不阻塞登出)
-  Future<void> revokeAndClear(Dio dio) async {
-    final key = await readApiKey();
+  Future<void> revokeAndClear(Dio dio, {String? accountId}) async {
+    final key = await readApiKey(accountId: accountId);
     if (key != null && key.isNotEmpty) {
       await revokeKey(dio, key);
     }
-    await clearKey();
+    await clearKey(accountId: accountId);
+    if (accountId != null && accountId.isNotEmpty) {
+      await deleteAccountScope(accountId);
+    }
   }
 
   /// 授权登录收口后的"用完即焚":scopes 无 write(本地无自愈价值)时
@@ -135,20 +247,20 @@ class UserApiKeyService {
   }
 
   Future<String> _ensureClientId() async {
-    var clientId = await _storage.read(key: _keyClientId);
+    var clientId = await _secretStore.read(_clientIdSecret);
     if (clientId == null || clientId.isEmpty) {
       clientId = const Uuid().v4();
-      await _storage.write(key: _keyClientId, value: clientId);
+      await _secretStore.write(_clientIdSecret, clientId);
     }
     return clientId;
   }
 
   /// 跨设备扫码专用 client_id,与 [_ensureClientId] 隔离。
   Future<String> _ensureQrClientId() async {
-    var clientId = await _storage.read(key: _keyQrClientId);
+    var clientId = await _secretStore.read(_qrClientIdSecret);
     if (clientId == null || clientId.isEmpty) {
       clientId = const Uuid().v4();
-      await _storage.write(key: _keyQrClientId, value: clientId);
+      await _secretStore.write(_qrClientIdSecret, clientId);
     }
     return clientId;
   }
@@ -156,7 +268,7 @@ class UserApiKeyService {
   // ---------- RSA ----------
 
   Future<RSAPrivateKey?> _readPrivateKey() async {
-    final raw = await _storage.read(key: _keyPrivateKey);
+    final raw = await _secretStore.read(_privateKeySecret);
     if (raw == null || raw.isEmpty) return null;
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
@@ -180,9 +292,9 @@ class UserApiKeyService {
       if (existing != null) return _encodePublicKeyPem(existing);
     }
     final generated = await compute(_generateRsaKeyPairInIsolate, 2048);
-    await _storage.write(
-      key: _keyPrivateKey,
-      value: jsonEncode({
+    await _secretStore.write(
+      _privateKeySecret,
+      jsonEncode({
         'n': generated[0],
         'd': generated[1],
         'p': generated[2],
@@ -360,7 +472,7 @@ class UserApiKeyService {
     final publicKeyPem = await ensurePublicKeyPem();
     final clientId = await _ensureClientId();
     final nonce = const Uuid().v4();
-    await _storage.write(key: _keyPendingNonce, value: nonce);
+    await _secretStore.write(_pendingNonceSecret, nonce);
     return Uri.parse('${AppConstants.baseUrl}/user-api-key/new').replace(
       queryParameters: {
         'application_name': applicationName,
@@ -383,7 +495,7 @@ class UserApiKeyService {
   Future<({bool ok, String? otp, bool stale})> handleAuthRedirect(
     Uri uri,
   ) async {
-    final pendingNonce = await _storage.read(key: _keyPendingNonce);
+    final pendingNonce = await _secretStore.read(_pendingNonceSecret);
 
     final payloadParam = uri.queryParameters['payload'];
     if (payloadParam == null || payloadParam.isEmpty) {
@@ -415,7 +527,7 @@ class UserApiKeyService {
       return (ok: false, otp: null, stale: true);
     }
     // 确认是本次授权流程,消费 nonce(此后失败才提示用户)
-    await _storage.delete(key: _keyPendingNonce);
+    await _secretStore.delete(_pendingNonceSecret);
 
     final key = payload['key'] as String?;
     if (key == null || key.isEmpty) {
@@ -423,7 +535,13 @@ class UserApiKeyService {
       return (ok: false, otp: null, stale: false);
     }
 
-    await _storage.write(key: _keyApiKey, value: key);
+    await _secretStore.write(
+      _apiKeySecretFor(
+        _activeAccountId,
+        allowLegacy: _allowLegacyApiKeyFallback,
+      ),
+      key,
+    );
     _lastSelfHealFailureAt = null;
 
     String? otp;
