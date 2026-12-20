@@ -8,6 +8,7 @@ final class MacOSUpdateHandler: NSObject, SPUUpdaterDelegate {
   private var controller: SPUStandardUpdaterController?
   private var githubProxy = ""
   private var releaseVersion = ""
+  private var repository = "Lingyan000/fluxdo"
 
   func register(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "com.fluxdo/macos_update", binaryMessenger: messenger)
@@ -37,6 +38,14 @@ final class MacOSUpdateHandler: NSObject, SPUUpdaterDelegate {
         return
       }
       releaseVersion = version
+      let rawRepo = (args?["repository"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if !rawRepo.isEmpty,
+         rawRepo.range(of: #"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"#,
+                       options: .regularExpression) != nil {
+        repository = rawRepo
+      } else {
+        repository = "Lingyan000/fluxdo"
+      }
       githubProxy = (args?["githubProxy"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       if !githubProxy.isEmpty {
         guard let proxy = URL(string: githubProxy),
@@ -70,7 +79,7 @@ final class MacOSUpdateHandler: NSObject, SPUUpdaterDelegate {
     #else
     let architecture = "x86_64"
     #endif
-    return proxied("https://github.com/Lingyan000/fluxdo/releases/download/v\(releaseVersion)/appcast-macos-\(architecture).xml")
+    return proxied("https://github.com/\(repository)/releases/download/v\(releaseVersion)/appcast-macos-\(architecture).xml")
   }
 
   func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem,

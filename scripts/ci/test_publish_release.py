@@ -1,14 +1,23 @@
 """验证 Release 复用、预发布转正式及失败重跑。"""
 
+import base64
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "macos"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "linux"))
+
+import generate_appcast
+import generate_distribution_manifests
 import publish_release
+import write_generated_config
 
 
 REPOSITORY = "example/fluxdo"
@@ -19,10 +28,13 @@ class GitHubFixture:
     def __init__(self):
         self.releases = []
         self.requests = []
+        self.tags = set()
+        self.require_existing_tags = False
         self.upload_error = False
         self.upload_state = "uploaded"
 
     def add(self, tag, *, draft=False, immutable=False):
+        self.tags.add(tag)
         release = {
             "id": len(self.releases) + 1,
             "tag_name": tag,
@@ -37,7 +49,16 @@ class GitHubFixture:
     def api(self, endpoint, *, method="GET", payload=None):
         self.requests.append((endpoint, method, copy.deepcopy(payload)))
         if endpoint.startswith(f"repos/{REPOSITORY}/git/ref/tags/"):
+            tag = endpoint.split("/git/ref/tags/", 1)[1]
+            if self.require_existing_tags and tag not in self.tags:
+                raise subprocess.CalledProcessError(1, ["gh", "api", endpoint])
             return {"object": {"sha": "built-commit"}}
+        if endpoint == f"repos/{REPOSITORY}/git/refs" and method == "POST":
+            tag = payload["ref"].removeprefix("refs/tags/")
+            self.tags.add(tag)
+            return {"ref": payload["ref"], "object": {"sha": payload["sha"]}}
+        if endpoint.startswith(f"repos/{REPOSITORY}/commits/") and method == "GET":
+            return {"sha": "a" * 40}
         if method == "POST":
             release = self.add(payload["tag_name"])
             release.update(payload)
@@ -110,8 +131,14 @@ class PublishReleaseTest(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def publish(self, tag):
-        return publish_release.publish_release(REPOSITORY, tag, self.assets, self.notes)
+    def publish(self, tag, **kwargs):
+        return publish_release.publish_release(
+            REPOSITORY,
+            tag,
+            self.assets,
+            self.notes,
+            **kwargs,
+        )
 
     def test_first_beta_has_prerelease_marker(self):
         self.assertTrue(self.publish("v0.2.31-beta.1"))
@@ -207,6 +234,131 @@ class PublishReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "已锁定"):
             self.publish("v0.2.31-beta.2")
         self.assertTrue(all(method == "GET" for _, method, _ in self.github.requests))
+
+    def test_ensure_tag_creates_missing_tag_at_target_sha(self):
+        self.github.require_existing_tags = True
+        sha = "b" * 40
+        self.assertTrue(
+            self.publish(
+                "v0.2.34-beta.1",
+                ensure_tag=True,
+                target_commitish=sha,
+            )
+        )
+        self.assertIn("v0.2.34-beta.1", self.github.tags)
+        self.assertIn(
+            (
+                f"repos/{REPOSITORY}/git/refs",
+                "POST",
+                {"ref": "refs/tags/v0.2.34-beta.1", "sha": sha},
+            ),
+            self.github.requests,
+        )
+
+    def test_keep_existing_assets_preserves_other_platforms_on_same_tag(self):
+        release = self.github.add("v0.2.34-beta.1")
+        release["assets"] = [
+            {
+                "id": 9,
+                "name": "fluxdo-windows-x86_64.zip",
+                "size": 512,
+                "state": "uploaded",
+            }
+        ]
+        self.assertTrue(
+            self.publish("v0.2.34-beta.1", keep_existing_assets=True)
+        )
+        names = {asset["name"] for asset in release["assets"]}
+        self.assertEqual(
+            names,
+            {"fluxdo-windows-x86_64.zip", "fluxdo.apk", "fluxdo.apk.sha256"},
+        )
+
+    def test_keep_existing_assets_still_cleans_older_tag_assets_on_version_bump(self):
+        release = self.github.add("v0.2.34-beta.1")
+        release["assets"] = [
+            {
+                "id": 9,
+                "name": "fluxdo-windows-x86_64.zip",
+                "size": 512,
+                "state": "uploaded",
+            }
+        ]
+        self.assertTrue(
+            self.publish("v0.2.34-beta.2", keep_existing_assets=True)
+        )
+        names = {asset["name"] for asset in release["assets"]}
+        self.assertEqual(names, {"fluxdo.apk", "fluxdo.apk.sha256"})
+
+    def test_force_prerelease_marks_clean_tag_as_prerelease(self):
+        self.assertTrue(self.publish("v0.2.34", force_prerelease=True))
+        release, = self.github.releases
+        self.assertTrue(release["prerelease"])
+        self.assertEqual(release["make_latest"], "false")
+
+
+class DynamicRepoScriptsTest(unittest.TestCase):
+    def test_appcast_repository_resolution(self):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "Mokidor/fluxdo"}, clear=False):
+            self.assertEqual(
+                generate_appcast.resolve_repository_url(),
+                "https://github.com/Mokidor/fluxdo",
+            )
+        self.assertEqual(
+            generate_appcast.resolve_repository_url("custom/repo"),
+            "https://github.com/custom/repo",
+        )
+
+    def test_distribution_manifests_support_custom_and_default_repo(self):
+        hashes = {
+            "fluxdo-macos-arm64.dmg": "a" * 64,
+            "fluxdo-macos-x86_64.dmg": "b" * 64,
+            "fluxdo-windows-x86_64-setup.exe": "c" * 64,
+        }
+        default_files = generate_distribution_manifests.manifests("1.0.0", hashes)
+        self.assertIn(
+            "winget/manifests/l/Lingyan000/FluxDO/1.0.0/Lingyan000.FluxDO.yaml",
+            default_files,
+        )
+        custom_files = generate_distribution_manifests.manifests(
+            "1.0.0",
+            hashes,
+            repo="Mokidor/fluxdo",
+        )
+        self.assertIn(
+            "winget/manifests/m/Mokidor/FluxDO/1.0.0/Mokidor.FluxDO.installer.yaml",
+            custom_files,
+        )
+        self.assertIn(
+            "https://github.com/Mokidor/fluxdo/releases/download/",
+            custom_files["homebrew/Casks/fluxdo.rb"],
+        )
+
+    def test_flatpak_dart_defines_encoding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".fluxdo-dart-defines.json").write_text(
+                json.dumps(
+                    {
+                        "FLUXDO_RELEASE_VERSION": "0.2.34-beta.1",
+                        "FLUXDO_UPDATE_REPO": "Mokidor/fluxdo",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=True):
+                encoded = write_generated_config.encode_dart_defines(root)
+            decoded = [
+                base64.b64decode(item).decode("utf-8")
+                for item in encoded.split(",")
+            ]
+            self.assertEqual(
+                decoded,
+                [
+                    "FLUXDO_RELEASE_VERSION=0.2.34-beta.1",
+                    "FLUXDO_UPDATE_REPO=Mokidor/fluxdo",
+                ],
+            )
 
 
 class VersionTest(unittest.TestCase):

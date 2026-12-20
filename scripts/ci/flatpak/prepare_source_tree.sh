@@ -124,6 +124,24 @@ cat > "${SOURCE_TREE_ROOT}/.flatpak-home/.config/flutter/settings" <<'EOF'
 }
 EOF
 
+if [[ -n "${FLUXDO_RELEASE_VERSION:-}" || -n "${FLUXDO_UPDATE_REPO:-}" ]]; then
+  echo "==> Writing Flatpak Dart defines metadata"
+  python3 - "${SOURCE_TREE_ROOT}/.fluxdo-dart-defines.json" <<'PY'
+import json
+import os
+import sys
+
+defines = {}
+for key in ("FLUXDO_RELEASE_VERSION", "FLUXDO_UPDATE_REPO"):
+    value = os.environ.get(key, "").strip()
+    if value:
+        defines[key] = value
+if defines:
+    with open(sys.argv[1], "w", encoding="utf-8") as target:
+        json.dump(defines, target, ensure_ascii=False, indent=2)
+PY
+fi
+
 echo "==> Vendoring nlohmann_json ${NLOHMANN_JSON_VERSION}"
 rm -rf "${SOURCE_TREE_ROOT}/third_party/nlohmann_json"
 mkdir -p "${SOURCE_TREE_ROOT}/third_party/nlohmann_json"

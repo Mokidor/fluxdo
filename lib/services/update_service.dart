@@ -136,9 +136,11 @@ class UpdateInfo {
 
 /// 应用更新检查服务
 class UpdateService {
-  static const String _repository = 'Lingyan000/fluxdo';
-  static const String _apiUrl =
-      'https://api.github.com/repos/$_repository/releases';
+  static const String defaultRepository = 'Lingyan000/fluxdo';
+  static const String repository = String.fromEnvironment(
+    'FLUXDO_UPDATE_REPO',
+    defaultValue: defaultRepository,
+  );
   static const String _autoCheckUpdateKey = 'auto_check_update';
   static const String _checkBetaUpdatesKey = 'check_beta_updates';
   static const String _githubProxyKey = 'github_proxy_url';
@@ -153,8 +155,20 @@ class UpdateService {
 
   final Dio _dio;
   final SharedPreferences? _prefs;
+  final String _repository;
 
-  UpdateService({Dio? dio, this._prefs}) : _dio = dio ?? Dio();
+  String get targetRepository => _repository;
+  String get _apiUrl => 'https://api.github.com/repos/$_repository/releases';
+
+  UpdateService({Dio? dio, this._prefs, String? repository})
+    : _dio = dio ?? Dio(),
+      _repository = _normalizeRepository(repository);
+
+  static String _normalizeRepository(String? override) {
+    final candidate = (override ?? repository).trim();
+    if (candidate.isEmpty) return defaultRepository;
+    return candidate;
+  }
 
   /// 获取自动检查更新设置
   bool getAutoCheckUpdate() {

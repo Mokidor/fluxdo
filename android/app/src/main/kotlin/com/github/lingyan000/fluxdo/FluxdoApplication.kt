@@ -18,9 +18,14 @@ class FluxdoApplication : Application() {
         fun setCrashlytics(enable: Boolean) {
             val app = appInstance ?: return
             if (enable) {
-                // 延迟初始化：只在用户主动开启时初始化 Firebase
+                // 延迟初始化：只在用户主动开启时初始化 Firebase。
+                // 未注入 google-services.json 的构建 initializeApp 返回 null，安全跳过避免崩溃。
                 if (FirebaseApp.getApps(app).isEmpty()) {
-                    FirebaseApp.initializeApp(app)
+                    val initialized = FirebaseApp.initializeApp(app)
+                    if (initialized == null) {
+                        Log.i("Crashlytics", "未检测到 Firebase 配置，跳过 Crashlytics 初始化")
+                        return
+                    }
                 }
                 FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(true)
                 // Crashlytics 就绪后立刻捞上次进程的异常退出现场(ANR 全线程栈)。

@@ -202,3 +202,37 @@ wingetcreate submit --prtitle "New package: Lingyan000.FluxDO version <版本号
   验证代理、跳过版本，以及应用升级后的登录和钥匙串访问。
 - 运行 tap 同步工作流，验证真实 Cask 的全新安装与 `brew upgrade --cask --greedy fluxdo`。
 - 在 Windows 上用真实 Release 清单验证静默安装和旧版本升级，提交 WinGet PR 后跟进官方验证。
+
+## GitHub Actions 自动构建与可选 Secrets
+
+`.github/workflows/build.yaml` 支持在无私有 Secret 的仓库（包括 Fork 仓库）中直接运行并发布 GitHub Release，同时在构建时自动注入 `--dart-define=FLUXDO_UPDATE_REPO=${{ github.repository }}` 与 `FLUXDO_RELEASE_VERSION`，使构建产物的应用内更新源指向当前构建仓库。
+
+### 触发方式
+
+1. **版本标签触发（`push: tags: ['v*']`）**：全量构建 Android、iOS、macOS、Windows、Linux（Flatpak）五端产物；标签含 `-`（如 `v0.2.34-beta.1`）自动发布为 `Pre-release`，否则发布为正式版。
+2. **手动触发（`workflow_dispatch`）**：可在 GitHub Actions 页面指定：
+   - `version`：目标版本号或标签（如 `v0.2.34-beta.1`；留空则基于 `pubspec.yaml` 自动生成）；
+   - `platform`：`all` 或单平台（`android` / `windows` / `macos` / `ios` / `linux`）；单平台重跑同一标签时会保留该 Release 已上传的其他平台产物；
+   - `prerelease`：是否标记为预发布（默认开启）。
+   若对应 Git 标签尚不存在，发布阶段会自动在当前构建提交创建该标签。
+3. **发布分支触发（`push: branches: ['release/*']`）**：推送到 `release/*` 分支时自动构建五端预发布包（同名分支新推送会自动取消上一轮进行中的分支构建，标签构建则不取消）。
+
+### 零私有 Secret 默认降级行为
+
+未配置任何自定义 Secret（仅使用 GitHub Actions 内置 `GITHUB_TOKEN`，需确保仓库 `Settings -> Actions -> General -> Workflow permissions` 开启 `Read and write permissions`）时：
+
+- **Android**：跳过 `google-services` 与 Firebase Crashlytics Gradle 插件及符号上传，使用默认 debug 签名产出三架构 APK（`arm64-v8a` / `armeabi-v7a` / `x86_64`）。
+- **macOS**：使用 adhoc 代码签名产出 `arm64` 与 `x86_64` DMG，跳过 Sparkle Ed25519 签名与 `appcast-macos-*.xml` 生成。
+- **iOS / Windows / Linux**：正常产出 `fluxdo-unsigned.ipa`、Windows 安装包 `.exe` 与绿色包 `.zip`、Linux `fluxdo-linux-x86_64.flatpak` 及全部产物的 `.sha256` 校验文件并上传至当前仓库 GitHub Release。
+- **Telegram / Changelog 回写**：未配置 Telegram Secret 时不启动 `telegram-bot-api` 容器；`CHANGELOG.md` 回写与 GitHub Pages 部署仅在稳定版满足条件时执行，且不会因分支保护或未开启 Pages 阻断 Release 发布。
+
+### 可选 Secrets 增强能力
+
+| Secret 名称 | 适用平台 / 阶段 | 配置后的作用 |
+| --- | --- | --- |
+| `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEY_PROPERTIES` | Android | 启用正式版 JKS 签名，保证覆盖安装签名一致 |
+| `GOOGLE_SERVICES_JSON` | Android | Base64 编码的 `google-services.json`，启用 Google Services 与 Firebase Crashlytics |
+| `GCP_WIF_PROVIDER`、`GCP_SA_EMAIL` | Android | 配合 `GOOGLE_SERVICES_JSON` 自动提取 `mobilesdk_app_id` 并上传 Dart 调试符号到 Crashlytics |
+| `MACOS_CODESIGN_P12_BASE64`、`MACOS_CODESIGN_P12_PASSWORD` | macOS | 启用自签代码签名证书，避免升级后 macOS 钥匙串重复授权弹窗 |
+| `SPARKLE_PRIVATE_KEY` | macOS | 对 DMG 与 `appcast-macos-*.xml` 进行 Ed25519 签名并随 Release 发布 Sparkle 自更新源 |
+| `TELEGRAM_API_ID`、`TELEGRAM_API_HASH`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID` | Telegram 通知 | 四个变量均非空时启动独立 `telegram` 任务，向频道推送更新说明与五端安装包 |

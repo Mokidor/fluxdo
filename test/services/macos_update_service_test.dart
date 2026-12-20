@@ -52,6 +52,25 @@ void main() {
     expect(await MacOSUpdateService.isVersionSkipped('2.0.1'), isFalse);
   });
 
+  test('forwards custom update repository to Sparkle when overridden', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'checkForUpdates');
+      expect(call.arguments, {
+        'githubProxy': '',
+        'version': '2.0.0',
+        'repository': 'Mokidor/fluxdo',
+      });
+      return true;
+    });
+    expect(
+      await MacOSUpdateService.checkForUpdates(
+        '2.0.0',
+        repository: 'Mokidor/fluxdo',
+      ),
+      isTrue,
+    );
+  });
+
   test('missing native bridge keeps startup reminders available', () async {
     expect(await MacOSUpdateService.isVersionSkipped('2.0.0'), isFalse);
   });

@@ -65,7 +65,37 @@ def list_all(endpoint):
     return [item for page in json.loads(result.stdout) for item in page]
 
 
-def publish_release(repository, tag, assets_directory, notes_path):
+def ensure_git_tag(repository, tag, *, create_if_missing=False, target_commitish=None):
+    try:
+        return api(f"repos/{repository}/git/ref/tags/{tag}")
+    except subprocess.CalledProcessError:
+        if not create_if_missing:
+            raise
+        commitish = (target_commitish or os.environ.get("GITHUB_SHA") or "").strip()
+        if not commitish:
+            raise ValueError(f"标签 {tag} 不存在，且未提供 --target-commitish 或 GITHUB_SHA")
+        if re.fullmatch(r"[0-9a-fA-F]{40}", commitish):
+            sha = commitish
+        else:
+            sha = api(f"repos/{repository}/commits/{commitish}")["sha"]
+        return api(
+            f"repos/{repository}/git/refs",
+            method="POST",
+            payload={"ref": f"refs/tags/{tag}", "sha": sha},
+        )
+
+
+def publish_release(
+    repository,
+    tag,
+    assets_directory,
+    notes_path,
+    *,
+    ensure_tag=False,
+    target_commitish=None,
+    keep_existing_assets=False,
+    force_prerelease=False,
+):
     version = Version.from_tag(tag)
     if version is None:
         raise ValueError(f"无法识别应用版本标签 {tag}")
@@ -74,9 +104,15 @@ def publish_release(repository, tag, assets_directory, notes_path):
         raise ValueError("发布目录中没有产物")
     notes = notes_path.read_text(encoding="utf-8")
     endpoint = f"repos/{repository}/releases"
+    is_prerelease = bool(version.prerelease) or bool(force_prerelease)
 
-    # 标签必须来自已构建的提交，避免 Release API 自动创建标签。
-    api(f"repos/{repository}/git/ref/tags/{tag}")
+    # 标签必须来自已构建的提交（手动/分支发版可在校验后显式绑定当前 commit 创建标签）。
+    ensure_git_tag(
+        repository,
+        tag,
+        create_if_missing=ensure_tag,
+        target_commitish=target_commitish,
+    )
     releases = list_all(endpoint)
     matching = []
     for release in releases:
@@ -98,12 +134,16 @@ def publish_release(repository, tag, assets_directory, notes_path):
         if current.get("immutable"):
             raise RuntimeError(f"Release {current['tag_name']} 已锁定，无法替换产物")
 
+    preserve_unlisted = bool(
+        keep_existing_assets and current is not None and current["tag_name"] == tag
+    )
+
     metadata = {
         "tag_name": tag,
         "name": f"FluxDO {tag}",
         "body": notes,
         "draft": True,
-        "prerelease": bool(version.prerelease),
+        "prerelease": is_prerelease,
         "make_latest": "false",
     }
     if current is None:
@@ -114,18 +154,22 @@ def publish_release(repository, tag, assets_directory, notes_path):
 
     # 复用 Release ID。产物替换期间保持草稿，失败后可用同一标签重跑。
     expected = {path.name: path.stat().st_size for path in assets}
-    for asset in list_all(f"{release_endpoint}/assets"):
-        if asset["name"] not in expected:
-            api(f"{endpoint}/assets/{asset['id']}", method="DELETE")
+    if not preserve_unlisted:
+        for asset in list_all(f"{release_endpoint}/assets"):
+            if asset["name"] not in expected:
+                api(f"{endpoint}/assets/{asset['id']}", method="DELETE")
     subprocess.run(
         ["gh", "release", "upload", tag, "--repo", repository, "--clobber", *map(str, assets)],
         check=True,
     )
     uploaded = list_all(f"{release_endpoint}/assets")
-    if (
-        {asset["name"]: asset["size"] for asset in uploaded} != expected
-        or any(asset["state"] != "uploaded" for asset in uploaded)
-    ):
+    uploaded_sizes = {asset["name"]: asset["size"] for asset in uploaded}
+    assets_match = (
+        all(uploaded_sizes.get(name) == size for name, size in expected.items())
+        if preserve_unlisted
+        else uploaded_sizes == expected
+    )
+    if not assets_match or any(asset["state"] != "uploaded" for asset in uploaded):
         raise RuntimeError("Release 产物尚未完整上传，保留草稿供重跑")
 
     api(
@@ -133,8 +177,8 @@ def publish_release(repository, tag, assets_directory, notes_path):
         method="PATCH",
         payload={
             "draft": False,
-            "prerelease": bool(version.prerelease),
-            "make_latest": "false" if version.prerelease else "legacy",
+            "prerelease": is_prerelease,
+            "make_latest": "false" if is_prerelease else "legacy",
         },
     )
     # 先完成新产物发布，再收拢同核心版本遗留的重复 Release。
@@ -152,6 +196,10 @@ def main():
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     parser.add_argument("--assets", type=Path, default=Path("dist"))
     parser.add_argument("--notes", type=Path, default=Path("release_notes.md"))
+    parser.add_argument("--ensure-tag", action="store_true")
+    parser.add_argument("--target-commitish", default=os.environ.get("GITHUB_SHA"))
+    parser.add_argument("--keep-existing-assets", action="store_true")
+    parser.add_argument("--force-prerelease", action="store_true")
     args = parser.parse_args()
     version = Version.from_tag(args.tag)
     if version is None:
@@ -161,7 +209,16 @@ def main():
         return
     if not args.repo:
         parser.error("需要 --repo 或 GITHUB_REPOSITORY")
-    published = publish_release(args.repo, args.tag, args.assets, args.notes)
+    published = publish_release(
+        args.repo,
+        args.tag,
+        args.assets,
+        args.notes,
+        ensure_tag=args.ensure_tag,
+        target_commitish=args.target_commitish,
+        keep_existing_assets=args.keep_existing_assets,
+        force_prerelease=args.force_prerelease,
+    )
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as destination:
             destination.write(f"published={str(published).lower()}\n")

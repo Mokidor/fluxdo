@@ -18,12 +18,19 @@ class MacOSUpdateService {
     }
   }
 
-  static Future<bool> checkForUpdates(String version) async {
+  static Future<bool> checkForUpdates(
+    String version, {
+    String? repository,
+  }) async {
     final proxy = await UpdateService.getGithubProxy();
+    final effectiveRepo = (repository ?? UpdateService.repository).trim();
     try {
       return await _channel.invokeMethod<bool>('checkForUpdates', {
             'githubProxy': proxy,
             'version': version,
+            if (effectiveRepo.isNotEmpty &&
+                effectiveRepo != UpdateService.defaultRepository)
+              'repository': effectiveRepo,
           }) ??
           false;
     } on MissingPluginException {

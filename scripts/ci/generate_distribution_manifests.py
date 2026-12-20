@@ -9,7 +9,8 @@ import re
 import zipfile
 
 
-REPOSITORY = "https://github.com/Lingyan000/fluxdo"
+DEFAULT_REPO = "Lingyan000/fluxdo"
+REPOSITORY = f"https://github.com/{DEFAULT_REPO}"
 PACKAGE_ID = "Lingyan000.FluxDO"
 SCHEMA_VERSION = "1.28.0"
 
@@ -22,7 +23,18 @@ def checksum(path):
     return digest.hexdigest()
 
 
-def manifests(version, hashes):
+def _resolve_repo_identity(repo):
+    normalized = (repo or DEFAULT_REPO).strip().strip("/")
+    if "/" not in normalized:
+        raise ValueError(f"Invalid repository '{normalized}', expected owner/repo")
+    if normalized.lower() == DEFAULT_REPO.lower():
+        return DEFAULT_REPO, REPOSITORY, "Lingyan000", PACKAGE_ID
+    owner = normalized.split("/", 1)[0]
+    return normalized, f"https://github.com/{normalized}", owner, f"{owner}.FluxDO"
+
+
+def manifests(version, hashes, repo=DEFAULT_REPO):
+    _, repository_url, owner, package_id = _resolve_repo_identity(repo)
     cask = f'''cask "fluxdo" do
   arch arm: "arm64", intel: "x86_64"
 
@@ -30,10 +42,10 @@ def manifests(version, hashes):
   sha256 arm:   "{hashes['fluxdo-macos-arm64.dmg']}",
          intel: "{hashes['fluxdo-macos-x86_64.dmg']}"
 
-  url "{REPOSITORY}/releases/download/v#{{version}}/fluxdo-macos-#{{arch}}.dmg"
+  url "{repository_url}/releases/download/v#{{version}}/fluxdo-macos-#{{arch}}.dmg"
   name "FluxDO"
   desc "Unofficial Linux.do community client"
-  homepage "{REPOSITORY}"
+  homepage "{repository_url}"
 
   auto_updates true
   depends_on macos: :monterey
@@ -41,30 +53,30 @@ def manifests(version, hashes):
   app "fluxdo.app"
 end
 '''
-    root = f"winget/manifests/l/Lingyan000/FluxDO/{version}/{PACKAGE_ID}"
-    common = f"PackageIdentifier: {PACKAGE_ID}\nPackageVersion: {json.dumps(version)}\n"
+    root = f"winget/manifests/{owner[0].lower()}/{owner}/FluxDO/{version}/{package_id}"
+    common = f"PackageIdentifier: {package_id}\nPackageVersion: {json.dumps(version)}\n"
     installer = common + f'''InstallerType: inno
 Scope: user
 UpgradeBehavior: install
 ProductCode: '{{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}}_is1'
 Installers:
 - Architecture: x64
-  InstallerUrl: {REPOSITORY}/releases/download/v{version}/fluxdo-windows-x86_64-setup.exe
+  InstallerUrl: {repository_url}/releases/download/v{version}/fluxdo-windows-x86_64-setup.exe
   InstallerSha256: {hashes['fluxdo-windows-x86_64-setup.exe'].upper()}
 ManifestType: installer
 ManifestVersion: {SCHEMA_VERSION}
 '''
     locale = common + f'''PackageLocale: en-US
 Publisher: FluxDO
-PublisherUrl: {REPOSITORY}
-PublisherSupportUrl: {REPOSITORY}/issues
+PublisherUrl: {repository_url}
+PublisherSupportUrl: {repository_url}/issues
 PackageName: FluxDO
-PackageUrl: {REPOSITORY}
+PackageUrl: {repository_url}
 License: GPL-3.0
-LicenseUrl: {REPOSITORY}/blob/main/LICENSE
+LicenseUrl: {repository_url}/blob/main/LICENSE
 ShortDescription: Unofficial Linux.do community client
 Moniker: fluxdo
-ReleaseNotesUrl: {REPOSITORY}/releases/tag/v{version}
+ReleaseNotesUrl: {repository_url}/releases/tag/v{version}
 ManifestType: defaultLocale
 ManifestVersion: {SCHEMA_VERSION}
 '''
@@ -86,6 +98,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--assets", type=Path, default=Path("dist"))
+    parser.add_argument("--repo", default=DEFAULT_REPO)
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         parser.error("Only stable release versions can be distributed")
@@ -95,7 +108,7 @@ def main():
     }
     output = args.assets / "fluxdo-package-managers.zip"
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, content in manifests(args.version, hashes).items():
+        for name, content in manifests(args.version, hashes, repo=args.repo).items():
             archive.writestr(name, content)
     print(f"Generated {output}")
 

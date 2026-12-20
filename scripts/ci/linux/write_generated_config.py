@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -41,6 +44,27 @@ def parse_version(pubspec_path: Path) -> tuple[str, int, int, int, int]:
     raise SystemExit(f"unable to parse version from {pubspec_path}")
 
 
+def encode_dart_defines(project_root: Path) -> str:
+    defines: dict[str, str] = {}
+    defines_file = project_root / ".fluxdo-dart-defines.json"
+    if defines_file.is_file():
+        loaded = json.loads(defines_file.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            for key, value in loaded.items():
+                if isinstance(key, str) and isinstance(value, str) and value.strip():
+                    defines[key] = value.strip()
+    for key in ("FLUXDO_RELEASE_VERSION", "FLUXDO_UPDATE_REPO"):
+        env_value = os.environ.get(key, "").strip()
+        if env_value:
+            defines[key] = env_value
+    if not defines:
+        return ""
+    return ",".join(
+        base64.b64encode(f"{key}={value}".encode("utf-8")).decode("ascii")
+        for key, value in defines.items()
+    )
+
+
 def main() -> int:
     if len(sys.argv) != 5:
         print(
@@ -56,6 +80,8 @@ def main() -> int:
 
     version, major, minor, patch, build_number = parse_version(project_root / "pubspec.yaml")
     package_config = (project_root / ".dart_tool" / "package_config.json").resolve().as_posix()
+    encoded_defines = encode_dart_defines(project_root)
+    dart_defines_line = f'\n  "DART_DEFINES={encoded_defines}"' if encoded_defines else ""
 
     output = f"""# Generated code do not commit.
 file(TO_CMAKE_PATH "{flutter_root.as_posix()}" FLUTTER_ROOT)
@@ -75,7 +101,7 @@ list(APPEND FLUTTER_TOOL_ENVIRONMENT
   "DART_OBFUSCATION=false"
   "TRACK_WIDGET_CREATION=false"
   "TREE_SHAKE_ICONS=false"
-  "PACKAGE_CONFIG={package_config}"
+  "PACKAGE_CONFIG={package_config}"{dart_defines_line}
 )
 """
 
