@@ -6,6 +6,7 @@ on:
       - 'v*'
     branches:
       - 'release/*'
+      - 'feat/multi-account-release'
   workflow_dispatch:
     inputs:
       version:
