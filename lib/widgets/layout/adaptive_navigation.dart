@@ -231,6 +231,7 @@ class _NavigationRailItem extends StatelessWidget {
 
     return Tooltip(
       message: extended ? '' : label,
+      triggerMode: onLongPress != null ? TooltipTriggerMode.manual : null,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: Material(
@@ -439,6 +440,7 @@ class _AdaptiveBottomNavigationState
             defaultIcon: d.selectedIcon,
           ),
           label: d.label,
+          tooltip: d.onLongPress != null ? '' : null,
         );
         if (d.onLongPress == null) return destination;
         return GestureDetector(
@@ -902,6 +904,7 @@ class _CapsuleNavItem extends StatelessWidget {
       selected: selected,
       child: Tooltip(
         message: dest.label,
+        triggerMode: onLongPress != null ? TooltipTriggerMode.manual : null,
         child: InkWell(
           // 墨水跟随 pill 的 stadium 造型（pill 铺满整个条目）
           customBorder: RoundedSuperellipseBorder(
