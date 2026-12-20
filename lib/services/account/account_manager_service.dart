@@ -203,7 +203,6 @@ class AccountManagerService extends ChangeNotifier {
     return _mutex.synchronized(action);
   }
 
-  @protected
   void setTransitioning(bool value) {
     if (_isTransitioning == value) return;
     _isTransitioning = value;
@@ -588,7 +587,9 @@ class AccountManagerService extends ChangeNotifier {
   }
 
   /// 保存当前活跃账号的会话与偏好槽位，随后切换到干净的「添加账号」上下文（保留设备级 `cf_clearance`）。
+  /// 若传入 [reloginAccountKey]，则允许登录页读取该已保存账号的历史凭证以便快速重新登录。
   Future<void> prepareCleanContextForAddAccount({
+    String? reloginAccountKey,
     bool clearWebView = true,
   }) async {
     final prefs = await _ensurePrefs();
@@ -625,11 +626,13 @@ class AccountManagerService extends ChangeNotifier {
       clearWebView: clearWebView,
     );
     await _clearActivePrefs(prefs);
+    final isReloginTarget =
+        reloginAccountKey != null && reloginAccountKey.isNotEmpty;
     _bindServiceScopes(
-      null,
-      isAdding: true,
+      isReloginTarget ? reloginAccountKey : null,
+      isAdding: !isReloginTarget,
       restoredCsrfToken: null,
-      allowLegacyFallback: false,
+      allowLegacyFallback: isReloginTarget && _accounts.length <= 1,
       updateCsrfMemory: true,
     );
     await _userApiKeyService.clearPendingNonce();
@@ -742,6 +745,60 @@ class AccountManagerService extends ChangeNotifier {
     );
     notifyListeners();
     return incomingSession;
+  }
+
+  /// 被动登录失效时：仅将当前活跃账号标记为「已过期」，清理当前运行态会话（保留 `cf_clearance`），绝不触碰其他账号。
+  Future<StoredAccount?> deactivateActiveAccountOnExpiry({
+    String? reason,
+    bool clearWebView = true,
+  }) async {
+    final prefs = await _ensurePrefs();
+    _persistDebounce?.cancel();
+    _persistDebounce = null;
+
+    final current = activeAccount;
+    Set<String> currentHosts = const <String>{};
+    StoredAccount? updated;
+
+    if (current != null) {
+      await _snapshotActivePrefsToSlot(prefs, current.accountKey);
+      try {
+        final snap = await _sessionStore.readSession(current.accountKey);
+        currentHosts = snap.knownHosts;
+      } catch (_) {}
+      await _sessionStore.clearAuthCookies(
+        current.accountKey,
+        authCookieNames: CookieJarService.authCookieNames,
+      );
+      await _csrfService.deleteAccountScope(current.accountKey);
+
+      updated = current.copyWith(
+        sessionExpired: true,
+        expiredReason: reason,
+      );
+      _accounts = [
+        for (final a in _accounts)
+          if (a.accountKey == current.accountKey) updated else a,
+      ];
+    }
+
+    _activeAccountKey = null;
+    await _clearActivePrefs(prefs);
+    await _cookieJar.switchAccountCookies(
+      const [],
+      extraHosts: currentHosts,
+      clearWebView: clearWebView,
+    );
+    _bindServiceScopes(
+      null,
+      isAdding: false,
+      restoredCsrfToken: null,
+      allowLegacyFallback: false,
+      updateCsrfMemory: true,
+    );
+    await _persistRegistry(prefs);
+    notifyListeners();
+    return updated;
   }
 
   /// 仅将指定账号（默认当前活跃账号）标记为「会话已过期」并清除其失效认证令牌，绝不触碰其他保存账号。

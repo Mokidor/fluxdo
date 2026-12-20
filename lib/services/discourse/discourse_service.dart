@@ -34,7 +34,9 @@ import '../../models/chat/chat_channel.dart';
 import '../../models/chat/chat_message.dart';
 
 import '../../constants.dart';
+import '../../models/stored_account.dart';
 import '../../providers/message_bus_providers.dart';
+import '../account/account_manager_service.dart';
 import '../auth_session.dart';
 import '../auth_issue_notice_service.dart';
 import '../cf_clearance_refresh_service.dart';
@@ -290,7 +292,14 @@ class DiscourseService extends _DiscourseServiceBase
   @override
   Future<void> _loadStoredCredentials() async {
     _tToken = await _cookieJar.getTToken();
-    _username = await _storage.read(key: _usernameKey);
+    final manager = AccountManagerService.instance;
+    if (manager.isAddingAccount) {
+      _username = null;
+      return;
+    }
+    _username =
+        manager.activeAccount?.username ??
+        await _storage.read(key: _usernameKey);
   }
 }
 

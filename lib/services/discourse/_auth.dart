@@ -1216,6 +1216,9 @@ mixin _AuthMixin on _DiscourseServiceBase {
       'afterTHash': _safeTokenHash(afterFingerprint),
       'hasForumSessionAfter': sessionState.hasForumSession,
     });
+    if (afterFingerprint != null && afterFingerprint.isNotEmpty) {
+      AccountManagerService.instance.schedulePersistActiveSession();
+    }
 
     return sessionState;
   }
@@ -1404,8 +1407,10 @@ mixin _AuthMixin on _DiscourseServiceBase {
     AuthSession().advance();
 
     try {
-      // callApi: false —— 会话已被服务端撤销，再调 DELETE /session 只会 403
-      await logout(callApi: false, refreshPreload: true);
+      await _expireActiveSessionLocally(
+        reason: S.current.auth_loggedOutByServer,
+        refreshPreload: true,
+      );
     } finally {
       // 无论清理是否抛错都要释锁并广播，否则会卡在“凭证已清、UI 以为还
       // 登录着”的中间态（同 logout() 里第四~六步的 try/finally 理由）
@@ -1488,9 +1493,59 @@ mixin _AuthMixin on _DiscourseServiceBase {
     });
 
     await AuthIssueNoticeService.instance.recordPassiveLogout();
-    await logout(callApi: false, refreshPreload: true);
+    await _expireActiveSessionLocally(reason: message, refreshPreload: true);
     _isLoggingOut = false;
     _authErrorController.add(message);
+  }
+
+  /// 被动失效时的单账号隔离清理：仅标记当前活跃账号为「登录已过期」并清理当前运行态，
+  /// 不调用服务端登出、不移除账号注册表项、不触碰其他已保存账号的会话或凭证。
+  Future<void> _expireActiveSessionLocally({
+    required String reason,
+    bool refreshPreload = true,
+    bool clearWebView = true,
+  }) async {
+    final manager = AccountManagerService.instance;
+    await manager.runExclusively(() async {
+      AuthSession().advance();
+      MessageBusService().stopAll();
+      CfClearanceRefreshService().stopInBackground(reason: 'session_expired');
+      WebViewAdapterSettingsService.instance.resetSessionFallback();
+      CfChallengeService().resetSessionCompatibilityDecision();
+      CfClearanceAuthority.instance.reset();
+
+      try {
+        _clearPreviousTTokenFallback();
+        _tToken = null;
+        _username = null;
+        _cachedUserSummary = null;
+        _cachedUserSummaryUsername = null;
+        _userSummaryCacheTime = null;
+        await _storage.delete(key: DiscourseService._usernameKey);
+        _credentialsLoaded = false;
+        WebViewSessionCookieRefreshService.instance.resetSessionState();
+
+        await manager.deactivateActiveAccountOnExpiry(
+          reason: reason,
+          clearWebView: clearWebView,
+        );
+
+        PreloadedDataService().reset();
+        if (refreshPreload) {
+          try {
+            await PreloadedDataService().refresh().timeout(
+              _preloadRefreshTimeout,
+            );
+          } catch (e) {
+            debugPrint('[DiscourseService] 被动失效后预加载刷新失败(忽略): $e');
+          }
+        }
+      } finally {
+        currentUserNotifier.value = null;
+        _authStateController.add(null);
+        _resetStrikes();
+      }
+    });
   }
 
   /// 检查是否已登录
@@ -1499,10 +1554,16 @@ mixin _AuthMixin on _DiscourseServiceBase {
   /// 避免本地有 cookie 但服务端已撤销 session 的"假在线"状态。
   /// 网络异常时保守返回 true（保留本地状态）。
   Future<bool> isLoggedIn() async {
+    final manager = AccountManagerService.instance;
+    if (manager.isAddingAccount) return false;
+
     final tToken = await _cookieJar.getTToken();
     if (tToken == null || tToken.isEmpty) return false;
 
-    final username = await _storage.read(key: DiscourseService._usernameKey);
+    final username =
+        _username ??
+        manager.activeAccount?.username ??
+        await _storage.read(key: DiscourseService._usernameKey);
     if (username == null || username.isEmpty) return false;
 
     // 服务端验证
@@ -1531,7 +1592,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
         'level': 'warning',
         'type': 'auth',
         'event': 'auth_session_check_failed',
-        'message': '登录态检查返回 200 但无 current_user，执行登出',
+        'message': '登录态检查返回 200 但无 current_user，标记当前账号失效',
         'statusCode': response.statusCode,
         'memHasToken': _tToken != null && _tToken!.isNotEmpty,
         'memTLen': _tokenLength(_tToken),
@@ -1541,7 +1602,10 @@ mixin _AuthMixin on _DiscourseServiceBase {
         'jarTHash': _safeTokenHash(tToken),
         ..._sentTDiagnostics(response.requestOptions),
       });
-      await logout(callApi: false, refreshPreload: false);
+      await _expireActiveSessionLocally(
+        reason: S.current.auth_loginExpiredTitle,
+        refreshPreload: false,
+      );
       return false;
     } on DioException catch (e) {
       final status = e.response?.statusCode;
@@ -1552,7 +1616,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
           'level': 'warning',
           'type': 'auth',
           'event': 'auth_session_check_failed',
-          'message': '登录态检查被服务端拒绝，执行登出',
+          'message': '登录态检查被服务端拒绝，标记当前账号失效',
           'statusCode': status,
           'errorType': e.type.toString(),
           'memHasToken': _tToken != null && _tToken!.isNotEmpty,
@@ -1563,7 +1627,10 @@ mixin _AuthMixin on _DiscourseServiceBase {
           'jarTHash': _safeTokenHash(tToken),
           ..._sentTDiagnostics(e.response?.requestOptions ?? e.requestOptions),
         });
-        await logout(callApi: false, refreshPreload: false);
+        await _expireActiveSessionLocally(
+          reason: S.current.auth_loginExpiredTitle,
+          refreshPreload: false,
+        );
         return false;
       }
       // 网络异常/CF 验证等 → 保守保留本地状态
@@ -1591,6 +1658,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
     _tToken = tToken;
     _credentialsLoaded = false;
     AuthIssueNoticeService.instance.clearSessionCookieRepairHint();
+    AccountManagerService.instance.schedulePersistActiveSession();
     WebViewSessionCookieRefreshService.instance.ensureInBackground(
       reason: 'login_success',
       force: forceBrowserSessionSync,
@@ -1602,6 +1670,327 @@ mixin _AuthMixin on _DiscourseServiceBase {
   Future<void> saveUsername(String username) async {
     _username = username;
     await _storage.write(key: DiscourseService._usernameKey, value: username);
+  }
+
+  /// 切换到另一个已保存的有效账号（全程互斥保护，绝不调用服务端登出或撤销原账号 API Key）。
+  ///
+  /// 返回 `false` 表示目标账号不存在或会话已过期（调用方应引导该账号重新登录）。
+  Future<bool> switchToAccount(
+    String accountKey, {
+    bool clearWebView = true,
+    bool refreshPreload = true,
+  }) async {
+    final manager = AccountManagerService.instance;
+    return manager.runExclusively(() async {
+      final target = manager.findByKey(accountKey);
+      if (target == null || target.sessionExpired) return false;
+      if (manager.activeAccountKey == accountKey &&
+          !manager.isAddingAccount &&
+          _tToken != null &&
+          _tToken!.isNotEmpty) {
+        return true;
+      }
+
+      manager.setTransitioning(true);
+      try {
+        // 1. 切断所有在途请求与后台轮询，绝不调用服务端登出
+        AuthSession().advance();
+        MessageBusService().stopAll();
+        CfClearanceRefreshService().stopInBackground(reason: 'account_switch');
+        WebViewAdapterSettingsService.instance.resetSessionFallback();
+        WebViewSessionCookieRefreshService.instance.resetSessionState();
+
+        // 2. 切换底层账号 Cookie（保留 cf_clearance）、CSRF 与按账号偏好槽位
+        final incoming = await manager.activateStoredAccountStorage(
+          accountKey,
+          clearWebView: clearWebView,
+        );
+        if (!incoming.hasAuthSession) {
+          await manager.deactivateActiveAccountOnExpiry(
+            reason: S.current.auth_loginExpiredTitle,
+            clearWebView: clearWebView,
+          );
+          _tToken = null;
+          _username = null;
+          await _storage.delete(key: DiscourseService._usernameKey);
+          currentUserNotifier.value = null;
+          _authStateController.add(null);
+          return false;
+        }
+
+        // 3. 同步内存认证态与用户名指针
+        _clearPreviousTTokenFallback();
+        final nextToken = await _cookieJar.getTToken();
+        _tToken = (nextToken != null && nextToken.isNotEmpty)
+            ? nextToken
+            : null;
+        final active = manager.activeAccount;
+        _username = active?.username;
+        if (_username != null && _username!.isNotEmpty) {
+          await _storage.write(
+            key: DiscourseService._usernameKey,
+            value: _username!,
+          );
+        }
+        _cachedUserSummary = null;
+        _cachedUserSummaryUsername = null;
+        _userSummaryCacheTime = null;
+        _credentialsLoaded = false;
+        _resetStrikes();
+        AuthIssueNoticeService.instance.clearSessionCookieRepairHint();
+
+        // 4. 重置并预热新账号的站点预加载数据
+        PreloadedDataService().reset();
+        if (refreshPreload) {
+          try {
+            await PreloadedDataService().refresh().timeout(
+              _preloadRefreshTimeout,
+            );
+          } catch (e) {
+            debugPrint('[DiscourseService] 切号预加载刷新失败(忽略): $e');
+          }
+        }
+
+        if (_tToken != null && _tToken!.isNotEmpty) {
+          WebViewSessionCookieRefreshService.instance.ensureInBackground(
+            reason: 'account_switch',
+            force: true,
+          );
+        }
+
+        currentUserNotifier.value = null;
+        _authStateController.add(null);
+        return true;
+      } finally {
+        manager.setTransitioning(false);
+      }
+    });
+  }
+
+  /// 进入「添加新账号」（或指定过期账号重新登录）的干净会话上下文：
+  /// 先保存当前活跃账号最新会话，再清理活跃认证 Cookie（保留 `cf_clearance`），绝不调用服务端登出。
+  Future<void> beginAddAccountContext({
+    String? reloginAccountKey,
+    bool clearWebView = true,
+  }) async {
+    final manager = AccountManagerService.instance;
+    await manager.runExclusively(() async {
+      manager.setTransitioning(true);
+      try {
+        AuthSession().advance();
+        MessageBusService().stopAll();
+        CfClearanceRefreshService().stopInBackground(reason: 'add_account');
+        WebViewSessionCookieRefreshService.instance.resetSessionState();
+
+        await manager.prepareCleanContextForAddAccount(
+          reloginAccountKey: reloginAccountKey,
+          clearWebView: clearWebView,
+        );
+
+        _clearPreviousTTokenFallback();
+        _tToken = null;
+        _username = null;
+        _credentialsLoaded = false;
+        _resetStrikes();
+      } finally {
+        manager.setTransitioning(false);
+      }
+    });
+  }
+
+  /// 用户取消或放弃添加账号流程时，无损恢复进入前的活跃账号会话与状态。
+  Future<StoredAccount?> rollbackAddAccountContextIfNeeded({
+    bool clearWebView = true,
+    bool refreshPreload = false,
+  }) async {
+    final manager = AccountManagerService.instance;
+    if (!manager.isAddingAccount) return manager.activeAccount;
+
+    return manager.runExclusively(() async {
+      if (!manager.isAddingAccount) return manager.activeAccount;
+      manager.setTransitioning(true);
+      try {
+        AuthSession().advance();
+        WebViewSessionCookieRefreshService.instance.resetSessionState();
+
+        final restored = await manager.restoreStagedAccountAfterCancel(
+          clearWebView: clearWebView,
+        );
+        _clearPreviousTTokenFallback();
+        final restoredToken = await _cookieJar.getTToken();
+        _tToken = (restoredToken != null && restoredToken.isNotEmpty)
+            ? restoredToken
+            : null;
+        _username = restored?.username;
+        if (_username != null && _username!.isNotEmpty) {
+          await _storage.write(
+            key: DiscourseService._usernameKey,
+            value: _username!,
+          );
+        } else {
+          await _storage.delete(key: DiscourseService._usernameKey);
+        }
+        _credentialsLoaded = false;
+        _resetStrikes();
+
+        if (restored != null && _tToken != null && _tToken!.isNotEmpty) {
+          if (refreshPreload) {
+            try {
+              await PreloadedDataService().refresh().timeout(
+                _preloadRefreshTimeout,
+              );
+            } catch (_) {}
+          }
+          WebViewSessionCookieRefreshService.instance.ensureInBackground(
+            reason: 'add_account_rollback',
+            force: false,
+          );
+        }
+        _authStateController.add(null);
+        return restored;
+      } finally {
+        manager.setTransitioning(false);
+      }
+    });
+  }
+
+  /// 退出并移除单个账号：
+  /// - 若移除的是非当前活跃账号：仅清理该账号本地数据，不打断当前活跃会话；
+  /// - 若移除的是当前活跃账号：可选调用服务端登出撤销该账号会话，清理其本地数据；
+  ///   若列表仍有其他有效账号则自动切换到下一个有效账号，否则回到未登录态。
+  Future<({StoredAccount? switchedTo, bool loggedOutAll})> logoutAccount({
+    String? accountKey,
+    bool callApi = true,
+    bool refreshPreload = true,
+    bool clearWebView = true,
+  }) async {
+    final manager = AccountManagerService.instance;
+    return manager.runExclusively(() async {
+      final targetKey = accountKey ?? manager.activeAccountKey;
+      if (targetKey == null || targetKey.isEmpty) {
+        await _logoutAllInternal(
+          callApi: callApi,
+          refreshPreload: refreshPreload,
+          clearWebView: clearWebView,
+        );
+        return (switchedTo: null, loggedOutAll: true);
+      }
+
+      final isCurrentActive = targetKey == manager.activeAccountKey;
+      if (!isCurrentActive) {
+        // 移除后台保存账号：绝不触碰当前活跃账号的 CookieJar、连接或服务端会话
+        await manager.purgeRemovedAccountStorage(
+          targetKey,
+          clearActiveRuntimeIfCurrent: false,
+          clearWebView: false,
+        );
+        return (switchedTo: manager.activeAccount, loggedOutAll: false);
+      }
+
+      manager.setTransitioning(true);
+      try {
+        AuthSession().advance();
+        MessageBusService().stopAll();
+        CfClearanceRefreshService().stopInBackground(reason: 'logout_account');
+        WebViewAdapterSettingsService.instance.resetSessionFallback();
+        CfChallengeService().resetSessionCompatibilityDecision();
+        CfClearanceAuthority.instance.reset();
+
+        if (callApi) {
+          try {
+            await _performLogoutApiCalls().timeout(_logoutApiTimeout);
+          } on TimeoutException {
+            debugPrint(
+              '[DiscourseService] 登出 API 超时 (${_logoutApiTimeout.inSeconds}s)，继续清理本地状态',
+            );
+          }
+        }
+
+        final nextCandidate = manager.pickNextValidAccount(
+          excludeKey: targetKey,
+        );
+        await manager.purgeRemovedAccountStorage(
+          targetKey,
+          clearActiveRuntimeIfCurrent: nextCandidate == null,
+          clearWebView: clearWebView,
+        );
+
+        if (nextCandidate != null) {
+          final incoming = await manager.activateStoredAccountStorage(
+            nextCandidate.accountKey,
+            clearWebView: clearWebView,
+          );
+          if (incoming.hasAuthSession) {
+            _clearPreviousTTokenFallback();
+            final nextToken = await _cookieJar.getTToken();
+            _tToken = (nextToken != null && nextToken.isNotEmpty)
+                ? nextToken
+                : null;
+            _username = nextCandidate.username;
+            await _storage.write(
+              key: DiscourseService._usernameKey,
+              value: nextCandidate.username,
+            );
+            _cachedUserSummary = null;
+            _cachedUserSummaryUsername = null;
+            _userSummaryCacheTime = null;
+            _credentialsLoaded = false;
+            _resetStrikes();
+            WebViewSessionCookieRefreshService.instance.resetSessionState();
+            PreloadedDataService().reset();
+            if (refreshPreload) {
+              try {
+                await PreloadedDataService().refresh().timeout(
+                  _preloadRefreshTimeout,
+                );
+              } catch (e) {
+                debugPrint('[DiscourseService] 退号自动切号预加载刷新失败(忽略): $e');
+              }
+            }
+            if (_tToken != null && _tToken!.isNotEmpty) {
+              WebViewSessionCookieRefreshService.instance.ensureInBackground(
+                reason: 'logout_auto_switch',
+                force: true,
+              );
+            }
+            currentUserNotifier.value = null;
+            _authStateController.add(null);
+            return (switchedTo: manager.activeAccount, loggedOutAll: false);
+          } else {
+            await manager.deactivateActiveAccountOnExpiry(
+              reason: S.current.auth_loginExpiredTitle,
+              clearWebView: clearWebView,
+            );
+          }
+        }
+
+        _clearPreviousTTokenFallback();
+        _tToken = null;
+        _username = null;
+        _cachedUserSummary = null;
+        _cachedUserSummaryUsername = null;
+        _userSummaryCacheTime = null;
+        await _storage.delete(key: DiscourseService._usernameKey);
+        _credentialsLoaded = false;
+        WebViewSessionCookieRefreshService.instance.resetSessionState();
+        PreloadedDataService().reset();
+        if (refreshPreload) {
+          try {
+            await PreloadedDataService().refresh().timeout(
+              _preloadRefreshTimeout,
+            );
+          } catch (e) {
+            debugPrint('[DiscourseService] 登出后预加载刷新失败(忽略): $e');
+          }
+        }
+        currentUserNotifier.value = null;
+        _authStateController.add(null);
+        _resetStrikes();
+        return (switchedTo: null, loggedOutAll: true);
+      } finally {
+        manager.setTransitioning(false);
+      }
+    });
   }
 
   /// 登出 API 调用的总超时。
@@ -1619,7 +2008,9 @@ mixin _AuthMixin on _DiscourseServiceBase {
     await UserApiKeyService().revokeAndClear(_dio);
 
     final usernameForLogout =
-        _username ?? await _storage.read(key: DiscourseService._usernameKey);
+        _username ??
+        AccountManagerService.instance.activeAccount?.username ??
+        await _storage.read(key: DiscourseService._usernameKey);
     if (usernameForLogout == null || usernameForLogout.isEmpty) return;
 
     try {
@@ -1636,24 +2027,38 @@ mixin _AuthMixin on _DiscourseServiceBase {
     }
   }
 
-  /// 登出
+  /// 登出当前账号（委托给多账号安全的单号登出流程；无已登记账号时清理本地运行态）。
   Future<void> logout({bool callApi = true, bool refreshPreload = true}) async {
-    // ===== 第一步：切断所有旧请求 =====
-    AuthSession().advance();
+    final manager = AccountManagerService.instance;
+    if (manager.activeAccountKey != null) {
+      await logoutAccount(
+        accountKey: manager.activeAccountKey,
+        callApi: callApi,
+        refreshPreload: refreshPreload,
+      );
+      return;
+    }
+    await manager.runExclusively(
+      () => _logoutAllInternal(
+        callApi: callApi,
+        refreshPreload: refreshPreload,
+        clearWebView: true,
+      ),
+    );
+  }
 
-    // ===== 第二步：主动停止后台 Service =====
+  Future<void> _logoutAllInternal({
+    required bool callApi,
+    required bool refreshPreload,
+    required bool clearWebView,
+  }) async {
+    AuthSession().advance();
     MessageBusService().stopAll();
     CfClearanceRefreshService().stopInBackground(reason: 'logout');
     WebViewAdapterSettingsService.instance.resetSessionFallback();
     CfChallengeService().resetSessionCompatibilityDecision();
-    // 在位 cf_clearance 的「被撞」标记随登录会话失效，一并清空
     CfClearanceAuthority.instance.reset();
 
-    // ===== 第三步：调用登出 API（可选，用新的 generation） =====
-    //
-    // 整段带超时兜底:登出是用户的明确意图,本地状态清理(第四步起)绝不能
-    // 被网络卡住。服务端会话没撤销掉是可接受的降级——本地凭证清干净后,
-    // 那个会话也无法再被这台设备使用。
     if (callApi) {
       try {
         await _performLogoutApiCalls().timeout(_logoutApiTimeout);
@@ -1673,11 +2078,6 @@ mixin _AuthMixin on _DiscourseServiceBase {
       }
     }
 
-    // ===== 第四步：清除内存状态 =====
-    //
-    // 第四~六步用 try/finally 包住:凭证已经清掉、状态广播却没发出去是最坏
-    // 的中间态(UI 仍以为在登录中)。secure storage 写入与 cookie 清理都是
-    // 平台通道调用,理论上可能抛,那时也必须把广播补上。
     try {
       _clearPreviousTTokenFallback();
       _tToken = null;
@@ -1687,23 +2087,14 @@ mixin _AuthMixin on _DiscourseServiceBase {
       _userSummaryCacheTime = null;
       await _storage.delete(key: DiscourseService._usernameKey);
       _credentialsLoaded = false;
-      // bootstrap 成功态是「进程 × 登录会话」级(浏览器语义:每页面加载一次),
-      // 换账号 = 新浏览器会话,这里复位让下一个会话重新跑一次。
       WebViewSessionCookieRefreshService.instance.resetSessionState();
 
-      // ===== 第五步：清除 Cookie（保留 cf_clearance）=====
       await _cookieSync.reset();
-      final cfClearanceCookie = await _cookieJar.getCfClearanceCookie();
-      await _cookieJar.clearAll();
-      if (cfClearanceCookie != null) {
-        await _cookieJar.restoreCfClearance(cfClearanceCookie);
-      }
+      await _cookieJar.switchAccountCookies(
+        const [],
+        clearWebView: clearWebView,
+      );
 
-      // ===== 第六步：刷新预加载数据（确保新状态就绪后再广播）=====
-      //
-      // 尽力而为:这一步是为下一个匿名会话预热站点数据,不是登出的必要条件。
-      // 它发 GET / 拉首页 HTML,可能撞 CF 盾、被限流、或解析失败抛
-      // FormatException —— 任何一种都不该让登出流程中断。
       PreloadedDataService().reset();
       if (refreshPreload) {
         try {
@@ -1723,11 +2114,8 @@ mixin _AuthMixin on _DiscourseServiceBase {
         }
       }
     } finally {
-      // ===== 第七步：广播状态变更（无论前面是否出错都必须执行）=====
       currentUserNotifier.value = null;
       _authStateController.add(null);
-
-      // ===== 第八步：重置 auth strike 状态 =====
       _resetStrikes();
     }
   }

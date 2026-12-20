@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import '../constants.dart';
 import '../providers/preferences_provider.dart';
+import '../services/account/account_manager_service.dart';
 import '../services/credential_store_service.dart';
 import '../services/auth_session.dart';
 import '../services/discourse/discourse_service.dart';
@@ -759,6 +760,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
       } catch (_) {}
 
       await _finalizeLoginBootstrap(
+        username: username,
         currentUrl: currentUrl,
         token: finalToken,
         pageHtml: pageHtml,
@@ -1025,6 +1027,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   Future<void> _finalizeLoginBootstrap({
+    required String username,
     required String? currentUrl,
     required String token,
     String? pageHtml,
@@ -1036,6 +1039,25 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     const finalizeTimeout = Duration(seconds: 8);
 
     var loginReadyNotified = false;
+    var accountRegistered = false;
+    Future<void> ensureRegistered() async {
+      if (accountRegistered) return;
+      accountRegistered = true;
+      final preloadedUser = PreloadedDataService().currentUserSync;
+      final resolvedUsername = preloadedUser?['username']?.toString().trim();
+      final effectiveUsername =
+          (resolvedUsername != null && resolvedUsername.isNotEmpty)
+              ? resolvedUsername
+              : username;
+      if (effectiveUsername != username && effectiveUsername.isNotEmpty) {
+        await _service.saveUsername(effectiveUsername);
+      }
+      await AccountManagerService.instance.registerLoginSession(
+        username: effectiveUsername,
+        preloadedCurrentUser: preloadedUser,
+      );
+    }
+
     try {
       final reusedPreloaded = await LoginReadyCoordinator(
         hydrateFromHtml: PreloadedDataService().hydrateFromHtml,
@@ -1043,14 +1065,18 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
           debugPrint('[Login] 当前页面无可复用首页数据，回退到 HTTP refresh');
           await PreloadedDataService().refresh();
         },
-        notifyLoginReady: (finalToken) {
+        notifyLoginReady: (_) {
           loginReadyNotified = true;
-          _service.onLoginSuccess(
-            finalToken,
-            forceBrowserSessionSync: !browserSessionSynced,
-          );
         },
       ).finalize(token: token, pageHtml: pageHtml).timeout(finalizeTimeout);
+
+      await ensureRegistered();
+      if (loginReadyNotified) {
+        _service.onLoginSuccess(
+          token,
+          forceBrowserSessionSync: !browserSessionSynced,
+        );
+      }
 
       final jarToken = await _cookieJar.getTToken();
       final tokenMatch = jarToken == token;
@@ -1085,6 +1111,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     } catch (e) {
       debugPrint('[Login] 登录态收尾失败: $e');
     } finally {
+      await ensureRegistered();
       if (!loginReadyNotified) {
         _service.onLoginSuccess(
           token,

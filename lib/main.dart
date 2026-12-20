@@ -80,6 +80,8 @@ import 'services/deep_link_service.dart';
 import 'modules/metaverse/plugin/metaverse_plugin_file_service.dart';
 import 'services/windows_protocol_registrar_stub.dart'
     if (dart.library.ffi) 'services/windows_protocol_registrar_io.dart';
+import 'services/account/account_manager_service.dart';
+import 'services/discourse/discourse_service.dart';
 import 'services/background/background_notification_service.dart';
 import 'services/message_bus_service.dart';
 import 'services/connectivity_service.dart';
@@ -611,6 +613,7 @@ Future<void> main(List<String> arguments) async {
   // 阶段 2（首帧前并行）→ 启动首帧 → 首帧光栅化后执行全部非首帧必需后台初始化
   await runStartupBootstrap(
     preFirstFrameTasks: [
+      () async => AccountManagerService.instance.initializeSync(prefs),
       () => AuthIssueNoticeService.instance.initialize(prefs),
       // 已下载字体：扫描安装目录并在首帧前注册已选字体，避免先闪系统字体
       () async {
@@ -681,6 +684,13 @@ Future<void> main(List<String> arguments) async {
       },
       // 安全存储恢复 CSRF（首页预加载 skipCsrf 且会从 HTML 提取最新 token）
       () => CsrfTokenService().init(),
+      // 老版本已登录单账号平滑升级纳管，并将当前活跃会话同步快照至加密存储
+      () async {
+        final legacyUsername = await DiscourseService().getUsername();
+        await AccountManagerService.instance.ensureMigratedAndSynced(
+          fallbackUsername: legacyUsername,
+        );
+      },
       // 后台通知与 Workmanager 仅在退后台时使用
       () => BackgroundNotificationService().initialize(),
       // 仅预热已启用的 WebView 调试工具
@@ -1344,7 +1354,7 @@ class _MainPageState extends ConsumerState<MainPage>
   ProviderSubscription<Object?>? _metaverseTaskDriverSub;
   ProviderSubscription<Object?>? _metaverseLinkDefaultsSub;
   ProviderSubscription<Object?>? _metaverseUpdateDriverSub;
-  bool _messageBusInitialized = false;
+  int? _boundMessageBusUserId;
   int? _lastTappedIndex;
   DateTime? _lastTapTime;
   Timer? _pendingSingleTap;
@@ -1372,8 +1382,11 @@ class _MainPageState extends ConsumerState<MainPage>
       disableBackground: BackgroundNotificationService().disable,
       restoreNetwork: NetworkSettingsService.instance.ensureProxyAlive,
       reloadSession: () async {
-        // iOS 后台 isolate 可能轮换 Cookie，恢复请求前先吸收磁盘上的新值。
-        if (Platform.isIOS) await CookieJarService().reloadPersistedCookies();
+        // iOS 后台 isolate 可能轮换 Cookie，恢复请求前先吸收磁盘上的新值并同步回活跃账号快照。
+        if (Platform.isIOS) {
+          await CookieJarService().reloadPersistedCookies();
+          AccountManagerService.instance.schedulePersistActiveSession();
+        }
       },
       suspendPolling: MessageBusService().suspendForNetworkRecovery,
       foregroundReady: _resumeFromBackground,
@@ -1484,15 +1497,20 @@ class _MainPageState extends ConsumerState<MainPage>
     ) {
       final previousUser = previous?.value;
       final user = next.value;
-      if (previousUser == null && user != null) {
+      if (user != null && previousUser?.id != user.id) {
         BrowserTrustCoordinator.instance.startClearanceRefresh(
           reason: 'current_user_ready',
         );
       }
-      if (user != null && !_messageBusInitialized) {
-        _messageBusInitialized = true;
+      if (user != null && _boundMessageBusUserId != user.id) {
+        final previousBoundId = _boundMessageBusUserId;
+        _boundMessageBusUserId = user.id;
+        if (previousBoundId != null && previousBoundId != user.id) {
+          // 直接切号（账号 A -> 账号 B，期间 user 未经过 null）时解绑旧 userId 的后台通知调度
+          unawaited(BackgroundNotificationService().disable());
+        }
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
+          if (!mounted || _boundMessageBusUserId != user.id) return;
           _messageBusSub?.close();
           _messageBusSub = ref.listenManual<void>(
             messageBusInitProvider,
@@ -1545,7 +1563,7 @@ class _MainPageState extends ConsumerState<MainPage>
           );
         });
       } else if (user == null) {
-        _messageBusInitialized = false;
+        _boundMessageBusUserId = null;
         _messageBusSub?.close();
         _messageBusSub = null;
         _notificationChannelSub?.close();
@@ -2010,7 +2028,7 @@ class _MainPageState extends ConsumerState<MainPage>
     );
 
     if (mounted) {
-      await AppStateRefresher.resetForLogout(
+      await AppStateRefresher.resetForPassiveExpiry(
         ProviderScope.containerOf(context, listen: false),
       );
     }

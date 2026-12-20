@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/user.dart';
+import '../services/account/account_manager_service.dart';
 import '../services/discourse/discourse_service.dart';
 import '../services/preloaded_data_service.dart';
 
@@ -71,7 +72,10 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
       }
     }
     final prefs = await SharedPreferences.getInstance();
-    if (state.value?.id == updated.id) _saveCache(prefs, state.value!);
+    if (state.value?.id == updated.id) {
+      _saveCache(prefs, state.value!);
+      unawaited(AccountManagerService.instance.syncFromUser(state.value!));
+    }
   }
 
   @override
@@ -90,11 +94,20 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
       });
     });
     ref.onDispose(() => _statusExpiryTimer?.cancel());
+    if (AccountManagerService.instance.isAddingAccount) {
+      return null;
+    }
     final service = ref.read(discourseServiceProvider);
     final preloaded = PreloadedDataService().currentUserSync;
     if (preloaded != null) {
       final preloadedUser = User.fromJson(preloaded);
       service.currentUserNotifier.value = preloadedUser;
+      unawaited(
+        AccountManagerService.instance.syncFromUser(
+          preloadedUser,
+          persistLiveCookies: false,
+        ),
+      );
       _refreshUser(service, preloadedUser);
       return preloadedUser;
     }
@@ -147,6 +160,7 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
       if (resolved != null) {
         service.currentUserNotifier.value = resolved;
         _saveCache(prefs, resolved);
+        unawaited(AccountManagerService.instance.syncFromUser(resolved));
         return resolved;
       }
       // 网络返回 null 但本地有缓存时，保守处理：保留缓存返回，
@@ -202,6 +216,7 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
         final prefs = await SharedPreferences.getInstance();
         if (revision != _identityRevision) return;
         _saveCache(prefs, user);
+        unawaited(AccountManagerService.instance.syncFromUser(user));
       }
       state = AsyncValue.data(user ?? previous);
       service.currentUserNotifier.value = state.value;
@@ -230,6 +245,7 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
         final prefs = await SharedPreferences.getInstance();
         if (revision != _identityRevision) return;
         _saveCache(prefs, merged);
+        unawaited(AccountManagerService.instance.syncFromUser(merged));
         state = AsyncValue.data(merged);
         service.currentUserNotifier.value = merged;
       } catch (_) {

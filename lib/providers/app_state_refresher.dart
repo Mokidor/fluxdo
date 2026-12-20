@@ -2,10 +2,16 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/pending_post.dart';
+import '../services/account/account_manager_service.dart';
 import '../storage/app_database.dart';
 import 'core_providers.dart';
 import 'bookmark_name_suggestions_provider.dart';
 import 'bookmark_sync_controller.dart';
+import 'chat/chat_channels_provider.dart';
+import 'chat/chat_notification_alert_provider.dart';
+import 'cloud_bookmark_providers.dart';
+import 'export_history_provider.dart';
+import 'following_feed_provider.dart';
 import 'notification_list_provider.dart';
 import 'recent_notifications_provider.dart';
 import 'topic_list/topic_list_provider.dart';
@@ -36,7 +42,8 @@ class AppStateRefresher {
   static void refreshAll(ProviderContainer container) {
     // 去抖：2 秒内重复调用直接跳过（如 authStateProvider listener + _goToLogin 同时触发）
     final now = DateTime.now();
-    if (_lastRefreshTime != null && now.difference(_lastRefreshTime!) < const Duration(seconds: 2)) {
+    if (_lastRefreshTime != null &&
+        now.difference(_lastRefreshTime!) < const Duration(seconds: 2)) {
       return;
     }
     _lastRefreshTime = now;
@@ -63,10 +70,69 @@ class AppStateRefresher {
     });
   }
 
-  static Future<void> resetForLogout(ProviderContainer container) async {
-    container.read(currentUserProvider.notifier).clearCache();
-    container.read(userSummaryProvider.notifier).clearCache();
-    container.read(connectStatsProvider.notifier).clearCache();
+  /// 多账号切换专用重置与刷新：不受 2 秒去抖抑制，立即释放旧账号内存态、插件宿主与旧账号 Hive Box，
+  /// 并按当前活跃账号的偏好槽位重建全部账号级 Provider。
+  static Future<void> resetAndRefreshForAccountSwitch(
+    ProviderContainer container, {
+    String? keepUsername,
+  }) async {
+    _lastRefreshTime = DateTime.now();
+
+    container.read(bookmarkNameSuggestionsProvider.notifier).clearCache();
+    container.read(recentSearchesProvider.notifier).clearCache();
+    container.read(bookmarkSyncControllerProvider.notifier).reset();
+    PendingReplyTargetRegistry.clear();
+
+    _releaseTopicListTabs(container);
+    container.read(activeCategorySlugsProvider.notifier).reset();
+
+    // 停掉旧账号运行中的 Metaverse 脚本宿主实例，但不撤销已安装插件开关与凭证
+    if (container.read(metaversePluginHostsProvider.exists)) {
+      container.read(metaversePluginHostsProvider).shutdownAll();
+      container.invalidate(metaversePluginHostsProvider);
+    }
+
+    for (final refresh in _coreRefreshers) {
+      refresh(container);
+    }
+    _refreshTopicTabs(container);
+    for (final refresh in _deferredRefreshers) {
+      refresh(container);
+    }
+
+    final targetUsername =
+        keepUsername ?? AccountManagerService.instance.activeAccount?.username;
+    await AppDatabase.closeAccountBoxes(keepAccountId: targetUsername);
+  }
+
+  /// 被动失效时的 UI 状态清理：清空当前失效会话的页面状态与打开的 Hive Box，
+  /// 若本地仍保留其他已保存账号则不执行全局 `metaversePluginsProvider.signOutAll()`。
+  static Future<void> resetForPassiveExpiry(ProviderContainer container) async {
+    await resetForLogout(
+      container,
+      preserveSavedAccountPlugins:
+          AccountManagerService.instance.accounts.isNotEmpty,
+    );
+  }
+
+  static Future<void> resetForLogout(
+    ProviderContainer container, {
+    bool preserveSavedAccountPlugins = false,
+  }) async {
+    // 若单账号退出已自动切换到下一个有效账号，走切号重建而非全量置空
+    final nextActive = AccountManagerService.instance.activeAccount;
+    if (nextActive != null && !nextActive.sessionExpired) {
+      await resetAndRefreshForAccountSwitch(
+        container,
+        keepUsername: nextActive.username,
+      );
+      return;
+    }
+
+    _lastRefreshTime = DateTime.now();
+    await container.read(currentUserProvider.notifier).clearCache();
+    await container.read(userSummaryProvider.notifier).clearCache();
+    await container.read(connectStatsProvider.notifier).clearCache();
     container.read(bookmarkNameSuggestionsProvider.notifier).clearCache();
     container.read(recentSearchesProvider.notifier).clearCache();
     container.read(bookmarkSyncControllerProvider.notifier).reset();
@@ -79,9 +145,33 @@ class AppStateRefresher {
       refresh(container);
     }
     // 重置筛选/排序/标签，并释放所有已实例化的话题列表与标签筛选状态
-    container.read(topicFilterProvider.notifier).setFilter(TopicListFilter.latest);
-    container.read(topicSortOrderProvider.notifier).setOrder(TopicSortOrder.defaultOrder);
+    container
+        .read(topicFilterProvider.notifier)
+        .setFilter(TopicListFilter.latest);
+    container
+        .read(topicSortOrderProvider.notifier)
+        .setOrder(TopicSortOrder.defaultOrder);
     container.read(topicSortAscendingProvider.notifier).setAscending(false);
+    _releaseTopicListTabs(container);
+    container.read(activeCategorySlugsProvider.notifier).reset();
+    try {
+      await container.read(ldcUserInfoProvider.notifier).disable();
+      await container.read(cdkUserInfoProvider.notifier).disable();
+      if (preserveSavedAccountPlugins) {
+        if (container.read(metaversePluginHostsProvider.exists)) {
+          container.read(metaversePluginHostsProvider).shutdownAll();
+          container.invalidate(metaversePluginHostsProvider);
+        }
+      } else {
+        await container.read(metaversePluginsProvider.notifier).signOutAll();
+      }
+    } finally {
+      // 登出后统一关闭旧账号打开的全部账号级 Hive Box，释放文件句柄与内存缓存
+      await AppDatabase.closeAccountBoxes();
+    }
+  }
+
+  static void _releaseTopicListTabs(ProviderContainer container) {
     final pinnedIds = container.read(pinnedCategoriesProvider);
     final allTabIds = <int?>{
       null,
@@ -97,15 +187,6 @@ class AppStateRefresher {
         container.read(listProvider.notifier).releaseForLogout();
         container.invalidate(listProvider);
       }
-    }
-    container.read(activeCategorySlugsProvider.notifier).reset();
-    try {
-      await container.read(ldcUserInfoProvider.notifier).disable();
-      await container.read(cdkUserInfoProvider.notifier).disable();
-      await container.read(metaversePluginsProvider.notifier).signOutAll();
-    } finally {
-      // 登出后统一关闭旧账号打开的全部账号级 Hive Box，释放文件句柄与内存缓存
-      await AppDatabase.closeAccountBoxes();
     }
   }
 
@@ -152,6 +233,13 @@ class AppStateRefresher {
     (c) => c.invalidate(browsingHistoryProvider),
     (c) => c.invalidate(bookmarksProvider),
     (c) => c.invalidate(myTopicsProvider),
+    (c) => c.invalidate(followingFeedProvider),
+    (c) => c.invalidate(exportHistoryProvider),
+    (c) => c.invalidate(exportHistoryDaoProvider),
+    (c) => c.invalidate(cloudBookmarkMirrorDaoProvider),
+    (c) => c.invalidate(cloudBookmarksProvider),
+    (c) => c.invalidate(chatChannelsProvider),
+    (c) => c.invalidate(chatNotificationAlertProvider),
     (c) => c.invalidate(notificationCountStateProvider),
     (c) => c.invalidate(notificationChannelProvider),
     (c) => c.invalidate(notificationAlertChannelProvider),

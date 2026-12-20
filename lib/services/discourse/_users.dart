@@ -22,6 +22,17 @@ mixin _UsersMixin on _DiscourseServiceBase {
   Future<String?> getUsername() async {
     if (_username != null && _username!.isNotEmpty) return _username;
 
+    final manager = AccountManagerService.instance;
+    if (!manager.isAddingAccount) {
+      final activeUsername = manager.activeAccount?.username;
+      if (activeUsername != null && activeUsername.isNotEmpty) {
+        _username = activeUsername;
+        return _username;
+      }
+    } else {
+      return null;
+    }
+
     _username = await _storage.read(key: DiscourseService._usernameKey);
     if (_username != null && _username!.isNotEmpty) return _username;
 

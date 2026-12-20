@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:synchronized/synchronized.dart';
 
 import '../../../constants.dart';
+import '../../account/account_manager_service.dart';
 import '../../auth_session.dart';
 import '../../log/log_writer.dart';
 import '../../cf_clearance_authority.dart';
@@ -66,14 +67,11 @@ class BoundarySyncService {
     } catch (_) {
       if (!io.Platform.isWindows || controller == null) rethrow;
     }
-    if (io.Platform.isWindows && controller != null) {
-      return _jar.readCookieValuesFromController(
-        controller,
-        name,
-        currentUrl: currentUrl,
-      );
-    }
-    return {};
+    return _jar.readCookieValuesFromController(
+      controller,
+      name,
+      currentUrl: currentUrl,
+    );
   }
 
   /// 从 WebView 读取一个 cookie 值，但不写入 CookieJar。
@@ -254,6 +252,7 @@ class BoundarySyncService {
             url: url,
             cookieDetails: syncedDetails,
           );
+          AccountManagerService.instance.schedulePersistActiveSession();
           if (!requireAuthCookies || hasVerifiedAuth) {
             return;
           }
@@ -576,6 +575,7 @@ class BoundarySyncService {
             'forcedHostOnlySessionCookies': forcedHostOnlySessionCookies,
         },
       );
+      AccountManagerService.instance.schedulePersistActiveSession();
       if (requireAuthCookies && !hasVerifiedAuth) {
         throw StateError('未从 WebView 读取到有效认证 Cookie (_t)');
       }

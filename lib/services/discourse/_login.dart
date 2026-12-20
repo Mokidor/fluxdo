@@ -216,23 +216,48 @@ mixin _LoginMixin on _DiscourseServiceBase, _AuthMixin {
         .hasFreshSyncForToken(token);
 
     var loginReadyNotified = false;
+    var accountRegistered = false;
+    Future<void> ensureRegistered() async {
+      if (accountRegistered) return;
+      accountRegistered = true;
+      final preloadedUser = PreloadedDataService().currentUserSync;
+      final resolvedUsername =
+          preloadedUser?['username']?.toString().trim();
+      final effectiveUsername =
+          (resolvedUsername != null && resolvedUsername.isNotEmpty)
+              ? resolvedUsername
+              : identifier;
+      if (effectiveUsername != identifier && effectiveUsername.isNotEmpty) {
+        await saveUsername(effectiveUsername);
+      }
+      await AccountManagerService.instance.registerLoginSession(
+        username: effectiveUsername,
+        preloadedCurrentUser: preloadedUser,
+      );
+    }
+
     try {
       await LoginReadyCoordinator(
             hydrateFromHtml: PreloadedDataService().hydrateFromHtml,
             refreshPreloadedData: PreloadedDataService().refresh,
             notifyLoginReady: (t) {
+              // 仅标记就绪，等待账号注册与会话落盘完成后统一广播
               loginReadyNotified = true;
-              onLoginSuccess(
-                t,
-                forceBrowserSessionSync: forceBrowserSessionSync,
-              );
             },
           )
           .finalize(token: token, pageHtml: null)
           .timeout(const Duration(seconds: 8));
+      await ensureRegistered();
+      if (loginReadyNotified) {
+        onLoginSuccess(
+          token,
+          forceBrowserSessionSync: forceBrowserSessionSync,
+        );
+      }
     } catch (e) {
       debugPrint('[DiscourseLogin] PreloadedData 收尾失败/超时: $e');
     } finally {
+      await ensureRegistered();
       // 兜底广播, 避免 UI 卡在"同步登录中"
       if (!loginReadyNotified) {
         onLoginSuccess(token, forceBrowserSessionSync: forceBrowserSessionSync);
