@@ -241,7 +241,7 @@ wingetcreate submit --prtitle "New package: Lingyan000.FluxDO version <版本号
    - `platform`：`all` 或单平台（`android` / `windows` / `macos` / `ios` / `linux`）；单平台重跑同一标签时会保留该 Release 已上传的其他平台产物；
    - `prerelease`：是否标记为预发布（默认开启）。
    若对应 Git 标签尚不存在，发布阶段会自动在当前构建提交创建该标签。
-3. **分支推送触发（`push: branches: ['release/*', 'feat/multi-account-release']`）**：推送到上述分支时自动构建五端预发布包（同名分支新推送会自动取消上一轮进行中的分支构建，标签构建则不取消）。
+3. **分支推送触发（`push: branches: ['release/*', 'feat/multi-account-release']`）**：推送到上述分支时自动构建五端预发布包（同名分支新推送会自动取消上一轮进行中的分支构建，标签构建则不取消）。预发布通道若因托管机器容量等问题导致个别平台失败或取消，仍会自动把已成功平台的产物与 `.sha256` 发布至 Pre-release，后续可通过 `workflow_dispatch` 单平台补发至同一标签；正式稳定版仍要求全部平台成功才发布。
 
 ### 零私有 Secret 默认降级行为
 

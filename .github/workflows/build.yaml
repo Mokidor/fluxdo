@@ -526,12 +526,6 @@ jobs:
     if: >-
       always() &&
       needs.release_metadata.result == 'success' &&
-      (needs.android.result == 'success' || needs.android.result == 'skipped') &&
-      (needs.ios.result == 'success' || needs.ios.result == 'skipped') &&
-      (needs.macos.result == 'success' || needs.macos.result == 'skipped') &&
-      (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
-      (needs.linux.result == 'success' || needs.linux.result == 'skipped') &&
-      (needs.flatpak_package.result == 'success' || needs.flatpak_package.result == 'skipped') &&
       (
         needs.android.result == 'success' ||
         needs.ios.result == 'success' ||
@@ -539,6 +533,17 @@ jobs:
         needs.windows.result == 'success' ||
         needs.linux.result == 'success' ||
         needs.flatpak_package.result == 'success'
+      ) &&
+      (
+        needs.release_metadata.outputs.channel == 'prerelease' ||
+        (
+          (needs.android.result == 'success' || needs.android.result == 'skipped') &&
+          (needs.ios.result == 'success' || needs.ios.result == 'skipped') &&
+          (needs.macos.result == 'success' || needs.macos.result == 'skipped') &&
+          (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
+          (needs.linux.result == 'success' || needs.linux.result == 'skipped') &&
+          (needs.flatpak_package.result == 'success' || needs.flatpak_package.result == 'skipped')
+        )
       )
     runs-on: ubuntu-24.04
     permissions:
@@ -600,7 +605,23 @@ jobs:
           if [[ "${{ needs.release_metadata.outputs.sparkle_enabled }}" != "true" ]]; then
             args+=(--allow-missing-appcast)
           fi
-          if [[ "${{ needs.release_metadata.outputs.platform }}" != "all" ]]; then
+          all_succeeded="true"
+          for result in \
+            "${{ needs.android.result }}" \
+            "${{ needs.ios.result }}" \
+            "${{ needs.macos.result }}" \
+            "${{ needs.windows.result }}" \
+            "${{ needs.linux.result }}" \
+            "${{ needs.flatpak_package.result }}"; do
+            if [[ "$result" != "success" ]]; then
+              all_succeeded="false"
+              break
+            fi
+          done
+          if [[ "${{ needs.release_metadata.outputs.platform }}" != "all" || "$all_succeeded" != "true" ]]; then
+            if [[ "${{ needs.release_metadata.outputs.platform }}" == "all" && "$all_succeeded" != "true" ]]; then
+              echo "::warning::部分平台本次构建失败或被取消，预发布通道按部分产物模式发布已成功平台；后续可通过 workflow_dispatch 单平台补发至同一版本"
+            fi
             args+=(--allow-partial --keep-existing-assets)
           fi
           python3 scripts/ci/publish_release.py "${args[@]}"

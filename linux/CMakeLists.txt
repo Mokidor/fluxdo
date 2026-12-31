@@ -88,6 +88,9 @@ set_target_properties(${BINARY_NAME}
 
 # 不链接 media_kit 的可选分配器，避免配置阶段额外下载源码。
 set(MIMALLOC_USE_STATIC_LIBS OFF CACHE BOOL "Use system allocator")
+# jni 仅用于 Android 端读取系统代理，Linux 构建禁用 find_package(JNI)，
+# 避免构建机预装 JDK 时编出依赖宿主机 libjvm.so 的 libdartjni.so 导致原生包 ldd 校验失败。
+set(CMAKE_DISABLE_FIND_PACKAGE_JNI TRUE)
 include(flutter/generated_plugins.cmake)
 
 # Flutter 按文件复制插件，CMake 不会替它们改写构建目录中的 RUNPATH。
