@@ -9,6 +9,12 @@ class SelectionTest(unittest.TestCase):
         self.assertFalse(any(result[key] for key in ('dart', 'rust', 'python')))
         self.assertEqual(result['platforms']['include'], [])
 
+    def test_packaging_only_skips_network_but_linux_host_still_runs_rust(self):
+        result = plan(['linux/packaging/PKGBUILD.in', 'tool/ci/distribution_checks.mjs'])
+        self.assertFalse(any(result[key] for key in ('dart', 'rust', 'python')))
+        self.assertEqual(result['platforms']['include'], [])
+        self.assertTrue(plan(['linux/CMakeLists.txt'])['rust'])
+
     def test_shared_core_checks_all_native_backends(self):
         result = plan(['core/net_core/vendor/rama-quic/src/proto/mod.rs'])
         self.assertTrue(result['rust'])
@@ -18,6 +24,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_platform_only_changes_do_not_build_other_platforms(self):
         for file, platform in [('ios/Runner/BrowserIdentity.swift', 'apple'),
+                               ('packages/fluxdo_webview/darwin/fluxdo_webview/Package.swift', 'apple'),
                                ('android/app/build.gradle', 'android'),
                                ('windows/runner/main.cpp', 'windows')]:
             self.assertEqual([p['platform'] for p in plan([file])['platforms']['include']], [platform])
@@ -27,6 +34,15 @@ class SelectionTest(unittest.TestCase):
         self.assertTrue(result['dart'])
         self.assertFalse(result['rust'])
         self.assertEqual(result['platforms']['include'], [])
+
+    def test_bridge_tools_run_architecture_guards_without_native_rebuilds(self):
+        for path in ('tool/bridge/generate.dart', 'tool/flutterw.dart',
+                     '.github/workflows/native-bridge.yaml', '.github/workflows/build.yaml'):
+            with self.subTest(path=path):
+                result = plan([path])
+                self.assertTrue(result['dart'])
+                self.assertFalse(result['rust'])
+                self.assertEqual(result['platforms']['include'], [])
 
     def test_ci_change_runs_fast_checks_and_manual_can_request_platforms(self):
         result = plan(['.github/workflows/network-regression.yaml'])

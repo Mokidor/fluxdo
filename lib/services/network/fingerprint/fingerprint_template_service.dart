@@ -3,11 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../../constants.dart';
 import '../../log/log_writer.dart';
 import '../../network_logger.dart';
+import '../../webview/background_webview.dart';
 import '../../windows_webview_environment_service.dart';
 import 'h3_calibration_status.dart';
 import 'windows_h3_probe_environment.dart';
@@ -69,6 +70,21 @@ class FingerprintTemplateService {
     if (_port == port && _inflight != null) {
       return waitForH3 ? _inflight! : _tcpValidation!;
     }
+    return _start(port, waitForH3: waitForH3);
+  }
+
+  /// 核心切网后可能已经废弃未完成的 H3 采样。取消旧页面，按核心的新轮次
+  /// 串行复查；已停止或还未开启自动采样的核心无需处理。
+  void onNetworkReset(int port) {
+    if (_port != port) return;
+    unawaited(_start(port, waitForH3: true, networkReset: true));
+  }
+
+  Future<void> _start(
+    int port, {
+    required bool waitForH3,
+    bool networkReset = false,
+  }) {
     final previous = _inflight;
     _port = port;
     final generation = ++_generation;
@@ -83,7 +99,13 @@ class FingerprintTemplateService {
           if (previous != null) await previous;
           if (!_isCurrent(port, generation)) return;
           try {
-            await _ensure(port, generation, cancel.future, tcpValidation);
+            await _ensure(
+              port,
+              generation,
+              cancel.future,
+              tcpValidation,
+              networkReset: networkReset,
+            );
           } catch (error) {
             NetworkLogger.log('[Fingerprint] 模板检查失败: $error', level: 'warning');
           }
@@ -115,12 +137,14 @@ class FingerprintTemplateService {
     int port,
     int generation,
     Future<void> cancelled,
-    Completer<void> tcpValidation,
-  ) async {
+    Completer<void> tcpValidation, {
+    required bool networkReset,
+  }) async {
     var status = await _status(port);
     if (!_isCurrent(port, generation)) return;
     if (status == null) {
-      templateReady.value = false;
+      // 切网只重置待校准的 H3，状态读取暂时失败时保留已验证的 TLS/H2。
+      if (!networkReset) templateReady.value = false;
       return;
     }
     final userAgent = await (debugUserAgentOverride?.call() ??
@@ -191,7 +215,12 @@ class FingerprintTemplateService {
         if (_testProbe != null) {
           await _testProbe!(probePort, cancelled);
         } else {
-          await _probe(probePort, cancelled, path: '/fluxdo-h3', spki: status.h3Spki[probePort]);
+          await _probe(
+            probePort,
+            cancelled,
+            h3Epoch: status.h3Epoch,
+            spki: status.h3Spki[probePort],
+          );
         }
       }
       if (!_isCurrent(port, generation)) return;
@@ -204,12 +233,17 @@ class FingerprintTemplateService {
   }
 
   /// 隐藏 WebView 访问探针页，等页面内 fetch 完成（标题变化）或超时。
-  Future<void> _probe(int port, Future<void> cancelled, {String path = _probePath, String? spki}) async {
+  Future<void> _probe(
+    int port,
+    Future<void> cancelled, {
+    int? h3Epoch,
+    String? spki,
+  }) async {
     final done = Completer<void>();
-    HeadlessInAppWebView? webView;
-    Future<void>? started;
+    BackgroundWebView? webView;
     WindowsH3ProbeEnvironment? h3Environment;
-    final isolatedH3 = Platform.isWindows && path == '/fluxdo-h3';
+    final path = h3Epoch == null ? _probePath : '/fluxdo-h3';
+    final isolatedH3 = Platform.isWindows && h3Epoch != null;
     var stopped = false;
     unawaited(cancelled.then((_) => stopped = true));
     try {
@@ -228,35 +262,42 @@ class FingerprintTemplateService {
           return;
         }
       }
-      webView = HeadlessInAppWebView(
+      webView = createBackgroundWebView(
         webViewEnvironment:
             h3Environment?.environment ?? WindowsWebViewEnvironmentService.instance.environment,
         initialUrlRequest: URLRequest(
-          url: WebUri('https://localhost:$port$path'),
+          url: Uri(
+            scheme: 'https',
+            host: 'localhost',
+            port: port,
+            path: path,
+            queryParameters: h3Epoch == null ? null : {'epoch': '$h3Epoch'},
+          ),
         ),
-        initialSettings: InAppWebViewSettings(
+        initialSettings: WebViewOptions(
           userAgent: AppConstants.webViewUserAgentOverride,
           cacheEnabled: false,
-          useShouldOverrideUrlLoading: true,
         ),
         shouldOverrideUrlLoading: (controller, action) async {
           final uri = action.request.url;
-          return uri != null && uri.scheme == 'https' && uri.host == 'localhost' &&
-                  uri.port == port && (uri.path == path || uri.path.startsWith('$path/'))
-              ? NavigationActionPolicy.ALLOW : NavigationActionPolicy.CANCEL;
+          return uri != null &&
+                  uri.scheme == 'https' &&
+                  uri.host == 'localhost' &&
+                  uri.port == port &&
+                  (uri.path == path || uri.path.startsWith('$path/'))
+              ? NavigationActionPolicy.allow
+              : NavigationActionPolicy.cancel;
         },
         // Windows H3 只允许精确 SPKI；证书回调不能兜底放行另一把密钥。
         // 只放行核心的自签证书：限定 localhost（部分平台不提供端口，有端口时再核对）
         onReceivedServerTrustAuthRequest: (controller, challenge) async {
-          final space = challenge.protectionSpace;
+          final space = challenge;
           final trusted =
               !isolatedH3 && space.host == 'localhost' &&
               (space.port == null || space.port == port);
-          return ServerTrustAuthResponse(
-            action: trusted
-                ? ServerTrustAuthResponseAction.PROCEED
-                : ServerTrustAuthResponseAction.CANCEL,
-          );
+          return trusted
+              ? ServerTrustAuthResponse.proceed
+              : ServerTrustAuthResponse.cancel;
         },
         onTitleChanged: (controller, title) {
           if (title == _probeDoneTitle && !done.isCompleted) {
@@ -264,8 +305,7 @@ class FingerprintTemplateService {
           }
         },
       );
-      started = webView.run();
-      await Future.any([started, cancelled]).timeout(_probeTimeout);
+      await Future.any([webView.start(), cancelled]).timeout(_probeTimeout);
       if (stopped) return;
       await Future.any([done.future, cancelled]).timeout(_probeTimeout);
     } on TimeoutException {
@@ -274,8 +314,7 @@ class FingerprintTemplateService {
       NetworkLogger.log('[Fingerprint] 探针采样失败: $e', level: 'warning');
     } finally {
       await disposeProbeResources(
-        started: started,
-        disposeView: () async => webView?.dispose(),
+        disposeView: () async => webView?.close(),
         disposeEnvironment: h3Environment?.dispose,
       );
     }

@@ -1,10 +1,14 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart'
-    show UiEmphasisContext, UiShapesContext, showInteractionDialog;
+import 'package:common_ui/common_ui.dart' show showInteractionDialog;
+import 'package:flutter/services.dart' show TextInputAction;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
+import '../widgets/settings/settings_connection_button.dart';
+import '../widgets/settings/settings_presentation.dart';
+import '../widgets/settings/settings_section_header.dart';
+import '../widgets/settings/settings_tiles.dart';
 import '../l10n/s.dart';
 import '../providers/cloud_bookmark_providers.dart';
 import '../services/toast_service.dart';
@@ -13,7 +17,12 @@ import '../services/webdav/webdav_config.dart';
 
 /// WebDAV 书签同步设置页。
 class WebDavBookmarkSettingsPage extends ConsumerStatefulWidget {
-  const WebDavBookmarkSettingsPage({super.key});
+  const WebDavBookmarkSettingsPage({
+    super.key,
+    this.createClient = WebDavClient.new,
+  });
+
+  final WebDavClient Function(WebDavConfig) createClient;
 
   @override
   ConsumerState<WebDavBookmarkSettingsPage> createState() =>
@@ -22,6 +31,8 @@ class WebDavBookmarkSettingsPage extends ConsumerStatefulWidget {
 
 class _WebDavBookmarkSettingsPageState
     extends ConsumerState<WebDavBookmarkSettingsPage> {
+  final _form = GlobalKey<FormState>();
+  final _passwordField = GlobalKey<FormFieldState<String>>();
   final _urlController = TextEditingController();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -32,6 +43,21 @@ class _WebDavBookmarkSettingsPageState
   bool _hydrated = false;
   bool _testing = false;
   bool _syncing = false;
+  bool _clearing = false;
+  bool _saved = false;
+  bool _invalidCredentials = false;
+  String? _error;
+
+  bool get _busy => !_hydrated || _testing || _syncing || _clearing;
+
+  void _resetFeedback() {
+    if (!_saved && !_invalidCredentials && _error == null) return;
+    setState(() {
+      _saved = false;
+      _invalidCredentials = false;
+      _error = null;
+    });
+  }
 
   @override
   void initState() {
@@ -75,45 +101,37 @@ class _WebDavBookmarkSettingsPageState
     );
   }
 
-  Future<void> _testAndSave() async {
+  Future<void> _submit({bool sync = false}) async {
+    if (_busy || !validateSettingsForm(_form.currentState!)) return;
     final draft = _buildDraftConfig();
-    if (!draft.isComplete) {
-      ToastService.showError(S.current.bookmarkSync_webdavFieldsRequired);
-      return;
-    }
-    setState(() => _testing = true);
+    final current = ref.read(webDavConfigProvider);
+    final changed =
+        draft.serverUrl != current.serverUrl ||
+        draft.username != current.username ||
+        draft.password != current.password ||
+        draft.remotePath != current.remotePath;
+    setState(() {
+      _testing = !sync;
+      _syncing = sync;
+      _error = null;
+      _invalidCredentials = false;
+      _saved = false;
+    });
     try {
-      final client = WebDavClient(draft);
-      await client.testConnection();
-      await client.ensureDirectory(draft.remotePathSegments);
-      await ref.read(webDavConfigProvider.notifier).update(draft);
-      if (mounted) {
-        ToastService.showSuccess(S.current.bookmarkSync_webdavTestOk);
+      // 直接同步一份新配置时也先验证，避免用错误的凭据覆盖可用配置。
+      if (!sync || changed) {
+        final client = widget.createClient(draft);
+        await client.testConnection();
+        await client.ensureDirectory(draft.remotePathSegments);
+        if (!mounted) return;
       }
-    } catch (e) {
-      if (mounted) {
-        ToastService.showError(
-          S.current.bookmarkSync_webdavTestFailed(formatBookmarkErrorMessage(e)),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _testing = false);
-    }
-  }
-
-  Future<void> _syncNow() async {
-    final draft = _buildDraftConfig();
-    if (!draft.isComplete) {
-      ToastService.showError(S.current.bookmarkSync_webdavFieldsRequired);
-      return;
-    }
-    setState(() => _syncing = true);
-    try {
       await ref.read(webDavConfigProvider.notifier).update(draft);
-      final report = await ref
-          .read(cloudBookmarksProvider.notifier)
-          .syncWithWebDav();
-      if (mounted) {
+      if (!mounted) return;
+      if (sync) {
+        final report = await ref
+            .read(cloudBookmarksProvider.notifier)
+            .syncWithWebDav();
+        if (!mounted) return;
         ToastService.showSuccess(
           S.current.bookmarkSync_webdavSyncSuccess(
             report.totalActive,
@@ -122,29 +140,41 @@ class _WebDavBookmarkSettingsPageState
           ),
         );
       }
+      _saved = true;
     } catch (e) {
-      if (mounted) {
-        ToastService.showError(
-          S.current.bookmarkSync_webdavSyncFailed(formatBookmarkErrorMessage(e)),
-        );
+      if (!mounted) return;
+      if (e is WebDavException && e.statusCode == 401) {
+        _invalidCredentials = true;
+        revealSettingsError(_passwordField.currentState!);
+        return;
       }
+      final message = formatBookmarkErrorMessage(e);
+      _error = sync
+          ? context.l10n.bookmarkSync_webdavSyncFailed(message)
+          : context.l10n.bookmarkSync_webdavTestFailed(message);
     } finally {
-      if (mounted) setState(() => _syncing = false);
+      if (mounted) {
+        setState(() {
+          _testing = false;
+          _syncing = false;
+        });
+      }
     }
   }
 
   Future<void> _confirmClear() async {
     final confirmed = await showInteractionDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(ctx.l10n.bookmarkSync_webdavClearTitle),
         content: Text(ctx.l10n.bookmarkSync_webdavClearConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(ctx.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(ctx.l10n.common_confirm),
           ),
@@ -152,7 +182,15 @@ class _WebDavBookmarkSettingsPageState
       ),
     );
     if (confirmed != true || !mounted) return;
-    await ref.read(webDavConfigProvider.notifier).clear();
+    setState(() => _clearing = true);
+    try {
+      await ref.read(webDavConfigProvider.notifier).clear();
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+    if (!mounted) return;
+    _form.currentState?.reset();
+    _resetFeedback();
     _urlController.clear();
     _usernameController.clear();
     _passwordController.clear();
@@ -163,76 +201,79 @@ class _WebDavBookmarkSettingsPageState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final cfg = ref.watch(webDavConfigProvider);
-    final busy = _testing || _syncing;
+    final busy = _busy;
+    final inset = SettingsPresentation.pageInsetOf(context);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.bookmarkSync_webdavTitle)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
+    return SettingsScaffold(
+      title: l10n.bookmarkSync_webdavTitle,
+      scrollBody: (topInset) => SettingsConnectionForm(
+        maxWidth: SettingsPresentation.defaultContentWidthOf(context),
+        padding: EdgeInsets.fromLTRB(inset, topInset + 12, inset, 36),
+        formKey: _form,
+        onChanged: _resetFeedback,
         children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerLow,
-              borderRadius: context.shapes.borderRadius(14),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Symbols.cloud_sync_rounded,
-                  size: 24,
-                  color: context.emphasis.accent,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    l10n.bookmarkSync_webdavIntro,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      height: 1.45,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          TextField(
+          FluxTextFormField(
+            enabled: !busy,
             controller: _urlController,
+            textInputAction: TextInputAction.next,
+            validator: (value) {
+              final url = Uri.tryParse(value?.trim() ?? '');
+              if (url == null ||
+                  (url.scheme != 'https' && url.scheme != 'http') ||
+                  url.host.isEmpty ||
+                  url.host.contains('%20')) {
+                return l10n.bookmarkSync_webdavInvalidUrl;
+              }
+              return null;
+            },
             keyboardType: TextInputType.url,
             autocorrect: false,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: l10n.bookmarkSync_webdavUrlLabel,
               hintText: 'https://dav.jianguoyun.com/dav/',
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
+          FluxTextFormField(
+            enabled: !busy,
             controller: _usernameController,
+            textInputAction: TextInputAction.next,
+            validator: (value) => value == null || value.trim().isEmpty
+                ? l10n.settings_requiredField
+                : null,
             autocorrect: false,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: l10n.bookmarkSync_webdavUserLabel,
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
+          FluxTextFormField(
+            key: _passwordField,
+            enabled: !busy,
             controller: _passwordController,
+            textInputAction: TextInputAction.next,
+            validator: (value) => value == null || value.isEmpty
+                ? l10n.settings_requiredField
+                : null,
             obscureText: _obscurePassword,
             autocorrect: false,
             enableSuggestions: false,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: l10n.bookmarkSync_webdavPasswordLabel,
+              errorText: _invalidCredentials
+                  ? l10n.login_invalidCredentials
+                  : null,
               helperText: l10n.bookmarkSync_webdavPasswordHint,
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscurePassword
-                      ? Symbols.visibility_off_rounded
-                      : Symbols.visibility_rounded,
+              helperMaxLines: 4,
+              suffixIcon: FluxIconButton(
+                icon: AppIcon(
+                  _obscurePassword ? AppIcons.visibilityOff : AppIcons.preview,
                   size: 18,
                 ),
                 onPressed: () =>
@@ -241,66 +282,107 @@ class _WebDavBookmarkSettingsPageState
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
+          FluxTextFormField(
+            enabled: !busy,
             controller: _pathController,
+            onFieldSubmitted: (_) => _submit(),
             autocorrect: false,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: l10n.bookmarkSync_webdavPathLabel,
               hintText: WebDavConfig.defaultRemotePath,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 6),
+          SettingsSectionNote(l10n.bookmarkSync_webdavIntro),
+          SizedBox(height: SettingsPresentation.groupGapOf(context)),
 
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
-              SwitchListTile(
-                title: Text(l10n.bookmarkSync_webdavSyncArticles),
-                subtitle: Text(l10n.bookmarkSync_webdavSyncArticlesDesc),
+              SettingsSwitchTile(
+                title: l10n.bookmarkSync_webdavSyncArticles,
                 value: _syncArticles,
                 onChanged: busy
                     ? null
-                    : (val) => setState(() => _syncArticles = val),
+                    : (val) {
+                        _resetFeedback();
+                        setState(() => _syncArticles = val);
+                      },
               ),
             ],
           ),
+          const SizedBox(height: 6),
+          SettingsSectionNote(l10n.bookmarkSync_webdavSyncArticlesDesc),
           const SizedBox(height: 20),
 
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: busy ? null : _testAndSave,
-                  icon: _testing
-                      ? const LoadingSpinner(size: 16)
-                      : const Icon(Symbols.check_circle_rounded, size: 18),
-                  label: Text(l10n.bookmarkSync_webdavTestAndSave),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: busy ? null : _syncNow,
-                  icon: _syncing
-                      ? const LoadingSpinner(size: 16)
-                      : const Icon(Symbols.sync_rounded, size: 18),
-                  label: Text(l10n.bookmarkSync_syncNow),
-                ),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final test = SettingsConnectionButton(
+                variant: FluxButtonVariant.outlined,
+                onPressed: busy ? null : _submit,
+                testing: _testing,
+                saved: _saved,
+              );
+              final sync = FluxButton(
+                onPressed: busy ? null : () => _submit(sync: true),
+                icon: _syncing
+                    ? const FluxSpinner(size: 18)
+                    : AppIcon(AppIcons.sync, size: 18),
+                child: Text(l10n.bookmarkSync_syncNow),
+              );
+              // 两个按钮均需容纳完整标签、图标和左右留白。
+              final labelWidth =
+                  [
+                        l10n.settings_testAndSave,
+                        l10n.settings_testing,
+                        l10n.settings_saved,
+                        l10n.bookmarkSync_syncNow,
+                      ]
+                      .map(
+                        (label) => TextPainter.computeWidth(
+                          text: TextSpan(text: label, style: theme.text.label),
+                          textScaler: MediaQuery.textScalerOf(context),
+                          textDirection: Directionality.of(context),
+                        ),
+                      )
+                      .reduce((a, b) => a > b ? a : b);
+              if (constraints.maxWidth <
+                  2 *
+                          (labelWidth +
+                              FluxSpacing.large * 2 +
+                              18 +
+                              FluxSpacing.small) +
+                      12) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [test, sync],
+                );
+              }
+              return Row(
+                spacing: 12,
+                children: [
+                  Expanded(child: test),
+                  Expanded(child: sync),
+                ],
+              );
+            },
           ),
+          if (_error case final message?) SettingsConnectionError(message),
 
           if (cfg.isComplete) ...[
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: busy ? null : _confirmClear,
-                icon: Icon(
-                  Symbols.delete_outline_rounded,
+                icon: AppIcon(
+                  AppIcons.trash,
                   size: 18,
                   color: theme.colorScheme.error,
                 ),
-                label: Text(
+                child: Text(
                   l10n.bookmarkSync_webdavClearButton,
                   style: TextStyle(color: theme.colorScheme.error),
                 ),

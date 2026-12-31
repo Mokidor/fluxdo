@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/topic.dart';
@@ -52,7 +53,7 @@ class ActivityPostCard extends StatelessWidget {
   final ({int index, int count}) position;
   final String title;
   final String actionLabel;
-  final IconData? actionIcon;
+  final Object? actionIcon;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onPreviewIntent;
@@ -77,7 +78,7 @@ class ActivityPostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final secondary = theme.colorScheme.onSurfaceVariant;
     final metaStyle = theme.textTheme.bodySmall?.copyWith(
       color: secondary,
@@ -100,8 +101,8 @@ class ActivityPostCard extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (actionIcon != null)
-              Icon(
-                actionIcon,
+              AppIcon(
+                actionIcon!,
                 size: 15,
                 color: accepted ? context.emphasis.selected : secondary,
               ),
@@ -181,8 +182,8 @@ class ActivityPostCard extends StatelessWidget {
                 if (showBodyFirst) ...[
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Icon(
-                      Symbols.chat_bubble_outline_rounded,
+                    child: AppIcon(
+                      AppIcons.comment,
                       size: 15,
                       color: secondary,
                     ),
@@ -232,8 +233,8 @@ class ActivityPostCard extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Symbols.circle,
+                  AppIcon(
+                    AppIcons.dot,
                     size: 8,
                     color: ColorUtils.category(category.color, theme),
                   ),
@@ -281,7 +282,7 @@ class ActivityTopicCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
     final style = theme.textTheme.bodySmall?.copyWith(
       color: color,
@@ -293,7 +294,7 @@ class ActivityTopicCard extends StatelessWidget {
       author: topic.posters.firstOrNull?.user,
       title: topic.title,
       actionLabel: context.l10n.userProfile_tabVotes,
-      actionIcon: Symbols.how_to_vote_rounded,
+      actionIcon: AppIcons.poll,
       excerpt: topic.excerpt,
       categoryId: int.tryParse(topic.categoryId),
       categories: categories,
@@ -313,12 +314,12 @@ class ActivityTopicCard extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (topic.closed)
-                Icon(Symbols.lock_rounded, size: 16, color: color),
+                AppIcon(AppIcons.topicClosed, size: 16, color: color),
               if (topic.hasAcceptedAnswer || topic.canHaveAnswer)
-                Icon(
+                AppIcon(
                   topic.hasAcceptedAnswer
-                      ? Symbols.check_box_rounded
-                      : Symbols.check_box_outline_blank_rounded,
+                      ? AppIcons.solved
+                      : AppIcons.unanswered,
                   size: 16,
                   color: topic.hasAcceptedAnswer
                       ? context.emphasis.selected
@@ -326,36 +327,36 @@ class ActivityTopicCard extends StatelessWidget {
                 ),
               for (final (icon, count, label) in [
                 (
-                  Symbols.chat_bubble_rounded,
+                  AppIcons.comment,
                   replies,
                   context.l10n.topic_replyCount(replies),
                 ),
                 (
-                  Symbols.visibility_rounded,
+                  AppIcons.preview,
                   topic.views,
                   context.l10n.topic_viewCount('${topic.views}'),
                 ),
                 (
-                  Symbols.favorite_border_rounded,
+                  AppIcons.heart,
                   topic.likeCount,
                   context.l10n.topic_likeCount('${topic.likeCount}'),
                 ),
               ])
-                Tooltip(
+                FluxTooltip(
                   message: label,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(icon, size: 14, color: color),
+                      AppIcon(icon, size: 14, color: color),
                       const SizedBox(width: 4),
                       Text(NumberUtils.formatCount(count), style: style),
                     ],
                   ),
                 ),
               if (topic.unread > 0)
-                Tooltip(
+                FluxTooltip(
                   message: context.l10n.topic_filterUnread,
-                  child: Badge(label: Text('${topic.unread}')),
+                  child: FluxBadge(label: Text('${topic.unread}')),
                 ),
               if (topic.lastPostedAt != null)
                 RelativeTimeText(
@@ -392,7 +393,7 @@ class _ActivityActorHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final secondary = theme.colorScheme.onSurfaceVariant;
     final verbStyle = theme.textTheme.bodyMedium?.copyWith(color: secondary);
     void openProfile() =>
@@ -453,7 +454,7 @@ class _ActivityAuthor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Align(
       alignment: Alignment.centerLeft,
       child: _ActivityLink(
@@ -506,14 +507,14 @@ class _ActivityLink extends StatelessWidget {
   final AlignmentGeometry alignment;
 
   @override
-  Widget build(BuildContext context) => InkWell(
+  Widget build(BuildContext context) => FluxPressable(
     onTap: onTap,
     borderRadius: context.shapes.borderRadius(4),
-    splashFactory: NoSplash.splashFactory,
+    quiet: true,
     overlayColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.focused)
-          ? Theme.of(context).focusColor
-          : Colors.transparent,
+          ? FluxTheme.of(context).colors.foreground.withValues(alpha: .12)
+          : FluxSwatches.transparent,
     ),
     child: ConstrainedBox(
       constraints: BoxConstraints(
@@ -545,7 +546,7 @@ class _ActivityExcerpt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final text = CollapsedHtmlContent(
       html: html,
       maxLines: maxLines,
@@ -593,7 +594,7 @@ class ActivityBoostNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final style = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurface,
       height: 1.2,
@@ -618,7 +619,7 @@ class ActivityBoostNote extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Tooltip(
+              FluxTooltip(
                 message: actor.displayName,
                 child: _ActivityLink(
                   minimumSize: Size.zero,

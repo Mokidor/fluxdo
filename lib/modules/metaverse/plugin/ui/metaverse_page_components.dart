@@ -118,21 +118,20 @@ class _PluginPageStatus extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 32),
     child: loading
-        ? const Center(child: LoadingSpinner())
-        : AppEmptyState(
-            icon: Icon(
-              error.isEmpty
-                  ? Symbols.inbox_rounded
-                  : Symbols.error_outline_rounded,
-            ),
+        ? const Center(child: FluxSpinner())
+        : FluxEmptyState(
+            icon: error.isEmpty
+                ? AppEmptyIcon(AppIcons.inbox)
+                : AppIcon(AppIcons.error),
             title: error.isEmpty
                 ? emptyTitle ?? context.l10n.common_noData
                 : error,
             action: error.isNotEmpty && onRetry != null
-                ? OutlinedButton.icon(
+                ? FluxButton(
+                    variant: FluxButtonVariant.outlined,
                     onPressed: onRetry,
-                    icon: const Icon(Symbols.refresh_rounded),
-                    label: Text(context.l10n.common_retry),
+                    icon: AppIcon(AppIcons.reload),
+                    child: Text(context.l10n.common_retry),
                   )
                 : null,
           ),

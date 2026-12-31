@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +14,7 @@ import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/discourse/discourse_service.dart';
 import '../../../../services/emoji_handler.dart';
 import '../../../../services/preloaded_data_service.dart';
+import '../../../../theme/app_colors.dart';
 import '../../../../utils/platform_utils.dart';
 import 'post_reaction_picker.dart';
 import 'reaction_emoji.dart';
@@ -38,7 +40,7 @@ class PostActionBar extends StatefulWidget {
   final void Function(String reactionId) onReactionSelected;
   final void Function(String? reactionId) onShowReactionUsers;
   final VoidCallback? onReply;
-  final VoidCallback onShowMoreMenu;
+  final ValueChanged<BuildContext> onShowMoreMenu;
   final VoidCallback onToggleReplies;
   final bool hideRepliesButton;
   final VoidCallback? onAddBoost;
@@ -106,6 +108,8 @@ class _PostActionBarState extends State<PostActionBar>
 
   /// 选中的表情飞抵按钮时按钮弹跳一下,表达"落进去了"
   late final AnimationController _bounce;
+  String? _landingReaction;
+  bool _motionEnabled = false;
   late final Animation<double> _bounceScale = TweenSequence<double>([
     TweenSequenceItem(
       tween: Tween(
@@ -126,20 +130,25 @@ class _PostActionBarState extends State<PostActionBar>
   late final ReactionPickerController _pickerController =
       ReactionPickerController(
         vsync: this,
-        onReactionSelected: (id) {
-          widget.onReactionSelected(id);
-          _playLanding();
-        },
+        onReactionSelected: _selectReaction,
       );
 
   /// 按钮里的表情播一遍的触发令牌:选中的表情落地、点赞加上 ❤️ 时递增。
   /// 滚动进出视口重建的按钮令牌为 0,不会无端播放。
   int _emojiPlayToken = 0;
+  int _boostPlayToken = 0;
 
-  /// 表情落进按钮:按钮弹跳一下,按钮里的表情接着播一遍动画
-  void _playLanding() {
-    if (!mounted) return;
-    setState(() => _emojiPlayToken++);
+  void _selectReaction(String id) {
+    final previous = widget.currentUserReaction?.id;
+    widget.onReactionSelected(id);
+    if (!mounted || !_motionEnabled || id == previous) return;
+
+    // 空心变实心时，原有爱心自己播放填充。由其他表情切回时爱心是新挂载的，
+    // 只让按钮回弹，避免为了这次操作在滚回列表或同步时也播放挂载动画。
+    final firstLike = id == 'heart' && previous == null;
+    if (firstLike || id != 'heart') setState(() => _emojiPlayToken++);
+    if (firstLike) return;
+    _landingReaction = id;
     _bounce.forward(from: 0);
   }
 
@@ -156,7 +165,22 @@ class _PostActionBarState extends State<PostActionBar>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _motionEnabled =
+        !isReducedMotionEnabled(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (!_motionEnabled && _bounce.isAnimating) _bounce.reset();
     _warmReactionImages();
+  }
+
+  @override
+  void didUpdateWidget(PostActionBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 请求回滚、取消或复用到其他帖子时，不把上次的回弹带给新状态。
+    if (_bounce.isAnimating &&
+        (oldWidget.post.id != widget.post.id ||
+            widget.currentUserReaction?.id != _landingReaction)) {
+      _bounce.reset();
+    }
   }
 
   @override
@@ -191,7 +215,7 @@ class _PostActionBarState extends State<PostActionBar>
       buttonRect: box.localToGlobal(Offset.zero) & box.size,
       reactions: reactions,
       currentUserReaction: widget.currentUserReaction,
-      theme: Theme.of(context),
+      theme: FluxTheme.of(context),
       mode: mode,
     );
     return true;
@@ -220,7 +244,9 @@ class _PostActionBarState extends State<PostActionBar>
         GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
           TapGestureRecognizer.new,
           (instance) {
-            instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+            instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(
+              context,
+            );
             instance.onTap = onTap;
             if (!PlatformUtils.isDesktop) {
               instance.onTapDown = (_) => _setPressed(true);
@@ -236,7 +262,9 @@ class _PostActionBarState extends State<PostActionBar>
               duration: kReactionPickerLongPressDuration,
             ),
             (instance) {
-              instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+              instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(
+                context,
+              );
               instance.onLongPressStart = _handleLongPressStart;
               instance.onLongPressMoveUpdate = (d) =>
                   _pickerController.updateHighlight(d.globalPosition);
@@ -261,7 +289,7 @@ class _PostActionBarState extends State<PostActionBar>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     final leftButton = (widget.post.replyCount > 0 && !widget.hideRepliesButton)
         ? _buildRepliesButton(theme)
@@ -312,7 +340,7 @@ class _PostActionBarState extends State<PostActionBar>
     );
   }
 
-  Widget _buildRepliesButton(ThemeData theme) {
+  Widget _buildRepliesButton(FluxThemeData theme) {
     return ValueListenableBuilder<bool>(
       valueListenable: widget.isLoadingRepliesNotifier,
       builder: (context, isLoadingReplies, _) {
@@ -337,7 +365,7 @@ class _PostActionBarState extends State<PostActionBar>
                     side: BorderSide(
                       color: showReplies
                           ? theme.colorScheme.primary.withValues(alpha: 0.2)
-                          : Colors.transparent,
+                          : FluxSwatches.transparent,
                     ),
                   ),
                 ),
@@ -348,11 +376,12 @@ class _PostActionBarState extends State<PostActionBar>
                       const SizedBox(
                         width: 14,
                         height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 2),
                       )
                     else ...[
-                      Icon(
-                        Symbols.chat_bubble_rounded,
+                      AppIcon(
+                        AppIcons.comment,
+                        fill: showReplies ? 1 : 0,
                         size: 15,
                         color: showReplies
                             ? theme.colorScheme.primary
@@ -369,14 +398,15 @@ class _PostActionBarState extends State<PostActionBar>
                         ),
                       ),
                       const SizedBox(width: 4),
-                      Icon(
-                        showReplies
-                            ? Symbols.keyboard_arrow_up_rounded
-                            : Symbols.keyboard_arrow_down_rounded,
-                        size: 18,
-                        color: showReplies
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurfaceVariant,
+                      RotatedBox(
+                        quarterTurns: showReplies ? 2 : 0,
+                        child: AppIcon(
+                          AppIcons.chevronDown,
+                          size: 18,
+                          color: showReplies
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ],
@@ -389,7 +419,7 @@ class _PostActionBarState extends State<PostActionBar>
     );
   }
 
-  List<Widget> _buildRightActions(ThemeData theme) {
+  List<Widget> _buildRightActions(FluxThemeData theme) {
     final actions = <Widget>[];
     // 问答话题官方语义:答案帖(非首帖)隐藏点赞与回复(评论代替追问);
     // 问题帖保留点赞,回复语义变「回答」。likes 开关按站点设置
@@ -409,8 +439,13 @@ class _PostActionBarState extends State<PostActionBar>
           _iconCircle(
             theme,
             tooltip: 'Boost',
-            icon: Symbols.rocket_launch_rounded,
-            onTap: widget.onAddBoost,
+            icon: AppIcons.boost,
+            onTap: widget.onAddBoost == null
+                ? null
+                : () {
+                    setState(() => _boostPlayToken++);
+                    widget.onAddBoost!();
+                  },
           ),
         );
       }
@@ -421,79 +456,87 @@ class _PostActionBarState extends State<PostActionBar>
             tooltip: widget.isPostVotingTopic
                 ? S.current.postVoting_answer
                 : context.l10n.common_reply,
-            icon: Symbols.reply_rounded,
+            icon: AppIcons.reply,
             onTap: widget.onReply,
           ),
         );
       }
     }
     actions.add(
-      _iconCircle(
-        theme,
-        icon: Symbols.more_horiz_rounded,
-        onTap: widget.onShowMoreMenu,
+      Builder(
+        builder: (anchor) => _iconCircle(
+          theme,
+          tooltip: context.l10n.common_more,
+          icon: AppIcons.moreHoriz,
+          onTap: () => widget.onShowMoreMenu(anchor),
+        ),
       ),
     );
     return actions;
   }
 
   Widget _iconCircle(
-    ThemeData theme, {
+    FluxThemeData theme, {
     String? tooltip,
-    required IconData icon,
+    required AppCustomIcon icon,
     required VoidCallback? onTap,
   }) {
+    final size = widget.compact
+        ? (PlatformUtils.isDesktop ? 16.0 : 17.5)
+        : 18.0;
+    final color = theme.colorScheme.onSurfaceVariant.withValues(
+      alpha: widget.compact ? .72 : 1,
+    );
+    final glyph = icon == AppIcons.boost
+        ? AppActionIcon.boost(
+            key: ValueKey(widget.post.id),
+            playToken: _boostPlayToken,
+            size: size,
+            color: color,
+          )
+        : AppIcon(icon, size: size, color: color, fill: 0);
     Widget child;
     if (widget.compact) {
       // 视觉上保持无底色的轻量小图标，但触控热区在移动端保持 36×36（+4dp 间距 = 40dp 中心距），
       // 避免拇指误触邻近按钮；桌面端用 30×30 更紧凑。
       final hitSize = PlatformUtils.isDesktop ? 30.0 : 36.0;
-      final iconSize = PlatformUtils.isDesktop ? 16.0 : 17.5;
       final shape = RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(9999),
       );
-      child = Material(
-        type: MaterialType.transparency,
-        child: InkWell(
+      child = FluxSurface(
+        kind: FluxSurfaceKind.clear,
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: shape,
-          child: SizedBox(
-            height: hitSize,
-            width: hitSize,
-            child: Icon(
-              icon,
-              size: iconSize,
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
-            ),
-          ),
+          shape: shape,
+          child: SizedBox(height: hitSize, width: hitSize, child: glyph),
         ),
       );
     } else {
-      child = GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 36,
-          width: 36,
-          decoration: ShapeDecoration(
-            color: theme.colorScheme.surfaceContainerHighest.withValues(
-              alpha: 0.3,
-            ),
-            shape: context.shapes.circle(),
+      final circle = Container(
+        height: 36,
+        width: 36,
+        decoration: ShapeDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: 0.3,
           ),
-          child: Icon(
-            icon,
-            size: 18,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
+          shape: context.shapes.circle(),
         ),
+        child: glyph,
       );
+      child = PlatformUtils.isDesktop && icon == AppIcons.moreHoriz
+          ? FluxPressable(
+              onTap: onTap,
+              shape: context.shapes.circle(),
+              child: circle,
+            )
+          : GestureDetector(onTap: onTap, child: circle);
     }
     // Tooltip(OverlayPortal + 手势 + MouseRegion)单个构建 ~0.8ms,
     // 且触摸端长按气泡几乎不可达(这些按钮是即时 tap 动作),只在
     // 桌面端保留(hover 提示有真实价值)。楼层挂载路径上每省一点
     // 都直接改善滚动帧预算。
     if (tooltip != null && PlatformUtils.isDesktop) {
-      child = Tooltip(message: tooltip, child: child);
+      child = FluxTooltip(message: tooltip, child: child);
     }
     return child;
   }
@@ -501,7 +544,7 @@ class _PostActionBarState extends State<PostActionBar>
   /// 表情叠叠乐：最多 3 个重叠排列，第一个在最上层。
   /// 描边沿表情自身轮廓（贴纸效果）：把表情染成底色后向四周偏移绘制在底层，
   /// 再叠原图，避免圆形底盘的生硬感。
-  Widget _buildReactionStack(ThemeData theme) {
+  Widget _buildReactionStack(FluxThemeData theme) {
     final shown = widget.reactions.take(3).toList();
     const double size = 16;
     const double step = 11; // 相邻表情的水平偏移
@@ -538,14 +581,12 @@ class _PostActionBarState extends State<PostActionBar>
   ///   滑到表情松手即选，未滑中则停驻后点选
   /// - 点击 like 图标（右半区）→ toggleLike
   /// - 桌面端 hover 300ms → 触发 picker（直接进入选择模式）
-  Widget _buildLikeReactionArea(ThemeData theme) {
+  Widget _buildLikeReactionArea(FluxThemeData theme) {
     final compact = widget.compact;
     final buttonHeight = compact
         ? (PlatformUtils.isDesktop ? 30.0 : 36.0)
         : 36.0;
-    final iconSize = compact
-        ? (PlatformUtils.isDesktop ? 16.0 : 17.5)
-        : 20.0;
+    final iconSize = compact ? (PlatformUtils.isDesktop ? 16.0 : 17.5) : 20.0;
     final compactHorizontalPad = PlatformUtils.isDesktop ? 7.0 : 9.0;
     final reactionStackContent = (widget.reactions.isNotEmpty)
         ? Container(
@@ -595,7 +636,8 @@ class _PostActionBarState extends State<PostActionBar>
             );
     }
 
-    // like 图标本身
+    final reaction = widget.currentUserReaction?.id;
+    final liked = reaction == 'heart';
     final likeIcon = Container(
       height: buttonHeight,
       padding: EdgeInsets.only(
@@ -605,19 +647,22 @@ class _PostActionBarState extends State<PostActionBar>
         right: compact ? compactHorizontalPad : 12,
       ),
       alignment: Alignment.center,
-      child: widget.currentUserReaction != null
+      child: reaction != null && !liked
           ? ReactionEmoji(
-              reactionId: widget.currentUserReaction!.id,
+              reactionId: reaction,
               size: iconSize,
               playToken: _emojiPlayToken,
-              fallbackIcon: Symbols.favorite_rounded,
+              fallbackIcon: AppIcons.heart,
             )
-          : Icon(
-              Symbols.favorite_rounded,
+          : AppActionIcon.like(
+              selected: liked,
+              playToken: _emojiPlayToken,
               size: iconSize,
-              color: theme.colorScheme.onSurfaceVariant.withValues(
-                alpha: compact ? 0.72 : 1.0,
-              ),
+              color: liked
+                  ? context.appColors.red
+                  : theme.colorScheme.onSurfaceVariant.withValues(
+                      alpha: compact ? 0.72 : 1.0,
+                    ),
             ),
     );
 
@@ -626,13 +671,15 @@ class _PostActionBarState extends State<PostActionBar>
     final likeButton = widget.isOwnPost
         ? likeIcon
         : RawGestureDetector(
+            // 首赞会在前面插入同类型的计数按钮，保留爱心自身的动效状态。
+            key: ValueKey(widget.post.id),
             behavior: HitTestBehavior.opaque,
             gestures: _touchGestures(() {
               if (widget.isLiking) return;
               final adding = widget.currentUserReaction == null;
               widget.onToggleLike();
               // 点赞是乐观更新,❤️ 当帧就出现,跟着播一遍
-              if (adding) setState(() => _emojiPlayToken++);
+              if (adding && mounted) setState(() => _emojiPlayToken++);
             }),
             child: likeIcon,
           );
@@ -654,11 +701,12 @@ class _PostActionBarState extends State<PostActionBar>
                 side: BorderSide(
                   color: widget.currentUserReaction != null
                       ? theme.colorScheme.primary.withValues(alpha: 0.2)
-                      : Colors.transparent,
+                      : FluxSwatches.transparent,
                 ),
               ),
             )
-          : null,
+          // 紧凑模式也保留装饰层与内边距层，空态不绘制背景。
+          : const ShapeDecoration(shape: RoundedSuperellipseBorder()),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [?reactionStack, likeButton],

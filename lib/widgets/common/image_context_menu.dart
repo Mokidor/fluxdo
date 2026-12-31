@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:super_clipboard/super_clipboard.dart';
@@ -9,20 +10,45 @@ import '../../l10n/s.dart';
 import '../../models/sticker.dart';
 import '../markdown_editor/sticker_favorite_ui.dart';
 import '../../utils/image_save_utils.dart';
+import '../../utils/image_format.dart';
+import '../../utils/image_tool_bytes.dart';
 import '../../utils/share_utils.dart';
 import '../../models/topic.dart';
 import '../../pages/image_viewer_page.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../services/toast_service.dart';
 import 'app_bottom_sheet.dart';
-import 'image_lift_menu.dart';
+import 'app_context_menu.dart';
 import '../../utils/quote_builder.dart';
 import '../content/animated_svg_view.dart';
 import '../content/discourse_html_content/image_utils.dart';
 import '../content/image_refresh_scope.dart';
 import '../content/svg_view.dart';
 
-import 'package:common_ui/common_ui.dart';
+/// 帖内图片移交给浮层的预览内容和来源。
+class ImageLiftSpec {
+  const ImageLiftSpec({
+    required this.sourceContext,
+    required this.previewBuilder,
+    this.press = const FluxContextMenuPress.longPress(),
+    this.sourceRadius = 0,
+    this.onPreviewTap,
+  });
+
+  /// 通过来源上下文读取图像所在的可见区域。
+  final BuildContext sourceContext;
+
+  /// 预览填满可用区域，复用源图的解码结果。
+  final WidgetBuilder previewBuilder;
+
+  final FluxContextMenuPress press;
+
+  /// 来源圆角的设计值。
+  final double sourceRadius;
+
+  /// 点按预览默认查看大图，没有查看操作时关闭菜单。
+  final VoidCallback? onPreviewTap;
+}
 
 /// 图片上下文菜单
 ///
@@ -56,6 +82,8 @@ class ImageContextMenu {
     VoidCallback? onRecognize,
     VoidCallback? onTranslate,
     String? editLabel,
+    String? editHint,
+    Widget? sheetFooter,
     // 引用/复制引用用的 markdown(理想情况是 `![alt](upload://sha1.ext)`,
     // 对齐 Web 端「复制引用」原样保留图片格式的行为)。为 null 时(如
     // cooked 里找不到匹配 img)降级用 `![image](CDN 完整 URL)`。
@@ -87,15 +115,16 @@ class ImageContextMenu {
     );
 
     final press = position != null
-        ? ImageMenuPress.secondaryTap(position)
-        : lift?.press ?? const ImageMenuPress.longPress();
+        ? FluxContextMenuPress.secondaryTap(position)
+        : lift?.press ?? const FluxContextMenuPress.longPress();
     if (lift != null && lift.sourceContext.mounted) {
       final previewTap =
           lift.onPreviewTap ??
           actions.where((action) => action.id == 'viewFull').firstOrNull?.run;
       final svgSession = SvgPresentationScope.of(lift.sourceContext);
       final svgRevision = SvgPresentationScope.revisionOf(lift.sourceContext);
-      final opened = ImageLiftMenu.show(
+      final opened = showAppContextMenu(
+        previewFit: FluxContextMenuPreviewFit.contain,
         context: lift.sourceContext,
         previewBuilder: (context) => SvgPresentationScope(
           session: svgSession,
@@ -109,8 +138,8 @@ class ImageContextMenu {
         press: press,
         actions: [
           for (final action in actions)
-            ImageLiftAction(
-              icon: action.icon,
+            FluxContextMenuAction(
+              icon: AppIcon(action.icon, size: 20),
               label: action.label,
               onTap: action.run,
             ),
@@ -123,7 +152,7 @@ class ImageContextMenu {
       final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
       if (overlay is RenderBox && overlay.hasSize) {
         final anchor = overlay.globalToLocal(pointer);
-        showSwipeDismissibleMenu<_ImageAction>(
+        showFluxMenu<_ImageAction>(
           context: context,
           position: RelativeRect.fromRect(
             anchor & Size.zero,
@@ -131,8 +160,8 @@ class ImageContextMenu {
           ),
           items: [
             for (final action in actions) ...[
-              if (action.id == 'close') const PopupMenuDivider(),
-              PopupMenuItem(
+              if (action.id == 'close') const FluxMenuDivider(),
+              FluxMenuItem(
                 value: action,
                 child: _MenuItemRow(icon: action.icon, label: action.label),
               ),
@@ -144,7 +173,7 @@ class ImageContextMenu {
         return;
       }
     }
-    _showSheet(context, actions);
+    _showSheet(context, actions, editHint: editHint, footer: sheetFooter);
   }
 
   static List<_ImageAction> _imageActions({
@@ -168,13 +197,15 @@ class ImageContextMenu {
       originalUrl,
       fallbackUrl: imageUrl,
     );
+    // 内嵌图片没有可复用的外链。收藏会把整个地址写进偏好设置和发帖内容。
+    final inline = ImageDataUri.hasScheme(originalUrl);
+    final quoteSource =
+        quoteMarkdown ?? (inline ? '[image]' : '![image]($originalUrl)');
     return [
       if (svgAnimation != null)
         _ImageAction(
           'toggleSvgAnimation',
-          svgAnimation.isPlaying
-              ? Symbols.pause_circle_rounded
-              : Symbols.play_circle_rounded,
+          svgAnimation.isPlaying ? AppIcons.pauseCircle : AppIcons.playCircle,
           svgAnimation.isPlaying
               ? S.current.image_pauseAnimation
               : S.current.image_playAnimation,
@@ -183,87 +214,81 @@ class ImageContextMenu {
       if (onEdit != null)
         _ImageAction(
           'edit',
-          Symbols.edit_rounded,
+          AppIcons.compose,
           editLabel ?? S.current.imageUpload_editImage,
           onEdit,
         ),
       if (onRecognize != null)
         _ImageAction(
           'recognize',
-          Symbols.document_scanner_rounded,
+          AppIcons.scan,
           S.current.imageViewer_recognizeText,
           onRecognize,
         ),
       if (onTranslate != null)
         _ImageAction(
           'translate',
-          Symbols.translate_rounded,
+          AppIcons.translate,
           S.current.imageViewer_translateImage,
           onTranslate,
         ),
       if (showViewFullImage)
-        _ImageAction(
-          'viewFull',
-          Symbols.zoom_in_rounded,
-          S.current.image_viewFull,
-          () {
-            if (!context.mounted) return;
-            ImageViewerPage.open(
-              context,
-              originalUrl,
-              thumbnailUrl: imageUrl,
-              heroTag: heroTag,
-              filenames: [fileName],
-            );
-          },
-        ),
+        _ImageAction('viewFull', AppIcons.zoomIn, S.current.image_viewFull, () {
+          if (!context.mounted) return;
+          ImageViewerPage.open(
+            context,
+            originalUrl,
+            thumbnailUrl: imageUrl,
+            heroTag: heroTag,
+            filenames: [fileName],
+          );
+        }),
       _ImageAction(
         'copyImage',
-        Symbols.content_copy_rounded,
+        AppIcons.copy,
         S.current.image_copyImage,
         () => _copyImage(originalUrl),
       ),
-      _ImageAction(
-        'copyLink',
-        Symbols.link_rounded,
-        S.current.image_copyLink,
-        () {
+      if (!inline)
+        _ImageAction('copyLink', AppIcons.link, S.current.image_copyLink, () {
           Clipboard.setData(ClipboardData(text: originalUrl));
           ToastService.showSuccess(S.current.common_linkCopied);
-        },
-      ),
+        }),
       _ImageAction(
         'save',
-        Symbols.save_alt_rounded,
+        AppIcons.download,
         ImageSaveUtils.actionLabel,
         () => _saveImage(originalUrl, fileName: fileName),
       ),
-      _ImageAction(
-        'favoriteSticker',
-        Symbols.add_reaction_rounded,
-        S.current.sticker_saveImageAsSticker,
-        () => _saveAsSticker(
-          context,
-          originalUrl: originalUrl,
-          displayUrl: imageUrl,
-          fileName: fileName,
+      if (!inline)
+        _ImageAction(
+          'favoriteSticker',
+          AppIcons.stickerOutline,
+          S.current.sticker_saveImageAsSticker,
+          () => _saveAsSticker(
+            context,
+            originalUrl: originalUrl,
+            displayUrl: ImageDataUri.hasScheme(imageUrl)
+                ? originalUrl
+                : imageUrl,
+            fileName: fileName,
+          ),
         ),
-      ),
       if (ShareUtils.canShareFiles)
         _ImageAction(
           'share',
-          Symbols.share_rounded,
+          AppIcons.share,
           S.current.common_shareImage,
           () => _shareImage(originalUrl, fileName: fileName),
         ),
       if (post != null && topicId != null && onQuoteImage != null)
         _ImageAction(
           'quote',
-          Symbols.format_quote_rounded,
+          AppIcons.quote,
           S.current.common_quote,
           () => onQuoteImage(
             QuoteBuilder.build(
-              markdown: quoteMarkdown ?? '![image]($originalUrl)',
+              markdown: quoteSource,
               displayName: post.name,
               username: post.username,
               postNumber: post.postNumber,
@@ -275,11 +300,11 @@ class ImageContextMenu {
       if (post != null && topicId != null)
         _ImageAction(
           'copyQuote',
-          Symbols.copy_all_rounded,
+          AppIcons.copyQuote,
           S.current.common_copyQuote,
           () {
             final quote = QuoteBuilder.build(
-              markdown: quoteMarkdown ?? '![image]($originalUrl)',
+              markdown: quoteSource,
               displayName: post.name,
               username: post.username,
               postNumber: post.postNumber,
@@ -290,32 +315,37 @@ class ImageContextMenu {
           },
         ),
       if (onClose != null)
-        _ImageAction(
-          'close',
-          Symbols.close_rounded,
-          S.current.common_close,
-          onClose,
-        ),
+        _ImageAction('close', AppIcons.close, S.current.common_close, onClose),
     ];
   }
 
-  static void _showSheet(BuildContext context, List<_ImageAction> actions) {
+  static void _showSheet(
+    BuildContext context,
+    List<_ImageAction> actions, {
+    String? editHint,
+    Widget? footer,
+  }) {
     AppBottomSheet.show(
       context: context,
       contentPadding: EdgeInsets.zero,
       builder: (ctx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
+        return ListView(
+          shrinkWrap: true,
+          padding: EdgeInsets.zero,
           children: [
             for (final action in actions)
-              ListTile(
-                leading: Icon(action.icon),
+              FluxListRow(
+                leading: AppIcon(action.icon),
                 title: Text(action.label),
+                subtitle: action.id == 'edit' && editHint != null
+                    ? Text(editHint)
+                    : null,
                 onTap: () {
                   Navigator.pop(ctx);
                   action.run();
                 },
               ),
+            ?footer,
           ],
         );
       },
@@ -339,7 +369,12 @@ class ImageContextMenu {
         return;
       }
       final item = DataWriterItem();
-      item.add(Formats.png(bytes));
+      final png =
+          ImageDataUri.hasScheme(imageUrl) &&
+              ImageDataUri.extension(imageUrl) != 'png'
+          ? await ImageToolBytes.png(bytes)
+          : bytes;
+      item.add(Formats.png(png));
       await clipboard.write([item]);
       ToastService.showSuccess(S.current.image_copied);
     } catch (e) {
@@ -437,7 +472,7 @@ class _ImageAction {
   const _ImageAction(this.id, this.icon, this.label, this.run);
 
   final String id;
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
 
   /// 纯动作,不含任何菜单关闭逻辑(关闭由菜单外壳负责)。
@@ -446,7 +481,7 @@ class _ImageAction {
 
 /// Popup Menu 菜单项行（图标 + 文字）
 class _MenuItemRow extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
 
   const _MenuItemRow({required this.icon, required this.label});
@@ -454,7 +489,11 @@ class _MenuItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
+      children: [
+        AppIcon(icon, size: 20),
+        const SizedBox(width: 12),
+        Text(label),
+      ],
     );
   }
 }

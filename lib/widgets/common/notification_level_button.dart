@@ -1,6 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
@@ -25,32 +25,32 @@ class NotificationLevelButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = context.l10n.topic_notificationSettings;
-    return IconButton(
-      tooltip: errorTooltip ?? (label == null ? title : '$title: $label'),
+    final subscribed = errorTooltip == null && (level ?? 1) >= 2;
+    return FluxIconButton(
+      label: errorTooltip ?? (label == null ? title : '$title: $label'),
       onPressed: isLoading ? null : onPressed,
-      color: errorTooltip == null && (level ?? 1) >= 2
-          ? Theme.of(context).colorScheme.primary
-          : null,
+      color: subscribed ? FluxTheme.of(context).colorScheme.primary : null,
       icon: isLoading
           ? const SizedBox.square(
               dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: FluxCircularProgress(size: 36, strokeWidth: 2),
             )
-          : Icon(
+          : AppIcon(
               errorTooltip == null
                   ? notificationLevelIcon(level)
-                  : Symbols.sync_problem_rounded,
+                  : AppIcons.syncError,
+              fill: subscribed ? 1 : 0,
             ),
     );
   }
 }
 
-IconData notificationLevelIcon(int? level) => switch (level) {
-  0 => Symbols.notifications_off_rounded,
-  2 => Symbols.notifications_rounded,
-  3 => Symbols.notifications_active_rounded,
-  4 => Symbols.notification_add_rounded,
-  _ => Symbols.notifications_none_rounded,
+AppIconSpec notificationLevelIcon(int? level) => switch (level) {
+  0 => AppIcons.notificationOff,
+  2 => AppIcons.notificationTracking,
+  3 => AppIcons.notificationWatching,
+  4 => AppIcons.notificationNewTopic,
+  _ => AppIcons.notification,
 };
 
 class NotificationLevelOption<T> {
@@ -62,7 +62,7 @@ class NotificationLevelOption<T> {
   });
 
   final T value;
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final String description;
 }
@@ -77,30 +77,29 @@ void showNotificationLevelSelectionSheet<T>({
   showAppBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     builder: (sheetContext) {
-      final theme = Theme.of(sheetContext);
-      return AppSheetScaffold(
+      final theme = FluxTheme.of(sheetContext);
+      return FluxSheetScaffold(
         title: sheetContext.l10n.topic_notificationSettings,
         showCloseButton: false,
         contentPadding: EdgeInsets.zero,
-        child: SingleChildScrollView(
+        scrollBuilder: (_, topInset) => SingleChildScrollView(
+          padding: EdgeInsets.only(top: topInset),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: options.map((option) {
               final isSelected = option.value == currentLevel;
-              return ListTile(
-                leading: Icon(
-                  option.icon,
-                  color: isSelected ? context.emphasis.selected : null,
-                ),
+              return FluxListRow(
+                selected: isSelected,
+                selectedColor: context.emphasis.selected,
+                leading: AppIcon(option.icon, fill: isSelected ? 1 : 0),
                 title: Text(
                   option.label,
                   style: TextStyle(
                     fontWeight: isSelected
                         ? FontWeight.w600
                         : FontWeight.normal,
-                    color: isSelected ? context.emphasis.selected : null,
                   ),
                 ),
                 subtitle: Text(
@@ -109,12 +108,7 @@ void showNotificationLevelSelectionSheet<T>({
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                trailing: isSelected
-                    ? Icon(
-                        Symbols.check_rounded,
-                        color: context.emphasis.selected,
-                      )
-                    : null,
+                trailing: isSelected ? AppIcon(AppIcons.check) : null,
                 onTap: () {
                   Navigator.pop(sheetContext);
                   if (option.value != currentLevel) onSelected(option.value);

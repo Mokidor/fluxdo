@@ -21,7 +21,7 @@ import '../metaverse_forum_request.dart';
 import '../../../../pages/topic_detail_page/topic_detail_page.dart';
 import '../../../../pages/user_profile_page.dart';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -36,7 +36,6 @@ import '../../../../providers/secret_store_provider.dart';
 import '../../../../providers/theme_provider.dart';
 import '../../../../providers/locale_provider.dart';
 import '../../../../services/network/doh/network_settings_service.dart';
-import '../../../../services/network/core/net_core_bindings.dart';
 import '../../../../services/network/vpn_auto_toggle_service.dart';
 import '../../../../utils/link_launcher.dart';
 import '../metaverse_plugin_host.dart';
@@ -102,9 +101,7 @@ MetaversePluginNetwork _createPluginNetwork(Ref ref, {required bool localDoh}) {
             : NetworkSettingsService.instance.current.dohEnabled
             ? 'DoH'
             : 'system'}',
-    useNetworkCore: () =>
-        NetworkSettingsService.instance.coreService.isRunning &&
-        NetCoreBindings.instance.supportsPluginRequests,
+    useNetworkCore: () => NetworkSettingsService.instance.coreService.isRunning,
     lookup: (host) async {
       final settings = NetworkSettingsService.instance;
       if (localDoh) {

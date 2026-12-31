@@ -1,8 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../l10n/s.dart';
 import '../models/stored_account.dart';
@@ -18,44 +18,53 @@ class AccountManagementPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final accountState = ref.watch(accountStateProvider);
     final accounts = accountState.accounts;
     final activeKey = accountState.activeAccountKey;
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.account_manageTitle),
         actions: [
-          IconButton(
-            tooltip: context.l10n.account_addAction,
+          FluxIconButton(
+            label: context.l10n.account_addAction,
             onPressed: accountState.isTransitioning
                 ? null
                 : () => AccountFlowHelper.addOrReloginAccount(context),
-            icon: const Icon(Symbols.person_add_rounded),
+            icon: AppIcon(AppIcons.addUser),
           ),
-          const SizedBox(width: 4),
         ],
       ),
-      body: Center(
+      scrollBody: (topInset) => Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
           child: accounts.isEmpty
-              ? _buildEmptyState(context, theme, scheme, accountState.isTransitioning)
+              ? Padding(
+                  padding: EdgeInsets.only(top: topInset),
+                  child: _buildEmptyState(
+                    context,
+                    theme,
+                    scheme,
+                    accountState.isTransitioning,
+                  ),
+                )
               : ListView(
                   padding: EdgeInsets.fromLTRB(
                     16,
-                    16,
+                    16 + topInset,
                     16,
                     24 + MediaQuery.paddingOf(context).bottom,
                   ),
                   children: [
-                    SegmentedCardGroup(
+                    FluxListGroup(
                       children: [
                         for (final account in accounts)
                           _ManagedAccountCardTile(
-                            key: ValueKey('manage-account-${account.accountKey}'),
+                            key: ValueKey(
+                              'manage-account-${account.accountKey}',
+                            ),
                             account: account,
                             isActive: account.accountKey == activeKey,
                             isBusy: accountState.isTransitioning,
@@ -63,18 +72,21 @@ class AccountManagementPage extends ConsumerWidget {
                       ],
                     ),
                     const SizedBox(height: 20),
-                    FilledButton.tonalIcon(
+                    FluxButton(
+                      variant: FluxButtonVariant.tonal,
                       onPressed: accountState.isTransitioning
                           ? null
-                          : () => AccountFlowHelper.addOrReloginAccount(context),
-                      icon: const Icon(Symbols.person_add_rounded, size: 20),
-                      label: Text(context.l10n.account_addAction),
-                      style: FilledButton.styleFrom(
+                          : () => AccountFlowHelper.addOrReloginAccount(
+                              context,
+                            ),
+                      icon: AppIcon(AppIcons.addUser, size: 20),
+                      style: FluxButtonStyle.fixed(
                         minimumSize: const Size(double.infinity, 48),
                         shape: RoundedSuperellipseBorder(
                           borderRadius: context.shapes.borderRadius(16),
                         ),
                       ),
+                      child: Text(context.l10n.account_addAction),
                     ),
                   ],
                 ),
@@ -85,8 +97,8 @@ class AccountManagementPage extends ConsumerWidget {
 
   Widget _buildEmptyState(
     BuildContext context,
-    ThemeData theme,
-    ColorScheme scheme,
+    FluxThemeData theme,
+    FluxPalette scheme,
     bool isBusy,
   ) {
     return Padding(
@@ -101,10 +113,12 @@ class AccountManagementPage extends ConsumerWidget {
               color: scheme.surfaceContainerHighest,
               shape: context.shapes.circle(),
             ),
-            child: Icon(
-              Symbols.group_rounded,
-              size: 36,
-              color: scheme.onSurfaceVariant,
+            child: Center(
+              child: AppIcon(
+                AppIcons.people,
+                size: 36,
+                color: scheme.onSurfaceVariant,
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -123,18 +137,18 @@ class AccountManagementPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 24),
-          FilledButton.icon(
+          FluxButton(
             onPressed: isBusy
                 ? null
                 : () => AccountFlowHelper.addOrReloginAccount(context),
-            icon: const Icon(Symbols.person_add_rounded, size: 20),
-            label: Text(context.l10n.account_addAction),
-            style: FilledButton.styleFrom(
+            icon: AppIcon(AppIcons.addUser, size: 20),
+            style: FluxButtonStyle.fixed(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(16),
               ),
             ),
+            child: Text(context.l10n.account_addAction),
           ),
         ],
       ),
@@ -156,7 +170,7 @@ class _ManagedAccountCardTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final avatarUrl = account.getAvatarUrl(size: 96);
     final relativeTime = TimeUtils.formatRelativeTime(account.lastActiveAt);
@@ -274,15 +288,16 @@ class _ManagedAccountCardTile extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           if (account.sessionExpired)
-            FilledButton.tonal(
+            FluxButton(
+              variant: FluxButtonVariant.tonal,
               onPressed: isBusy
                   ? null
                   : () => AccountFlowHelper.addOrReloginAccount(
                       context,
                       reloginAccount: account,
                     ),
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
+              style: FluxButtonStyle.fixed(
+                density: FluxDensity.compact,
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(12),
                 ),
@@ -290,15 +305,16 @@ class _ManagedAccountCardTile extends StatelessWidget {
               child: Text(context.l10n.account_reloginAction),
             )
           else if (!isActive)
-            FilledButton.tonal(
+            FluxButton(
+              variant: FluxButtonVariant.tonal,
               onPressed: isBusy
                   ? null
                   : () => AccountFlowHelper.switchOrReloginAccount(
                       context,
                       account,
                     ),
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
+              style: FluxButtonStyle.fixed(
+                density: FluxDensity.compact,
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(12),
                 ),
@@ -306,18 +322,16 @@ class _ManagedAccountCardTile extends StatelessWidget {
               child: Text(context.l10n.account_switchAction),
             ),
           const SizedBox(width: 4),
-          IconButton(
-            tooltip: context.l10n.account_removeTitle,
+          FluxIconButton(
+            label: context.l10n.account_removeTitle,
             onPressed: isBusy
                 ? null
                 : () => AccountFlowHelper.confirmAndRemoveAccount(
                     context,
                     account,
                   ),
-            icon: Icon(
-              isActive
-                  ? Symbols.logout_rounded
-                  : Symbols.person_remove_rounded,
+            icon: AppIcon(
+              isActive ? AppIcons.logout : AppIcons.removeUser,
               size: 20,
               color: scheme.error.withValues(alpha: 0.85),
             ),

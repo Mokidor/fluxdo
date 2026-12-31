@@ -1,5 +1,7 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show TextInputAction;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,16 +20,16 @@ class LdcRewardConfigTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final credentialsAsync = ref.watch(ldcRewardCredentialsProvider);
 
     final isConfigured = credentialsAsync.value != null;
 
     if (embedded) {
-      return ListTile(
+      return FluxListRow(
         contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-        leading: Icon(
-          Symbols.volunteer_activism_rounded,
+        leading: AppIcon(
+          AppIcons.tip,
           color: context.emphasis.accent,
         ),
         title: Text(context.l10n.reward_title),
@@ -39,12 +41,12 @@ class LdcRewardConfigTile extends ConsumerWidget {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+        trailing: AppIcon(AppIcons.chevronRight, size: 20),
         onTap: () => _showConfigDialog(context, ref, isConfigured),
       );
     }
 
-    return Card(
+    return FluxCard(
       elevation: 0,
       color: theme.colorScheme.surfaceContainerHigh,
       margin: EdgeInsets.zero,
@@ -54,9 +56,9 @@ class LdcRewardConfigTile extends ConsumerWidget {
           color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
         ),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: () => _showConfigDialog(context, ref, isConfigured),
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(24),
         ),
         child: Padding(
@@ -72,8 +74,8 @@ class LdcRewardConfigTile extends ConsumerWidget {
                     borderRadius: context.shapes.borderRadius(16),
                   ),
                 ),
-                child: Icon(
-                  Symbols.volunteer_activism_rounded,
+                child: AppIcon(
+                  AppIcons.tip,
                   size: 32,
                   color: theme.colorScheme.onSecondaryContainer,
                 ),
@@ -102,10 +104,8 @@ class LdcRewardConfigTile extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(
-                isConfigured
-                    ? Symbols.check_circle_rounded
-                    : Symbols.settings_rounded,
+              AppIcon(
+                isConfigured ? AppIcons.checkCircle : AppIcons.settings,
                 color: isConfigured
                     ? context.appColors.green
                     : theme.colorScheme.onSurfaceVariant,
@@ -124,11 +124,15 @@ class LdcRewardConfigTile extends ConsumerWidget {
   ) {
     final clientIdController = TextEditingController();
     final clientSecretController = TextEditingController();
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      onDisposed: () {
+        clientIdController.dispose();
+        clientSecretController.dispose();
+      },
+      builder: (ctx) => FluxAlertDialog(
         title: Text(context.l10n.reward_configDialogTitle),
         content: SingleChildScrollView(
           child: Column(
@@ -156,18 +160,24 @@ class LdcRewardConfigTile extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
+              FluxTextField(
                 controller: clientIdController,
-                decoration: const InputDecoration(
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
+                decoration: const FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: 'Client ID',
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 12),
-              TextField(
+              FluxTextField(
                 controller: clientSecretController,
                 obscureText: true,
-                decoration: const InputDecoration(
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: 'Client Secret',
                   isDense: true,
                 ),
@@ -176,30 +186,7 @@ class LdcRewardConfigTile extends ConsumerWidget {
           ),
         ),
         actions: [
-          if (isConfigured)
-            TextButton(
-              onPressed: () async {
-                try {
-                  await ref.read(ldcRewardCredentialsProvider.notifier).clear();
-                  if (!ctx.mounted) return;
-                  Navigator.pop(ctx);
-                  ToastService.showSuccess(S.current.toast_credentialCleared);
-                } catch (error) {
-                  ToastService.showError(
-                    S.current.common_operationFailed(error.toString()),
-                  );
-                }
-              },
-              child: Text(
-                context.l10n.reward_clearCredential,
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(context.l10n.common_cancel),
-          ),
-          FilledButton(
+          FluxButton(
             onPressed: () async {
               final clientId = _sanitizeCredential(clientIdController.text);
               final clientSecret = _sanitizeCredential(
@@ -223,6 +210,33 @@ class LdcRewardConfigTile extends ConsumerWidget {
               }
             },
             child: Text(context.l10n.common_save),
+          ),
+          if (isConfigured)
+            FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: () async {
+                try {
+                  await ref.read(ldcRewardCredentialsProvider.notifier).clear();
+                  if (!ctx.mounted) return;
+                  Navigator.pop(ctx);
+                  ToastService.showSuccess(S.current.toast_credentialCleared);
+                } catch (error) {
+                  ToastService.showError(
+                    S.current.common_operationFailed(error.toString()),
+                  );
+                }
+              },
+              child: Text(
+                context.l10n.reward_clearCredential,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
+          FluxDialogAction.cancel(
+            child: FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(context.l10n.common_cancel),
+            ),
           ),
         ],
       ),

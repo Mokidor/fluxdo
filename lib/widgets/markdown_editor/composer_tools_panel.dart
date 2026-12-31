@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../common/fading_edge_scroll_view.dart';
@@ -209,17 +211,11 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
     final normalized = query.trim().toLowerCase();
     if (normalized.isEmpty) return const [];
     final tokens = normalized.split(RegExp(r'\s+'));
-    List<ComposerToolAction> flatten(List<ComposerToolAction> items) => [
-      for (final item in items)
-        if (item.children.isEmpty) item else ...flatten(item.children),
-    ];
     final pool = widget.anchor.customizing
         ? widget.anchor.actions
-        : flatten(widget.anchor.actions);
+        : ComposerToolAction.leaves(widget.anchor.actions);
     return pool.where((action) {
-      final text =
-          '${(action.quickLabel ?? action.label).toLowerCase()} ${action.label.toLowerCase()} ${action.searchText.toLowerCase()}';
-      return tokens.every(text.contains);
+      return tokens.every(action.searchIndex.contains);
     }).toList();
   }
 
@@ -265,7 +261,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
               .where((a) => a.group == group && !_pinned.contains(a))
               .toList(),
       };
-      final theme = Theme.of(context);
+      final theme = FluxTheme.of(context);
       return Column(
         key: const ValueKey('composer-tools-panel'),
         children: [
@@ -274,7 +270,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
               padding: const EdgeInsets.fromLTRB(4, 2, 12, 2),
               child: Row(
                 children: [
-                  BackButton(
+                  AppBackButton(
                     onPressed: () => setState(() => _parent = null),
                   ),
                   Expanded(
@@ -294,7 +290,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
                 ],
               ),
             ),
-            Divider(
+            FluxDivider(
               height: 1,
               indent: 12,
               endIndent: 12,
@@ -387,7 +383,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
             ),
           ),
           if (widget.showBottomDivider)
-            Divider(
+            FluxDivider(
               height: 1,
               thickness: 0.6,
               indent: 10,

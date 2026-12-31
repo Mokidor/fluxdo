@@ -1,10 +1,11 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../l10n/s.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import '../../../widgets/settings/settings_tiles.dart';
+
 import '../../app_logs_page.dart';
 
 /// 调试工具卡片
@@ -45,28 +46,20 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedCardGroup(
+    return FluxListGroup(
       children: [
-        ListTile(
-          leading: const Icon(Symbols.article_rounded),
-          title: Text(context.l10n.appLogs_title),
-          trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+        SettingsActionTile(
+          title: context.l10n.appLogs_title,
           onTap: () => _openLogs(LogTypeFilter.all),
         ),
-        ListTile(
-          leading: const Icon(Symbols.dns_rounded),
-          title: Text(context.l10n.debugTools_networkLogs),
-          subtitle: Text(context.l10n.debugTools_networkLogsDesc),
-          trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+        SettingsActionTile(
+          title: context.l10n.debugTools_networkLogs,
           onTap: () => _openLogs(LogTypeFilter.network),
         ),
         // CF 验证日志（开发者模式）
         if (_isDeveloperMode)
-          ListTile(
-            leading: const Icon(Symbols.shield_rounded),
-            title: Text(context.l10n.debugTools_cfLogs),
-            subtitle: Text(context.l10n.debugTools_cfLogsDesc),
-            trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+          SettingsActionTile(
+            title: context.l10n.debugTools_cfLogs,
             onTap: () => _openLogs(LogTypeFilter.cfChallenge),
           ),
       ],

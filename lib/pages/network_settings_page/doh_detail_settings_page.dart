@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
+import '../../widgets/settings/settings_presentation.dart';
+import '../../widgets/settings/settings_section_header.dart';
 import '../../l10n/s.dart';
 import '../../services/network/doh/doh_resolver.dart';
 import '../../utils/dialog_utils.dart';
@@ -12,9 +15,9 @@ import '../../services/network/doh/network_settings_service.dart';
 import '../../services/network/core/net_core_service.dart';
 import '../../services/toast_service.dart';
 import '../../widgets/common/app_bottom_sheet.dart';
+import '../../widgets/common/adaptive_text_edit.dart';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import 'widgets/ech_settings_card.dart';
 import '../../theme/app_colors.dart';
@@ -42,7 +45,10 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
+    final l10n = context.l10n;
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final gap = SettingsPresentation.groupGapOf(context);
 
     return AnimatedBuilder(
       animation: Listenable.merge([
@@ -51,126 +57,130 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
       ]),
       builder: (context, _) {
         final settings = _service.current;
-
-        return Scaffold(
-          appBar: AppBar(title: Text(context.l10n.dohDetail_title)),
-          body: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            children: [
-              SegmentedCardGroup(
+        final serverIp = settings.serverIp;
+        final hasServerIp = serverIp != null && serverIp.isNotEmpty;
+        return SettingsScaffold(
+          title: l10n.dohDetail_title,
+          scrollBody: (topInset) => Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: SettingsPresentation.maxContentWidth,
+              ),
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(inset, topInset + 12, inset, 12),
                 children: [
-                  ListTile(
-                    leading: const Icon(Symbols.dns_rounded),
-                    title: Text(context.l10n.dohDetail_serverIp),
-                    subtitle: Text(
-                      settings.serverIp != null && settings.serverIp!.isNotEmpty
-                          ? settings.serverIp!
-                          : context.l10n.common_notSet,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                  FluxListGroup(
+                    children: [
+                      AdaptiveTextEdit(
+                        label: l10n.dohDetail_serverIp,
+                        dialogLabel: l10n.dohDetail_ipAddress,
+                        initialValue: serverIp ?? '',
+                        hintText: l10n.dohDetail_serverIpHint,
+                        resetLabel: hasServerIp ? l10n.common_clear : null,
+                        padding: const EdgeInsets.all(12),
+                        onSave: (value) async {
+                          await _service.setServerIp(value);
+                          return (_service.current.serverIp ?? '') ==
+                              value.trim();
+                        },
+                        builder: (edit, editor) =>
+                            editor ??
+                            FluxListRow(
+                              leading: AppIcon(AppIcons.storage),
+                              title: Text(l10n.dohDetail_serverIp),
+                              value: Text(
+                                hasServerIp ? serverIp : l10n.common_notSet,
+                              ),
+                              trailing: hasServerIp
+                                  ? FluxIconButton(
+                                      icon: AppIcon(AppIcons.close, size: 20),
+                                      label: l10n.common_clear,
+                                      onPressed: () =>
+                                          _service.setServerIp(null),
+                                    )
+                                  : null,
+                              onTap: edit,
+                            ),
                       ),
-                    ),
-                    trailing:
-                        settings.serverIp != null &&
-                            settings.serverIp!.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Symbols.clear_rounded, size: 20),
-                            tooltip: context.l10n.common_clear,
-                            onPressed: () => _service.setServerIp(null),
-                          )
-                        : null,
-                    onTap: () => _showServerIpDialog(),
+                    ],
+                  ),
+                  SizedBox(height: gap),
+                  _serverHeader(),
+                  _buildServerList(theme, settings),
+                  SizedBox(height: gap),
+                  const SettingsSectionHeader(title: 'ECH'),
+                  const SizedBox(height: 8),
+                  EchSettingsCard(
+                    policy: settings.echDnsPolicy,
+                    serverSelector: _buildEchServerSelector(settings),
+                    onChanged: _service.setEchDnsPolicy,
+                  ),
+                  SizedBox(height: gap),
+                  _buildDnsCacheCard(),
+                  const SizedBox(height: 6),
+                  SettingsSectionNote(
+                    l10n.dohDetail_dnsCacheDesc(_service.dnsCacheEntryCount),
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
-
-              // 服务器列表
-              _buildSectionHeader(theme, context.l10n.dohDetail_servers),
-              const SizedBox(height: 12),
-              _buildServerList(theme, settings),
-              const SizedBox(height: 24),
-
-              // ECH 服务器选择
-              _buildSectionHeader(theme, 'ECH'),
-              const SizedBox(height: 12),
-              EchSettingsCard(
-                policy: settings.echDnsPolicy,
-                serverSelector: _buildEchServerSelector(theme, settings),
-                onChanged: _service.setEchDnsPolicy,
-              ),
-              const SizedBox(height: 24),
-
-              _buildSectionHeader(
-                theme,
-                context.l10n.dohDetail_dnsCacheSection,
-              ),
-              const SizedBox(height: 12),
-              _buildDnsCacheCard(theme),
-              const SizedBox(height: 32),
-            ],
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _buildSectionHeader(ThemeData theme, String title) {
-    return Text(
-      title,
-      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w500),
+  Widget _serverHeader() {
+    final style = FluxButtonStyle.fixed(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      density: FluxDensity.compact,
+    );
+    return SettingsSectionHeader(
+      title: context.l10n.dohDetail_servers,
+      wrapActions: true,
+      trailing: Wrap(
+        alignment: WrapAlignment.end,
+        children: [
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: _testingAll ? null : _testAllServers,
+            icon: _testingAll
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: FluxCircularProgress(size: 36, strokeWidth: 2),
+                  )
+                : AppIcon(AppIcons.speed, size: 16),
+            style: style,
+            child: Text(
+              _testingAll
+                  ? context.l10n.dohDetail_testingSpeed
+                  : context.l10n.dohDetail_testAllSpeed,
+            ),
+          ),
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: _showServerDialog,
+            icon: AppIcon(AppIcons.add, size: 16),
+            style: style,
+            child: Text(context.l10n.common_add),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildServerList(ThemeData theme, NetworkSettings settings) {
+  Widget _buildServerList(FluxThemeData theme, NetworkSettings settings) {
     final servers = _service.servers;
-
     return RadioGroup<String>(
       groupValue: settings.selectedServerUrl,
       onChanged: (value) {
         if (value != null) _service.setSelectedServer(value);
       },
-      child: SegmentedCardGroup(
+      child: FluxListGroup(
         children: [
-          // 工具栏
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-            child: Row(
-              children: [
-                const Spacer(),
-                TextButton.icon(
-                  onPressed: _testingAll ? null : _testAllServers,
-                  icon: _testingAll
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Symbols.speed_rounded, size: 16),
-                  label: Text(
-                    _testingAll
-                        ? context.l10n.dohDetail_testingSpeed
-                        : context.l10n.dohDetail_testAllSpeed,
-                  ),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: _showAddServerDialog,
-                  icon: const Icon(Symbols.add_rounded, size: 16),
-                  label: Text(context.l10n.common_add),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          for (final server in servers)
-            _buildServerTile(theme, server, settings),
+          for (final server in servers) _buildServerTile(theme, server),
           if (servers.isEmpty)
             Padding(
               padding: const EdgeInsets.all(24),
@@ -181,18 +191,16 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
     );
   }
 
-  Widget _buildServerTile(
-    ThemeData theme,
-    DohServer server,
-    NetworkSettings settings,
-  ) {
-    final selected = server.url == settings.selectedServerUrl;
+  Widget _buildServerTile(FluxThemeData theme, DohServer server) {
     final isTesting = _testingServers.contains(server.url);
     final latency = _latencies[server.url];
 
-    return ListTile(
-      contentPadding: const EdgeInsets.only(left: 8, right: 12),
-      leading: Radio<String>(value: server.url),
+    return FluxRadioRow<String>.choice(
+      value: server.url,
+      contentPadding: const EdgeInsetsDirectional.only(
+        start: FluxSpacing.medium,
+        end: 8,
+      ),
       title: Row(
         children: [
           Expanded(child: Text(server.name, overflow: TextOverflow.ellipsis)),
@@ -223,7 +231,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
           color: theme.colorScheme.onSurfaceVariant,
         ),
       ),
-      trailing: Row(
+      secondary: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (isTesting)
@@ -233,7 +241,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                 child: SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: FluxCircularProgress(size: 36, strokeWidth: 2),
                 ),
               ),
             )
@@ -253,16 +261,16 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
           else
             SizedBox(
               width: 48,
-              child: IconButton(
-                icon: const Icon(Symbols.speed_rounded, size: 20),
-                tooltip: S.current.dohDetail_testSpeed,
+              child: FluxIconButton(
+                icon: AppIcon(AppIcons.speed, size: 20),
+                label: S.current.dohDetail_testSpeed,
                 onPressed: () => _testServer(server),
-                visualDensity: VisualDensity.compact,
+                density: FluxDensity.compact,
               ),
             ),
-          SwipeDismissiblePopupMenuButton<String>(
-            icon: Icon(
-              Symbols.more_vert_rounded,
+          FluxMenuButton<String>(
+            icon: AppIcon(
+              AppIcons.moreVert,
               size: 20,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -274,36 +282,36 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                   Clipboard.setData(ClipboardData(text: server.url));
                   ToastService.showInfo(S.current.dohDetail_dohAddressCopied);
                 case 'edit':
-                  _showEditServerDialog(server);
+                  _showServerDialog(server);
                 case 'delete':
                   _confirmDeleteServer(server);
               }
             },
             itemBuilder: (context) => [
-              PopupMenuItem(
+              FluxMenuItem(
                 value: 'copy',
-                child: ListTile(
-                  leading: const Icon(Symbols.content_copy_rounded, size: 20),
+                child: FluxListRow(
+                  leading: AppIcon(AppIcons.copy, size: 20),
                   title: Text(S.current.dohDetail_copyAddress),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
               if (server.isCustom) ...[
-                PopupMenuItem(
+                FluxMenuItem(
                   value: 'edit',
-                  child: ListTile(
-                    leading: const Icon(Symbols.edit_rounded, size: 20),
+                  child: FluxListRow(
+                    leading: AppIcon(AppIcons.compose, size: 20),
                     title: Text(S.current.common_edit),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                   ),
                 ),
-                PopupMenuItem(
+                FluxMenuItem(
                   value: 'delete',
-                  child: ListTile(
-                    leading: Icon(
-                      Symbols.delete_rounded,
+                  child: FluxListRow(
+                    leading: AppIcon(
+                      AppIcons.trash,
                       size: 20,
                       color: theme.colorScheme.error,
                     ),
@@ -320,8 +328,6 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
           ),
         ],
       ),
-      selected: selected,
-      onTap: () => _service.setSelectedServer(server.url),
     );
   }
 
@@ -373,7 +379,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
     }
   }
 
-  Widget _buildEchServerSelector(ThemeData theme, NetworkSettings settings) {
+  Widget _buildEchServerSelector(NetworkSettings settings) {
     final servers = _service.servers;
     final currentEch = settings.echServerUrl;
     String echLabel = S.current.dohDetail_sameAsDns;
@@ -386,37 +392,25 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
       }
     }
 
-    return ListTile(
-      leading: const Icon(Symbols.security_rounded),
+    return FluxListRow(
+      leading: AppIcon(AppIcons.privacy),
       title: Text(S.current.dohDetail_echServer),
-      subtitle: Text(
-        echLabel,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-      trailing: const Icon(Symbols.chevron_right_rounded),
+      value: Text(echLabel),
+      trailing: AppIcon(AppIcons.chevronRight),
       onTap: () => _showEchServerDialog(servers, currentEch),
     );
   }
 
-  Widget _buildDnsCacheCard(ThemeData theme) {
-    final cacheCount = _service.dnsCacheEntryCount;
-    return SegmentedCardGroup(
+  Widget _buildDnsCacheCard() {
+    return FluxListGroup(
       children: [
-        ListTile(
-          leading: const Icon(Symbols.storage_rounded),
+        FluxListRow(
+          leading: AppIcon(AppIcons.storage),
           title: Text(S.current.dohDetail_localDnsCache),
-          trailing: IconButton(
-            icon: const Icon(Symbols.list_alt_rounded),
-            tooltip: S.current.dohDetail_viewDnsRecords,
+          trailing: FluxIconButton(
+            icon: AppIcon(AppIcons.listView),
+            label: S.current.dohDetail_viewDnsRecords,
             onPressed: _showDnsCacheRecords,
-          ),
-          subtitle: Text(
-            S.current.dohDetail_dnsCacheDesc(cacheCount),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
           ),
         ),
         Padding(
@@ -424,16 +418,17 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
           child: Row(
             children: [
               Expanded(
-                child: OutlinedButton.icon(
+                child: FluxButton(
+                  variant: FluxButtonVariant.outlined,
                   onPressed: _dnsCacheBusy ? null : _clearDnsCache,
                   icon: _dnsCacheBusy
                       ? const SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: FluxCircularProgress(size: 36, strokeWidth: 2),
                         )
-                      : const Icon(Symbols.delete_rounded),
-                  label: Text(
+                      : AppIcon(AppIcons.trash),
+                  child: Text(
                     _dnsCacheBusy
                         ? S.current.dohDetail_processing
                         : S.current.dohDetail_clearCache,
@@ -442,16 +437,17 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: FilledButton.tonalIcon(
+                child: FluxButton(
+                  variant: FluxButtonVariant.tonal,
                   onPressed: _dnsCacheBusy ? null : _forceRefreshDnsCache,
                   icon: _dnsCacheBusy
                       ? const SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: FluxCircularProgress(size: 36, strokeWidth: 2),
                         )
-                      : const Icon(Symbols.refresh_rounded),
-                  label: Text(
+                      : AppIcon(AppIcons.reload),
+                  child: Text(
                     _dnsCacheBusy
                         ? S.current.dohDetail_processing
                         : S.current.dohDetail_forceRefresh,
@@ -469,11 +465,8 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
     await AppBottomSheet.showDraggable<void>(
       context: context,
       title: context.l10n.dohDetail_dnsRecords,
-      showCloseButton: true,
       contentPadding: EdgeInsets.zero,
       initialSize: 0.75,
-      minSize: 0.5,
-      maxSize: 0.95,
       bodyBuilder: (context, scrollController) {
         return _DnsRecordsSheet(scrollController: scrollController);
       },
@@ -487,33 +480,29 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
     final result = await showAppDialog<String?>(
       context: context,
       builder: (context) {
-        return SimpleDialog(
+        return FluxChoiceDialog(
           title: Text(context.l10n.dohDetail_selectEchServer),
           children: [
-            RadioGroup<String?>(
-              groupValue: currentEch,
-              onChanged: (value) => Navigator.pop(context, value ?? '__null__'),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: FluxListGroup(
                 children: [
-                  RadioListTile<String?>(
+                  FluxChoiceRow(
+                    selected: currentEch == null,
                     title: Text(context.l10n.dohDetail_sameAsDns),
-                    subtitle: Text(
-                      context.l10n.dohDetail_echSameAsDnsDesc,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    value: null,
+                    subtitle: Text(context.l10n.dohDetail_echSameAsDnsDesc),
+                    onTap: () => Navigator.pop(context, '__null__'),
                   ),
                   for (final server in servers)
-                    RadioListTile<String?>(
+                    FluxChoiceRow(
+                      selected: currentEch == server.url,
                       title: Text(server.name),
                       subtitle: Text(
                         server.url,
-                        style: Theme.of(context).textTheme.bodySmall,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      value: server.url,
+                      onTap: () => Navigator.pop(context, server.url),
                     ),
                 ],
               ),
@@ -574,120 +563,45 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
     }
   }
 
-  Future<void> _showAddServerDialog() async {
-    final nameController = TextEditingController();
-    final urlController = TextEditingController();
-    final bootstrapIpsController = TextEditingController();
-
-    final result = await showAppDialog<DohServer>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(context.l10n.dohDetail_addServer),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                decoration: InputDecoration(
-                  labelText: context.l10n.common_name,
-                  hintText: context.l10n.dohDetail_exampleDns,
-                ),
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: urlController,
-                decoration: InputDecoration(
-                  labelText: context.l10n.dohDetail_dohAddress,
-                  hintText: 'https://dns.example.com/dns-query',
-                ),
-                keyboardType: TextInputType.url,
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: bootstrapIpsController,
-                decoration: InputDecoration(
-                  labelText: context.l10n.dohDetail_bootstrapIpOptional,
-                  hintText: context.l10n.dohDetail_bootstrapIpHint,
-                  helperText: context.l10n.dohDetail_bootstrapIpHelper,
-                  helperMaxLines: 2,
-                ),
-                keyboardType: TextInputType.text,
-                textInputAction: TextInputAction.done,
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(context.l10n.common_cancel),
-            ),
-            FilledButton(
-              onPressed: () {
-                final name = nameController.text.trim();
-                final url = urlController.text.trim();
-                if (name.isEmpty || url.isEmpty) {
-                  ToastService.showInfo(S.current.common_fillComplete);
-                  return;
-                }
-                if (!url.startsWith('https://')) {
-                  ToastService.showError(S.current.dohDetail_urlMustHttps);
-                  return;
-                }
-                final bootstrapIps = _parseBootstrapIps(
-                  bootstrapIpsController.text,
-                );
-                Navigator.pop(
-                  context,
-                  DohServer(
-                    name: name,
-                    url: url,
-                    isCustom: true,
-                    bootstrapIps: bootstrapIps,
-                  ),
-                );
-              },
-              child: Text(context.l10n.common_add),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (result != null) {
-      await _service.addCustomServer(result);
-    }
-  }
-
-  Future<void> _showEditServerDialog(DohServer server) async {
-    final nameController = TextEditingController(text: server.name);
-    final urlController = TextEditingController(text: server.url);
+  Future<void> _showServerDialog([DohServer? server]) async {
+    final nameController = TextEditingController(text: server?.name);
+    final urlController = TextEditingController(text: server?.url);
     final bootstrapIpsController = TextEditingController(
-      text: server.bootstrapIps.join(', '),
+      text: server?.bootstrapIps.join(', '),
     );
 
     final result = await showAppDialog<DohServer>(
       context: context,
+      onDisposed: () {
+        nameController.dispose();
+        urlController.dispose();
+        bootstrapIpsController.dispose();
+      },
       builder: (context) {
-        return AlertDialog(
-          title: Text(context.l10n.dohDetail_editServer),
+        return FluxAlertDialog(
+          scrollable: true,
+          title: Text(
+            server == null
+                ? context.l10n.dohDetail_addServer
+                : context.l10n.dohDetail_editServer,
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(
+              FluxTextField(
                 controller: nameController,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: context.l10n.common_name,
                   hintText: context.l10n.dohDetail_exampleDns,
                 ),
                 textInputAction: TextInputAction.next,
               ),
               const SizedBox(height: 12),
-              TextField(
+              FluxTextField(
                 controller: urlController,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: context.l10n.dohDetail_dohAddress,
                   hintText: 'https://dns.example.com/dns-query',
                 ),
@@ -695,9 +609,10 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                 textInputAction: TextInputAction.next,
               ),
               const SizedBox(height: 12),
-              TextField(
+              FluxTextField(
                 controller: bootstrapIpsController,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: context.l10n.dohDetail_bootstrapIpOptional,
                   hintText: context.l10n.dohDetail_bootstrapIpHint,
                   helperText: context.l10n.dohDetail_bootstrapIpHelper,
@@ -709,11 +624,12 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
             ],
           ),
           actions: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.pop(context),
               child: Text(context.l10n.common_cancel),
             ),
-            FilledButton(
+            FluxButton(
               onPressed: () {
                 final name = nameController.text.trim();
                 final url = urlController.text.trim();
@@ -738,75 +654,41 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                   ),
                 );
               },
-              child: Text(context.l10n.common_save),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (result != null) {
-      await _service.updateCustomServer(server, result);
-    }
-  }
-
-  Future<void> _showServerIpDialog() async {
-    final settings = _service.current;
-    final controller = TextEditingController(text: settings.serverIp ?? '');
-
-    final result = await showAppDialog<String?>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(context.l10n.dohDetail_serverIp),
-          content: TextField(
-            controller: controller,
-            decoration: InputDecoration(
-              hintText: context.l10n.dohDetail_serverIpHint,
-              labelText: context.l10n.dohDetail_ipAddress,
-            ),
-            keyboardType: TextInputType.text,
-            autofocus: true,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(context.l10n.common_cancel),
-            ),
-            if (settings.serverIp != null && settings.serverIp!.isNotEmpty)
-              TextButton(
-                onPressed: () => Navigator.pop(context, ''),
-                child: Text(context.l10n.common_clear),
+              child: Text(
+                server == null
+                    ? context.l10n.common_add
+                    : context.l10n.common_save,
               ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, controller.text),
-              child: Text(context.l10n.common_confirm),
             ),
           ],
         );
       },
     );
 
-    if (result != null) {
-      await _service.setServerIp(result.isEmpty ? null : result);
+    if (result == null) return;
+    if (server == null) {
+      await _service.addCustomServer(result);
+    } else {
+      await _service.updateCustomServer(server, result);
     }
   }
 
   Future<void> _confirmDeleteServer(DohServer server) async {
     final confirm = await showAppDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(context.l10n.dohDetail_deleteServer),
         content: Text(context.l10n.dohDetail_deleteServerConfirm(server.name)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context, false),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(context).colorScheme.error,
             ),
             child: Text(context.l10n.common_delete),
           ),
@@ -930,19 +812,19 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
     return FutureBuilder<List<NetCoreDnsRecord>>(
       future: _recordsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: LoadingSpinner());
+          return const Center(child: FluxSpinner());
         }
         if (snapshot.hasError) {
           return Padding(
             padding: const EdgeInsets.all(24),
-            child: SelectableText(snapshot.error.toString()),
+            child: FluxSelectableText(snapshot.error.toString()),
           );
         }
 
@@ -1006,20 +888,24 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
     );
   }
 
-  Widget _buildHeader(ThemeData theme, AppLocalizations l10n, int totalCount) {
+  Widget _buildHeader(
+    FluxThemeData theme,
+    AppLocalizations l10n,
+    int totalCount,
+  ) {
     return Container(
       color: theme.colorScheme.surface,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextField(
+          FluxTextField(
             controller: _searchController,
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+            decoration: FluxInputDecoration(
+              prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
               hintText: l10n.dohDetail_searchHosts,
               isDense: true,
-              border: OutlineInputBorder(
+              border: FluxOutlineBorder(
                 borderRadius: context.shapes.borderRadius(12),
                 borderSide: BorderSide(
                   color: theme.colorScheme.outlineVariant.withValues(
@@ -1027,7 +913,7 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
                   ),
                 ),
               ),
-              enabledBorder: OutlineInputBorder(
+              enabledBorder: FluxOutlineBorder(
                 borderRadius: context.shapes.borderRadius(12),
                 borderSide: BorderSide(
                   color: theme.colorScheme.outlineVariant.withValues(
@@ -1035,14 +921,14 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
                   ),
                 ),
               ),
-              focusedBorder: OutlineInputBorder(
+              focusedBorder: FluxOutlineBorder(
                 borderRadius: context.shapes.borderRadius(12),
                 borderSide: BorderSide(color: theme.colorScheme.primary),
               ),
               suffixIcon: _query.isEmpty
                   ? null
-                  : IconButton(
-                      icon: const Icon(Symbols.close_rounded, size: 18),
+                  : FluxIconButton(
+                      icon: AppIcon(AppIcons.close, size: 18),
                       onPressed: () => _searchController.clear(),
                     ),
             ),
@@ -1076,7 +962,7 @@ class _DnsRecordsHeaderDelegate extends SliverPersistentHeaderDelegate {
     double shrinkOffset,
     bool overlapsContent,
   ) {
-    return Material(color: Colors.transparent, child: child);
+    return FluxSurface(color: FluxSwatches.transparent, child: child);
   }
 
   @override
@@ -1098,12 +984,12 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final group = widget.group;
     final hasDetails = group.ips.isNotEmpty || group.echConfig != null;
 
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerLow,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(14),
@@ -1115,7 +1001,7 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          InkWell(
+          FluxPressable(
             onTap: hasDetails
                 ? () => setState(() => _expanded = !_expanded)
                 : null,
@@ -1138,8 +1024,8 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                           maxLines: 1,
                         ),
                       ),
-                      InkWell(
-                        customBorder: RoundedSuperellipseBorder(
+                      FluxPressable(
+                        shape: RoundedSuperellipseBorder(
                           borderRadius: context.shapes.borderRadius(8),
                         ),
                         onTap: () {
@@ -1148,8 +1034,8 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                         },
                         child: Padding(
                           padding: const EdgeInsets.all(6),
-                          child: Icon(
-                            Symbols.content_copy_rounded,
+                          child: AppIcon(
+                            AppIcons.copy,
                             size: 16,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -1159,8 +1045,8 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                         AnimatedRotation(
                           turns: _expanded ? 0.5 : 0,
                           duration: const Duration(milliseconds: 180),
-                          child: Icon(
-                            Symbols.expand_more_rounded,
+                          child: AppIcon(
+                            AppIcons.chevronDown,
                             size: 20,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -1175,29 +1061,29 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                     children: [
                       if (group.ips.isNotEmpty)
                         _StatusChip(
-                          icon: Symbols.public_rounded,
+                          icon: AppIcons.network,
                           label: '${group.ips.length} IP',
                         ),
                       if (group.maxTtl > Duration.zero)
                         _StatusChip(
-                          icon: Symbols.timer_rounded,
+                          icon: AppIcons.timer,
                           label: 'TTL ${_formatDnsRecordTtl(group.maxTtl)}',
                         ),
                       if (group.hasEch)
                         _StatusChip(
-                          icon: Symbols.shield_rounded,
+                          icon: AppIcons.privacy,
                           label: l10n.dohDetail_echAvailable,
                           tone: _ChipTone.success,
                         )
                       else if (group.hasEchNegative)
                         _StatusChip(
-                          icon: Symbols.shield_rounded,
+                          icon: AppIcons.privacy,
                           label: l10n.dohDetail_echUnavailable,
                           tone: _ChipTone.muted,
                         ),
                       if (group.stickyIp != null)
                         _StatusChip(
-                          icon: Symbols.push_pin_rounded,
+                          icon: AppIcons.pin,
                           label: '${l10n.dohDetail_stickyIp} ${group.stickyIp}',
                         ),
                     ],
@@ -1215,7 +1101,7 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                 children: [
                   if (group.ips.isNotEmpty)
                     _RecordSection(
-                      icon: Symbols.public_rounded,
+                      icon: AppIcons.network,
                       label: l10n.dohDetail_ipAddresses,
                       values: group.ips,
                       copyText: group.ips.join('\n'),
@@ -1223,7 +1109,7 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                   if (group.echConfig != null) ...[
                     if (group.ips.isNotEmpty) const SizedBox(height: 10),
                     _RecordSection(
-                      icon: Symbols.security_rounded,
+                      icon: AppIcons.privacy,
                       label: l10n.dohDetail_echConfig,
                       values: [group.echConfig!],
                       copyText: group.echConfig!,
@@ -1254,13 +1140,13 @@ class _StatusChip extends StatelessWidget {
     this.tone = _ChipTone.neutral,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final _ChipTone tone;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final (bg, fg) = switch (tone) {
       _ChipTone.success => (
         theme.colorScheme.tertiaryContainer.withValues(alpha: 0.7),
@@ -1286,7 +1172,7 @@ class _StatusChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: fg),
+          AppIcon(icon, size: 13, color: fg),
           const SizedBox(width: 4),
           Text(label, style: theme.textTheme.labelSmall?.copyWith(color: fg)),
         ],
@@ -1304,7 +1190,7 @@ class _RecordSection extends StatelessWidget {
     this.ellipsisLong = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final List<String> values;
   final String copyText;
@@ -1312,13 +1198,13 @@ class _RecordSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
+            AppIcon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
             const SizedBox(width: 6),
             Text(
               label,
@@ -1329,8 +1215,8 @@ class _RecordSection extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            InkWell(
-              customBorder: RoundedSuperellipseBorder(
+            FluxPressable(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
               onTap: () {
@@ -1339,8 +1225,8 @@ class _RecordSection extends StatelessWidget {
               },
               child: Padding(
                 padding: const EdgeInsets.all(4),
-                child: Icon(
-                  Symbols.content_copy_rounded,
+                child: AppIcon(
+                  AppIcons.copy,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -1361,7 +1247,7 @@ class _RecordSection extends StatelessWidget {
               ),
             ),
           ),
-          child: SelectableText(
+          child: FluxSelectableText(
             values.join('\n'),
             maxLines: ellipsisLong ? 3 : null,
             style: theme.textTheme.bodySmall?.copyWith(

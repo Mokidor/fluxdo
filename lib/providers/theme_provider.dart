@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
@@ -49,7 +51,7 @@ enum AccentSource {
 /// App Theme State
 class ThemeState {
   /// 主题模式：浅色 / 深色 / 跟随系统
-  final ThemeMode mode;
+  final FluxThemeMode mode;
 
   /// 当前主题 id（见 [ThemeRegistry]），与模式正交
   final String themeId;
@@ -78,12 +80,12 @@ class ThemeState {
   final Color seedColor;
 
   /// 配色风格（9 种生成风格，对任意来源的种子色生效）
-  final DynamicSchemeVariant schemeVariant;
+  final SeedVariant schemeVariant;
 
   /// 用户自定义颜色列表
   final List<Color> customColors;
 
-  /// 系统动态色原始 primary（由 DynamicColorBuilder 提供）
+  /// 系统调色板或桌面强调色对应的浅色主色。
   final Color? dynamicPrimary;
 
   /// 正文字体选择（[FontChoice] 或字体目录 id）
@@ -107,7 +109,7 @@ class ThemeState {
   /// 今天所处的节日窗口（与开关、跳过无关）
   final FestivalOccurrence? festival;
 
-  /// 节日装饰（图案挂件、刷新指示、空状态点缀、页面底纹）开关
+  /// 节日装饰（顶栏、刷新指示、空状态点缀）开关
   final bool festivalDecorEnabled;
 
   /// 调试预览的节日 id：不看日期、开关与跳过，直接按该节日生效；不持久化
@@ -115,9 +117,6 @@ class ThemeState {
 
   /// 用户自定义主题（与 [ThemeRegistry.custom] 同步，变化时触发重建）
   final List<ThemeSpec> customThemes;
-
-  /// M3E 组件风格总开关（加载动画/进度条/滑块/按钮形变/下拉刷新）
-  final bool m3eEnabled;
 
   /// 透明模式的背景配置
   final AppBackground background;
@@ -132,7 +131,7 @@ class ThemeState {
     this.accentSource = AccentSource.palette,
     this.paletteId = AppPalettes.defaultId,
     required this.seedColor,
-    this.schemeVariant = DynamicSchemeVariant.tonalSpot,
+    this.schemeVariant = SeedVariant.tonalSpot,
     this.customColors = const [],
     this.dynamicPrimary,
     this.bodyFont = FontChoice.follow,
@@ -145,7 +144,6 @@ class ThemeState {
     this.festivalDecorEnabled = true,
     this.debugFestivalId,
     this.customThemes = const [],
-    this.m3eEnabled = true,
     this.background = const AppBackground(),
   });
 
@@ -185,7 +183,7 @@ class ThemeState {
       themeId == ThemeRegistry.materialId &&
       accentSource == AccentSource.palette &&
       paletteId == AppPalettes.defaultId &&
-      schemeVariant == DynamicSchemeVariant.tonalSpot &&
+      schemeVariant == SeedVariant.tonalSpot &&
       shapeOverride == null &&
       themeAccents.isEmpty;
 
@@ -196,19 +194,39 @@ class ThemeState {
   bool get isFestivalDecorActive =>
       festivalDecorEnabled && activeFestival != null;
 
-  /// 节日底纹是否生效：与用户背景图共用页面背景层，背景图优先
-  bool get isFestivalPatternActive =>
-      !isTransparentActive && isFestivalDecorActive;
+  /// 用户背景图优先。节日期间即使关闭装饰也只显示节日配色，
+  /// 避免把日常主题的天空叠在另一套配色上。
+  ThemeScene? get pageScene {
+    if (isTransparentActive) return null;
+    final current = activeFestival;
+    if (current == null) return effectiveStyle.texture.scene;
+    return festivalDecorEnabled
+        ? ThemeScene.festivals[current.festival.id]
+        : null;
+  }
 
-  /// 纸张纹理是否生效：用户背景图、节日底纹优先
-  bool get isPaperTextureActive =>
+  /// 刻度加载只跟随日常风格，节日和用户壁纸保留各自的装饰策略。
+  bool get useDialLoading =>
+      effectiveStyle.detail == DetailStyle.dial &&
       !isTransparentActive &&
-      !isFestivalPatternActive &&
-      effectiveStyle.texture == TextureStyle.paper;
+      activeFestival == null;
 
-  /// 页面是否铺独立背景（用户背景图、节日底纹或纸张纹理），表面类颜色需要透出
+  /// 用户图片和节日装饰优先。胶片只铺在卡片后方，纸张从正文透出。
+  TextureStyle? get tiledTexture {
+    if (isTransparentActive || isFestivalDecorActive) return null;
+    final texture = effectiveStyle.texture;
+    return switch (texture) {
+      TextureStyle.paper || TextureStyle.grain => texture,
+      TextureStyle.none || TextureStyle.galaxy || TextureStyle.cumulus => null,
+    };
+  }
+
+  bool get isPaperTextureActive => tiledTexture == TextureStyle.paper;
+  bool get transparentContent => isTransparentActive || isPaperTextureActive;
+
+  /// 页面是否铺独立背景，标题栏和导航栏需要透出。
   bool get hasPageBackground =>
-      isTransparentActive || isFestivalPatternActive || isPaperTextureActive;
+      isTransparentActive || pageScene != null || tiledTexture != null;
 
   /// 当前生效的圆角风格：用户指定优先，否则取主题推荐
   ShapePreset get effectiveShapePreset => shapeOverride ?? themeSpec.shape;
@@ -250,7 +268,7 @@ class ThemeState {
   }
 
   ThemeState copyWith({
-    ThemeMode? mode,
+    FluxThemeMode? mode,
     String? themeId,
     Map<String, String>? themeAccents,
     ShapePreset? Function()? shapeOverride,
@@ -259,7 +277,7 @@ class ThemeState {
     AccentSource? accentSource,
     String? paletteId,
     Color? seedColor,
-    DynamicSchemeVariant? schemeVariant,
+    SeedVariant? schemeVariant,
     List<Color>? customColors,
     Color? dynamicPrimary,
     String? bodyFont,
@@ -272,7 +290,6 @@ class ThemeState {
     bool? festivalDecorEnabled,
     String? Function()? debugFestivalId,
     List<ThemeSpec>? customThemes,
-    bool? m3eEnabled,
     AppBackground? background,
   }) {
     return ThemeState(
@@ -303,7 +320,6 @@ class ThemeState {
           ? debugFestivalId()
           : this.debugFestivalId,
       customThemes: customThemes ?? this.customThemes,
-      m3eEnabled: m3eEnabled ?? this.m3eEnabled,
       background: background ?? this.background,
     );
   }
@@ -328,7 +344,6 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
   static const String _festivalSkippedKey = 'festival_skipped';
   static const String _festivalDecorKey = 'festival_decor';
   static const String _fontMonoKey = 'font_mono';
-  static const String _m3eEnabledKey = 'm3e_enabled';
   static const String _bgImagePathKey = 'bg_image_path';
   static const String _bgScrimLightKey = 'bg_scrim_light';
   static const String _bgScrimDarkKey = 'bg_scrim_dark';
@@ -468,11 +483,11 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
   static ThemeState _loadTheme(SharedPreferences prefs) {
     // ── 主题模式 ──
     final savedMode = prefs.getString(_themeModeKey);
-    ThemeMode mode = ThemeMode.system;
+    FluxThemeMode mode = FluxThemeMode.system;
     if (savedMode == 'light') {
-      mode = ThemeMode.light;
+      mode = FluxThemeMode.light;
     } else if (savedMode == 'dark') {
-      mode = ThemeMode.dark;
+      mode = FluxThemeMode.dark;
     }
 
     // ── 自定义种子色（自定义路径的唯一颜色状态） ──
@@ -518,8 +533,8 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
 
     // Load Scheme Variant
     final savedVariant = prefs.getString(_schemeVariantKey);
-    DynamicSchemeVariant schemeVariant = DynamicSchemeVariant.tonalSpot;
-    for (final v in DynamicSchemeVariant.values) {
+    SeedVariant schemeVariant = SeedVariant.tonalSpot;
+    for (final v in SeedVariant.values) {
       if (v.name == savedVariant) {
         schemeVariant = v;
         break;
@@ -580,18 +595,17 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
       festival: FestivalCalendar.activeOn(FestivalCalendar.clock()),
       festivalDecorEnabled: prefs.getBool(_festivalDecorKey) ?? true,
       customThemes: customThemes,
-      m3eEnabled: prefs.getBool(_m3eEnabledKey) ?? true,
       background: background,
     );
   }
 
-  Future<void> setThemeMode(ThemeMode mode) async {
+  Future<void> setThemeMode(FluxThemeMode mode) async {
     state = state.copyWith(mode: mode);
     LaunchSplashHandoff.syncNightMode(mode);
     String value = 'system';
-    if (mode == ThemeMode.light) {
+    if (mode == FluxThemeMode.light) {
       value = 'light';
-    } else if (mode == ThemeMode.dark) {
+    } else if (mode == FluxThemeMode.dark) {
       value = 'dark';
     }
     await _prefs.setString(_themeModeKey, value);
@@ -669,14 +683,9 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
     }
   }
 
-  Future<void> setSchemeVariant(DynamicSchemeVariant variant) async {
+  Future<void> setSchemeVariant(SeedVariant variant) async {
     state = state.copyWith(schemeVariant: variant);
     await _prefs.setString(_schemeVariantKey, variant.name);
-  }
-
-  Future<void> setM3eEnabled(bool value) async {
-    state = state.copyWith(m3eEnabled: value);
-    await _prefs.setBool(_m3eEnabledKey, value);
   }
 
   Future<void> setBackgroundImage(String path) async {
@@ -732,7 +741,7 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
       themeId: ThemeRegistry.materialId,
       accentSource: AccentSource.palette,
       paletteId: AppPalettes.defaultId,
-      schemeVariant: DynamicSchemeVariant.tonalSpot,
+      schemeVariant: SeedVariant.tonalSpot,
       shapeOverride: () => null,
       themeAccents: const {},
     );

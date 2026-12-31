@@ -1,8 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/stored_account.dart';
@@ -14,8 +14,8 @@ import '../common/smart_avatar.dart';
 import 'account_flow_helper.dart';
 
 /// 多账号快速切换弹层：
-/// - 手机端以底部弹层（[showAppBottomSheet]）弹出；
-/// - 平板与桌面端以居中模态框（[showAppDialog]）弹出。
+/// - 手机端以底部弹层（[showAppBottomSheet] + [FluxSheetScaffold]）弹出；
+/// - 平板与桌面端以居中模态框（[showAppDialog] + [FluxDialog]）弹出。
 class AccountSwitcherSheet {
   AccountSwitcherSheet._();
 
@@ -25,14 +25,19 @@ class AccountSwitcherSheet {
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        showDragHandle: true,
+        backgroundColor: FluxSwatches.transparent,
         useRootNavigator: true,
-        builder: (_) => const AccountSwitcherPanel(inSheet: true),
+        builder: (_) => const FluxSheetScaffold(
+          showCloseButton: false,
+          showDragHandle: true,
+          contentPadding: EdgeInsets.zero,
+          child: AccountSwitcherPanel(inSheet: true),
+        ),
       );
     } else {
       await showAppDialog<void>(
         context: context,
-        builder: (dialogContext) => Dialog(
+        builder: (dialogContext) => FluxDialog(
           clipBehavior: Clip.antiAlias,
           shape: RoundedSuperellipseBorder(
             borderRadius: dialogContext.shapes.borderRadius(24),
@@ -54,7 +59,7 @@ class AccountSwitcherPanel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final accountState = ref.watch(accountStateProvider);
     final accounts = accountState.accounts;
@@ -82,7 +87,8 @@ class AccountSwitcherPanel extends ConsumerWidget {
                   ),
                 ),
                 if (accounts.isNotEmpty)
-                  TextButton.icon(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () {
                       final rootNav = Navigator.of(
                         context,
@@ -95,14 +101,14 @@ class AccountSwitcherPanel extends ConsumerWidget {
                         ),
                       );
                     },
-                    icon: const Icon(Symbols.manage_accounts_rounded, size: 18),
-                    label: Text(context.l10n.account_manageAction),
+                    icon: AppIcon(AppIcons.manageAccount, size: 18),
+                    child: Text(context.l10n.account_manageAction),
                   ),
                 if (!inSheet)
-                  IconButton(
-                    tooltip: context.l10n.common_close,
+                  FluxIconButton(
+                    label: context.l10n.common_close,
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Symbols.close_rounded, size: 20),
+                    icon: AppIcon(AppIcons.close, size: 20),
                   ),
               ],
             ),
@@ -111,7 +117,7 @@ class AccountSwitcherPanel extends ConsumerWidget {
               ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: maxListHeight),
                 child: SingleChildScrollView(
-                  child: SegmentedCardGroup(
+                  child: FluxListGroup(
                     children: [
                       for (final account in accounts)
                         _AccountSwitchTile(
@@ -155,8 +161,8 @@ class AccountSwitcherPanel extends ConsumerWidget {
                 ),
                 child: Column(
                   children: [
-                    Icon(
-                      Symbols.group_rounded,
+                    AppIcon(
+                      AppIcons.people,
                       size: 32,
                       color: scheme.outline,
                     ),
@@ -180,9 +186,9 @@ class AccountSwitcherPanel extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
             ],
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
-                InkWell(
+                FluxListAction(
                   key: const ValueKey('switcher-add-account'),
                   onTap: () {
                     final rootNav = Navigator.of(context, rootNavigator: true);
@@ -207,10 +213,12 @@ class AccountSwitcherPanel extends ConsumerWidget {
                             ),
                             shape: context.shapes.circle(),
                           ),
-                          child: Icon(
-                            Symbols.person_add_rounded,
-                            color: context.emphasis.accent,
-                            size: 20,
+                          child: Center(
+                            child: AppIcon(
+                              AppIcons.addUser,
+                              color: context.emphasis.accent,
+                              size: 20,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 14),
@@ -222,8 +230,8 @@ class AccountSwitcherPanel extends ConsumerWidget {
                             ),
                           ),
                         ),
-                        Icon(
-                          Symbols.chevron_right_rounded,
+                        AppIcon(
+                          AppIcons.chevronRight,
                           size: 20,
                           color: scheme.outline.withValues(alpha: 0.5),
                         ),
@@ -254,12 +262,13 @@ class _AccountSwitchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final avatarUrl = account.getAvatarUrl(size: 96);
 
-    return InkWell(
+    return FluxListAction(
       onTap: onTap,
+      selected: isActive && !account.sessionExpired,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
@@ -357,8 +366,8 @@ class _AccountSwitchTile extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             if (isActive && !account.sessionExpired)
-              Icon(
-                Symbols.check_circle_rounded,
+              AppIcon(
+                AppIcons.checkCircle,
                 fill: 1,
                 size: 22,
                 color: context.emphasis.selected,
@@ -372,8 +381,8 @@ class _AccountSwitchTile extends StatelessWidget {
                 ),
               )
             else
-              Icon(
-                Symbols.swap_horiz_rounded,
+              AppIcon(
+                AppIcons.swap,
                 size: 20,
                 color: scheme.onSurfaceVariant,
               ),

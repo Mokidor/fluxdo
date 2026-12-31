@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
 
-import 'package:common_ui/common_ui.dart' show AppSvgAsset;
+import '../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -48,7 +50,7 @@ void main() {
     bool reduceMotion = false,
     bool accessibleNavigation = false,
     double textScale = 1,
-    ThemeData? darkTheme,
+    FluxThemeData? darkTheme,
   }) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -61,10 +63,9 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             darkTheme: darkTheme,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(
@@ -111,14 +112,14 @@ void main() {
         ),
       ),
     );
-    platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
+    platform.webView!.params.onWebViewCreated!(platform.controller);
     await tester.pump();
   }
 
   void source404({String url = verifyUrl}) {
     platform.webView!.params.onReceivedHttpError!(
-      platform.controller.wrapped,
-      WebResourceRequest(url: WebUri(url), isForMainFrame: true),
+      platform.controller,
+      WebResourceRequest(url: Uri.parse(url), isForMainFrame: true),
       WebResourceResponse(
         statusCode: 404,
         headers: {'content-type': 'text/html'},
@@ -279,12 +280,12 @@ void main() {
       final results = <bool>[];
       await mount(tester, results);
       final action = await platform.webView!.params.onNavigationResponse!(
-        platform.controller.wrapped,
+        platform.controller,
         NavigationResponse(
           isForMainFrame: true,
           canShowMIMEType: true,
           response: URLResponse(
-            url: WebUri(verifyUrl),
+            url: Uri.parse(verifyUrl),
             statusCode: statusCode,
             expectedContentLength: 0,
             headers: {'content-type': 'text/html'},
@@ -293,7 +294,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(action, NavigationResponseAction.CANCEL);
+      expect(action, NavigationResponseAction.cancel);
       expect(results, [true]);
       await unmount(tester);
     });
@@ -368,12 +369,12 @@ void main() {
     final results = <bool>[];
     await mount(tester, results);
     final action = await platform.webView!.params.onNavigationResponse!(
-      platform.controller.wrapped,
+      platform.controller,
       NavigationResponse(
         isForMainFrame: true,
         canShowMIMEType: true,
         response: URLResponse(
-          url: WebUri(verifyUrl),
+          url: Uri.parse(verifyUrl),
           statusCode: 200,
           expectedContentLength: 0,
           headers: {'cf-mitigated': 'challenge'},
@@ -382,7 +383,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(action, NavigationResponseAction.ALLOW);
+    expect(action, NavigationResponseAction.allow);
     expect(results, isEmpty);
     await unmount(tester);
   });
@@ -395,8 +396,8 @@ void main() {
       final results = <bool>[];
       await mount(tester, results, onStateChanged: states.add);
       final callbacks = platform.webView!.params;
-      final controller = platform.controller.wrapped;
-      final url = WebUri(verifyUrl);
+      final controller = platform.controller;
+      final url = Uri.parse(verifyUrl);
       const headers = {'CF-MitIGated': ' Challenge '};
       if (viaNavigation) {
         await callbacks.onNavigationResponse!(
@@ -443,8 +444,8 @@ void main() {
       (verifyUrl, true, 'not-a-challenge'),
     ]) {
       platform.webView!.params.onReceivedHttpError!(
-        platform.controller.wrapped,
-        WebResourceRequest(url: WebUri(url), isForMainFrame: main),
+        platform.controller,
+        WebResourceRequest(url: Uri.parse(url), isForMainFrame: main),
         WebResourceResponse(statusCode: 403, headers: {'cf-mitigated': value}),
       );
     }
@@ -462,8 +463,8 @@ void main() {
     final controller = platform.controller;
     controller.documentHtml = challengeHtml;
     platform.webView!.params.onPageCommitVisible!(
-      controller.wrapped,
-      WebUri(verifyUrl),
+      controller,
+      Uri.parse(verifyUrl),
     );
     await tester.pump();
     expect(states.last.stage, CfVerificationStage.checking);
@@ -486,12 +487,12 @@ void main() {
     await mount(tester, results, onStateChanged: states.add);
     final controller = platform.controller;
     final callbacks = platform.webView!.params;
-    final url = WebUri(verifyUrl);
+    final url = Uri.parse(verifyUrl);
     final stale = Completer<String>();
     controller.documentRead = stale.future;
     final oldRead =
         controller.handlers['onChallengeComplete']!(const []) as Future<void>;
-    callbacks.onLoadStart!(controller.wrapped, url);
+    callbacks.onLoadStart!(controller, url);
     stale.complete(
       jsonEncode({'url': verifyUrl, 'ready': true, 'html': originHtml}),
     );
@@ -505,7 +506,7 @@ void main() {
     await controller.handlers['onChallengeComplete']!(const []);
     expect(results, isEmpty);
     callbacks.onReceivedHttpError!(
-      controller.wrapped,
+      controller,
       WebResourceRequest(url: url, isForMainFrame: true),
       WebResourceResponse(statusCode: 503),
     );
@@ -602,19 +603,19 @@ void main() {
     final controller = platform.controller;
     for (final headers in <Map<String, String>?>[null, {}]) {
       final action = await platform.webView!.params.onNavigationResponse!(
-        controller.wrapped,
+        controller,
         NavigationResponse(
           isForMainFrame: true,
           canShowMIMEType: true,
           response: URLResponse(
-            url: WebUri(verifyUrl),
+            url: Uri.parse(verifyUrl),
             statusCode: 200,
             expectedContentLength: 0,
             headers: headers,
           ),
         ),
       );
-      expect(action, NavigationResponseAction.ALLOW);
+      expect(action, NavigationResponseAction.allow);
     }
     controller.documentHtml = '<html><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>cloudflare</html>';
     await controller.handlers['onChallengeComplete']!(const []);
@@ -662,7 +663,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip(S.current.common_exit));
     await tester.pump();
-    await tester.tap(find.widgetWithText(TextButton, S.current.common_exit));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, S.current.common_exit));
     await tester.pump();
     expect(reports.single.stage, CfVerificationStage.cancelled);
     expect(reports.single.interactionRequested, isTrue);
@@ -677,13 +678,13 @@ void main() {
     await mount(tester, results, onPageResult: reports.add);
     final controller = platform.controller;
     final error = WebResourceError(
-      type: WebResourceErrorType.HOST_LOOKUP,
+      type: WebResourceErrorType.hostLookup,
       description: 'lookup failed',
     );
     for (final main in [false, true]) {
       platform.webView!.params.onReceivedError!(
-        controller.wrapped,
-        WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: main),
+        controller,
+        WebResourceRequest(url: Uri.parse(verifyUrl), isForMainFrame: main),
         error,
       );
       if (!main) expect(results, isEmpty);
@@ -703,17 +704,189 @@ void main() {
   Future<void> startChallenge(WidgetTester tester) async {
     platform.controller.documentHtml = challengeHtml;
     platform.webView!.params.onPageCommitVisible!(
-      platform.controller.wrapped,
-      WebUri(verifyUrl),
+      platform.controller,
+      Uri.parse(verifyUrl),
     );
     await tester.pump();
   }
+
+  testWidgets('复用同一个 XHR 时每次挑战响应只通知一次，普通响应不通知', (tester) async {
+    await mount(tester, []);
+    await startChallenge(tester);
+    final script = platform.controller.challengeInterceptor!;
+    await unmount(tester);
+    final result = await tester.runAsync(
+      () => io.Process.run('node', [
+        '-e',
+        '''
+const window = new EventTarget();
+const calls = [];
+window.flutter_inappwebview = {callHandler: (...args) => calls.push(args)};
+class XMLHttpRequest extends EventTarget {
+  open() {}
+  send() {}
+}
+$script
+const xhr = new XMLHttpRequest();
+function request(url, status) {
+  xhr.open('GET', url);
+  xhr.send();
+  xhr.status = status;
+  xhr.dispatchEvent(new Event(status ? 'load' : 'abort'));
+  xhr.dispatchEvent(new Event('loadend'));
+}
+const prefix = '/cdn-cgi/challenge-platform/';
+request(prefix + 'a', 200);
+request(prefix + 'b', 204);
+request('/ordinary', 200);
+request(prefix + 'c', 0);
+request('/ordinary-after-abort', 200);
+request(prefix + 'd', 200);
+console.log(JSON.stringify(calls));
+''',
+      ]),
+    );
+    expect(result!.exitCode, 0, reason: result.stderr.toString());
+    expect(jsonDecode(result.stdout as String), [
+      ['onChallengeComplete', '/cdn-cgi/challenge-platform/a', 200],
+      ['onChallengeComplete', '/cdn-cgi/challenge-platform/b', 204],
+      ['onChallengeComplete', '/cdn-cgi/challenge-platform/d', 200],
+    ]);
+  });
 
   Future<void> elapse(WidgetTester tester, int seconds) async {
     for (var i = 0; i < seconds; i++) {
       await tester.pump(const Duration(seconds: 1));
     }
   }
+
+  group('手动勾选后确认本轮 Cookie', () {
+    void startReturn() {
+      platform.webView!.params.onLoadStart!(
+        platform.controller,
+        Uri.parse(verifyUrl),
+      );
+    }
+
+    Future<void> beginManual(WidgetTester tester, List<bool> results) async {
+      await mount(
+        tester,
+        results,
+        presentation: ValueNotifier(CfVerifyPresentation.foreground),
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+    }
+
+    testWidgets('读取旧值不阻塞手动入口，回源也不用等读取完成', (tester) async {
+      final pending = Completer<List<Cookie>>();
+      platform.cookies.readSnapshot = () => pending.future;
+      final results = <bool>[];
+      await beginManual(tester, results);
+      expect(find.byType(WebView).hitTestable(), findsOneWidget);
+      await platform.controller.widgetEvent('interactiveEnd');
+      platform.cookies.readSnapshot = null;
+      source404();
+      expect(results, [true]);
+      pending.complete([cfTestCookie('previous')]);
+      await tester.pump();
+      expect(results, [true]);
+      expect(await jar.getCfClearance(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('勾选前的值和单独的交互结束信号都不能结束验证', (tester) async {
+      platform.cookies.values = [cfTestCookie('previous')];
+      final results = <bool>[];
+      await beginManual(tester, results);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await elapse(tester, 1);
+      expect(results, isEmpty);
+      expect(await jar.getCfClearance(), isNull);
+
+      platform.cookies.values.add(cfTestCookie('current'));
+      platform.cookies.singleValue = 'previous';
+      await elapse(tester, 1);
+      expect(results, isEmpty, reason: '页面尚未回跳，过渡值不能提前关闭验证页');
+      expect(await jar.getCfClearance(), isNull);
+      startReturn();
+      await elapse(tester, 1);
+      expect(results, [true]);
+      expect(await jar.getCfClearance(), 'current');
+      await unmount(tester);
+    });
+
+    testWidgets('新值先于交互结束到达，确认同步后只结束一次', (tester) async {
+      final results = <bool>[];
+      await beginManual(tester, results);
+      final fresh = [cfTestCookie('current')];
+      final pending = Completer<List<Cookie>>();
+      var reads = 0;
+      platform.cookies.readSnapshot = () async =>
+          ++reads == 1 ? fresh : pending.future;
+      await elapse(tester, 1);
+      expect(reads, 0);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+      expect(reads, 0);
+      startReturn();
+      await elapse(tester, 1);
+      expect(results, isEmpty);
+      expect(reads, 2);
+      pending.complete(fresh);
+      await tester.pump();
+      source404();
+      expect(await jar.getCfClearance(), 'current');
+      expect(results, [true]);
+      await unmount(tester);
+    });
+
+    testWidgets('未读到新值仍保留手动页，回源即可结束', (tester) async {
+      final results = <bool>[];
+      await beginManual(tester, results);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await elapse(tester, 6);
+      expect(results, isEmpty);
+      expect(find.byType(WebView).hitTestable(), findsOneWidget);
+      expect(find.text(S.current.cf_manualVerifyBannerTitle), findsNothing);
+      source404();
+      expect(results, [true]);
+      await unmount(tester);
+    });
+
+    testWidgets('手动交互期间的旧读取不能覆盖同页重试', (tester) async {
+      final results = <bool>[];
+      final pending = Completer<List<Cookie>>();
+      var reading = false;
+      platform.cookies.readSnapshot = () {
+        reading = true;
+        return pending.future;
+      };
+      await beginManual(tester, results);
+      expect(reading, isTrue);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+      await platform.controller.widgetEvent('fail', code: '200500');
+      platform.cookies.readSnapshot = null;
+      platform.cookies.values = [cfTestCookie('previous')];
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      // 第一轮迟到的快照带有第二轮的新值，不能用它更新第二轮的旧值集合。
+      pending.complete([cfTestCookie('current')]);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+      expect(results, isEmpty);
+      expect(await jar.getCfClearance(), isNull);
+      platform.cookies.values = [cfTestCookie('current')];
+      startReturn();
+      await elapse(tester, 1);
+      expect(results, [true]);
+      expect(await jar.getCfClearance(), 'current');
+      await unmount(tester);
+    });
+  });
 
   group('后台验证按展示等级升级', () {
     testWidgets('后台控件已上报错误时等待超时仍保留错误原因', (tester) async {
@@ -838,14 +1011,14 @@ void main() {
   });
 
   group('通用验证弹框', () {
-    final browser = find.byType(InAppWebView).hitTestable();
-    final mountedBrowser = find.byType(InAppWebView, skipOffstage: false);
+    final browser = find.byType(WebView).hitTestable();
+    final mountedBrowser = find.byType(WebView, skipOffstage: false);
     final mark = find.byType(CloudflareMark);
     final surface = find
         .ancestor(
           of: mark,
           matching: find.byWidgetPredicate(
-            (widget) => widget is Material && widget.shape != null,
+            (widget) => widget is FluxSurface && widget.shape != null,
           ),
         )
         .first;
@@ -866,7 +1039,7 @@ void main() {
           reduceMotion: narrow,
           accessibleNavigation: narrow,
         );
-        final original = tester.state(mountedBrowser);
+        final original = tester.element(mountedBrowser);
         final card = tester.getRect(surface);
         expect(card.center, size.center(Offset.zero));
         expect(mark, findsOneWidget);
@@ -890,7 +1063,7 @@ void main() {
         final page = tester.getRect(browser);
         expect(hint, findsNothing);
         expect(tester.getRect(surface), card);
-        expect(tester.widget<Material>(surface).borderOnForeground, isFalse);
+        expect(tester.widget<FluxSurface>(surface).borderOnForeground, isFalse);
         expect(page.height, greaterThan(card.height / 2));
         expect(
           page.top,
@@ -906,7 +1079,7 @@ void main() {
             tester.getTopLeft(find.byTooltip(S.current.common_help)).dy,
           ),
         );
-        expect(tester.state(browser), same(original));
+        expect(tester.element(browser), same(original));
         await tester.tapAt(page.topLeft + const Offset(24, 28));
         expect(platform.controller.pointers, [const Offset(24, 28)]);
 
@@ -916,7 +1089,7 @@ void main() {
         expect(tester.getRect(browser), page);
         await platform.controller.widgetEvent('interactiveBegin');
         await tester.pump();
-        expect(tester.state(browser), same(original));
+        expect(tester.element(browser), same(original));
         expect(tester.getRect(surface), card);
         source404();
         await tester.pump();
@@ -927,26 +1100,23 @@ void main() {
     }
 
     testWidgets('后台转到前台后沿用同一个 WebView，验证页底色跟随弹框主题', (tester) async {
-      final darkTheme = ThemeData.dark();
+      final darkTheme = FluxThemeData.standard(brightness: Brightness.dark, );
       const customSurface = Color(0xff162f36);
       await mount(
         tester,
         [],
         accessibleNavigation: true,
         darkTheme: darkTheme.copyWith(
-          colorScheme: darkTheme.colorScheme.copyWith(surface: customSurface),
+          colorScheme: darkTheme.colorScheme.withRoles({FluxColorRole.surface: customSurface}),
         ),
       );
       final page = platform.webView!.params;
-      final initialPalette = page.initialUserScripts!.singleWhere(
+      final initialPalette = page.initialUserScripts.singleWhere(
         (script) => script.source.contains('window.__fluxdoSetCfPagePalette('),
       );
-      expect(
-        initialPalette.injectionTime,
-        UserScriptInjectionTime.AT_DOCUMENT_START,
-      );
+      expect(initialPalette.injectionTime, UserScriptInjectionTime.start);
       expect(initialPalette.forMainFrameOnly, isTrue);
-      expect(page.initialSettings!.transparentBackground, isTrue);
+      expect(page.initialSettings.transparentBackground, isTrue);
       await startChallenge(tester);
       expect(
         platform.controller.pagePaletteScripts.single,
@@ -958,7 +1128,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(browser, findsNothing);
       expect(find.text(S.current.cf_challengeDetectedTitle), findsOneWidget);
-      final original = tester.state(mountedBrowser);
+      final original = tester.element(mountedBrowser);
       await platform.controller.widgetEvent('interactiveBegin');
       await tester.pump();
       expect(browser, findsOneWidget);
@@ -966,21 +1136,21 @@ void main() {
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-      expect(tester.widget<Material>(surface).color, customSurface);
+      expect(tester.widget<FluxSurface>(surface).color, customSurface);
       expect(platform.controller.pagePaletteScripts.last, contains('#162f36'));
-      expect(tester.state(browser), same(original));
+      expect(tester.element(browser), same(original));
       await tester.tap(find.byTooltip(S.current.common_help));
       await tester.pump();
       expect(browser, findsNothing);
       await tester.tap(find.text(S.current.common_gotIt));
       await tester.pump();
       expect(browser, findsOneWidget);
-      expect(tester.state(browser), same(original));
+      expect(tester.element(browser), same(original));
       await tester.tap(find.text(S.current.cf_retryVerify));
       await tester.pump();
       expect(find.text(S.current.cf_verifyOpeningTitle), findsOneWidget);
       expect(browser, findsNothing);
-      expect(tester.state(mountedBrowser), same(original));
+      expect(tester.element(mountedBrowser), same(original));
       await unmount(tester);
     });
 
@@ -998,10 +1168,7 @@ void main() {
       expect(browser, findsOneWidget);
       final pending = Completer<String>();
       controller.documentRead = pending.future;
-      platform.webView!.params.onLoadStart!(
-        controller.wrapped,
-        WebUri(verifyUrl),
-      );
+      platform.webView!.params.onLoadStart!(controller, Uri.parse(verifyUrl));
       await tester.pump();
       expect(browser, findsNothing);
       source404();
@@ -1023,22 +1190,22 @@ void main() {
         presentation: ValueNotifier(CfVerifyPresentation.foreground),
       );
       await startChallenge(tester);
-      final original = tester.state(mountedBrowser);
+      final original = tester.element(mountedBrowser);
       await platform.controller.widgetEvent('interactiveTimeout');
       await tester.pump();
       expect(find.text(S.current.cf_interactionExpiredTitle), findsOneWidget);
-      expect(tester.state(browser), same(original));
+      expect(tester.element(browser), same(original));
       await platform.controller.widgetEvent('fail', code: '200500');
       await tester.pump();
       expect(
         find.text(S.current.cf_widgetErrorWithCode('200500')),
         findsOneWidget,
       );
-      expect(tester.state(browser), same(original));
+      expect(tester.element(browser), same(original));
       await tester.tap(find.text(S.current.cf_retryVerify));
       await tester.pump();
       expect(browser, findsNothing);
-      expect(tester.state(mountedBrowser), same(original));
+      expect(tester.element(mountedBrowser), same(original));
       expect(results, isEmpty);
       source404();
       await unmount(tester);
@@ -1055,8 +1222,8 @@ void main() {
       final controller = platform.controller;
       controller.documentHtml = '<html><body>Site verification</body></html>';
       platform.webView!.params.onPageCommitVisible!(
-        controller.wrapped,
-        WebUri(verifyUrl),
+        controller,
+        Uri.parse(verifyUrl),
       );
       await elapse(tester, 5);
       expect(browser, findsNothing);
@@ -1085,12 +1252,12 @@ void main() {
         presentation: ValueNotifier(CfVerifyPresentation.foreground),
         textScale: 2,
       );
-      final original = tester.state(mountedBrowser);
+      final original = tester.element(mountedBrowser);
       platform.webView!.params.onReceivedError!(
-        platform.controller.wrapped,
-        WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
+        platform.controller,
+        WebResourceRequest(url: Uri.parse(verifyUrl), isForMainFrame: true),
         WebResourceError(
-          type: WebResourceErrorType.HOST_LOOKUP,
+          type: WebResourceErrorType.hostLookup,
           description: 'lookup failed',
         ),
       );
@@ -1104,13 +1271,13 @@ void main() {
       await tester.tap(find.byTooltip(S.current.common_help));
       await tester.pump();
       expect(find.text(S.current.cf_helpTitle), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       await tester.tap(find.text(S.current.common_gotIt));
       await tester.pump();
       await tester.tap(find.text(S.current.cf_retryVerify));
       await tester.pump();
       expect(find.text(S.current.cf_verifyOpeningTitle), findsOneWidget);
-      expect(tester.state(mountedBrowser), same(original));
+      expect(tester.element(mountedBrowser), same(original));
       source404();
       await tester.pump();
       expect(find.byType(CfVerificationDialog), findsNothing);
@@ -1122,7 +1289,7 @@ void main() {
       for (final needsInput in [false, true]) {
         var promoted = 0;
         await mount(tester, [], onPromote: () => promoted++);
-        final original = tester.state(mountedBrowser);
+        final original = tester.element(mountedBrowser);
         if (needsInput) {
           await platform.controller.widgetEvent('interactiveBegin');
         }
@@ -1136,9 +1303,19 @@ void main() {
         expect(promoted, 1);
         expect(mark, findsOneWidget);
         expect(find.byType(CfVerificationDialog), findsOneWidget);
-        expect(tester.state(mountedBrowser), same(original));
+        expect(tester.element(mountedBrowser), same(original));
         await unmount(tester);
       }
+    });
+
+    testWidgets('Cloudflare 图标模式沿用当前图标主题的前景色', (tester) async {
+      await tester.pumpWidget(
+        const AppWindow(home: FluxScaffold(body: CloudflareMark.icon())),
+      );
+      final icon = find.byType(AppSvgAsset);
+      final tint = tester.widget<AppSvgAsset>(icon).tint;
+      expect(tint, isNotNull);
+      expect(tint, IconTheme.of(tester.element(icon)).color);
     });
 
     testWidgets('从网络设置进入同一弹框，系统返回逐层关闭帮助和退出确认', (tester) async {
@@ -1148,25 +1325,16 @@ void main() {
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
+              builder: (_, child) => child!,
               navigatorKey: navigatorKey,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: const Scaffold(body: CfVerifyCard()),
+              home: const FluxScaffold(body: CfVerifyCard()),
             ),
           ),
         ),
       );
-      final settingIcon = find.descendant(
-        of: find.byType(CloudflareMark),
-        matching: find.byType(AppSvgAsset),
-      );
-      expect(
-        tester.widget<AppSvgAsset>(settingIcon).tint,
-        IconTheme.of(tester.element(settingIcon)).color,
-      );
-      expect(tester.widget<AppSvgAsset>(settingIcon).tint, isNotNull);
-      await tester.tap(find.byType(CloudflareMark));
+      await tester.tap(find.text(S.current.cfVerify_title));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
@@ -1187,14 +1355,14 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(find.text(S.current.cf_abandonVerifyTitle), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(find.text(S.current.cf_abandonVerifyTitle), findsNothing);
       expect(dialog, findsOneWidget);
       await tester.tap(find.byTooltip(S.current.common_exit));
       await tester.pump();
-      await tester.tap(find.widgetWithText(TextButton, S.current.common_exit));
+      await tester.tap(findFluxButton(FluxButtonVariant.plain, S.current.common_exit));
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
@@ -1224,8 +1392,8 @@ void main() {
           presentation: presentation,
           onPromote: () => promoted++,
         );
-        final mountedBrowser = find.byType(InAppWebView, skipOffstage: false);
-        final original = tester.state(mountedBrowser);
+        final mountedBrowser = find.byType(WebView, skipOffstage: false);
+        final original = tester.element(mountedBrowser);
         if (initial == CfVerifyPresentation.hidden) {
           expect(host.cancelVerification, isNull);
           presentation.value = CfVerifyPresentation.foreground;
@@ -1236,9 +1404,9 @@ void main() {
         await platform.controller.widgetEvent('interactiveBegin');
         await tester.pump();
         await tester.pump();
-        final browser = find.byType(InAppWebView).hitTestable();
+        final browser = find.byType(WebView).hitTestable();
         expect(host.pageVisible, isTrue);
-        expect(tester.state(browser), same(original));
+        expect(tester.element(browser), same(original));
         expect(find.byType(CfVerificationDialog), findsNothing);
         expect(promoted, 0);
         final page = tester.getRect(browser);

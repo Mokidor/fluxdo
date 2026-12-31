@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../helpers/flux_button_finder.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/draft.dart';
@@ -17,11 +20,12 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_message_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
 import 'package:fluxdo/widgets/topics/topics_fab.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
+import 'package:common_ui/common_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/memory_draft_store.dart';
@@ -88,10 +92,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: CreateTopicPage(draftKey: 'instant_open_$useRich'),
             ),
@@ -99,8 +102,8 @@ void main() {
         ),
       );
       // 第 1 帧即上屏，无需等待 categories 或草稿网络返回
-      expect(find.byType(LoadingSpinner), findsNothing);
-      expect(find.byType(TextFormField), findsOneWidget);
+      expect(find.byType(FluxSpinner), findsNothing);
+      expect(find.byType(FluxTextFormField), findsOneWidget);
       if (useRich) {
         expect(find.byType(FluxdoEditor), findsOneWidget);
       } else {
@@ -182,10 +185,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const CreateTopicPage(draftKey: 'early_input_no_draft'),
           ),
@@ -195,7 +197,7 @@ void main() {
     await tester.pump();
 
     // 草稿核对尚未完成，用户直接开始写标题和正文
-    await tester.enterText(find.byType(TextFormField), '抢先输入的标题');
+    await tester.enterText(find.byType(FluxTextFormField), '抢先输入的标题');
     tester.widget<MarkdownEditor>(find.byType(MarkdownEditor)).controller.text =
         '抢先输入的正文内容';
     await tester.pump(const Duration(seconds: 3));
@@ -284,10 +286,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const CreateTopicPage(draftKey: 'early_input_with_draft'),
           ),
@@ -296,7 +297,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.enterText(find.byType(TextFormField), '刚写的新标题');
+    await tester.enterText(find.byType(FluxTextFormField), '刚写的新标题');
     tester.widget<MarkdownEditor>(find.byType(MarkdownEditor)).controller.text =
         '刚写的新正文';
 
@@ -305,7 +306,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // 不弹窗阻塞，改为顶部轻量提示条，且绝不覆盖用户刚写的标题正文
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(
       find.byKey(const ValueKey('create-topic-draft-banner')),
       findsOneWidget,
@@ -385,18 +386,17 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: const Scaffold(body: Text('首页')),
+            home: const FluxScaffold(body: Text('首页')),
           ),
         ),
       ),
     );
     navigatorKey.currentState!.push(
-      MaterialPageRoute<void>(
+      InteractionPageRoute<void>(
         builder: (_) => const CreateTopicPage(draftKey: 'keep_pending_draft'),
       ),
     );
@@ -422,9 +422,30 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final categories = Completer<List<Category>>();
       var writes = 0;
+      final messageQueries = <Map<String, dynamic>>[];
 
       final interceptor = InterceptorsWrapper(
         onRequest: (request, handler) {
+          if (request.path == '/composer_messages.json') {
+            messageQueries.add(request.queryParameters);
+            handler.resolve(
+              Response(
+                requestOptions: request,
+                data: {
+                  'composer_messages': [
+                    {
+                      'id': 'education',
+                      'wait_for_typing': true,
+                      'body':
+                          '<p>发帖前请先选择分类</p>'
+                          '<p>请查看<a href="/guidelines">社区准则</a></p>',
+                    },
+                  ],
+                },
+              ),
+            );
+            return;
+          }
           if (request.method == 'POST' && request.path == '/drafts.json') {
             writes++;
           }
@@ -455,10 +476,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: CreateTopicPage(
                 draftKey: 'async_template_$typedBeforeReady',
@@ -488,12 +508,52 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
 
       expect(find.text('默认提问'), findsOneWidget);
+      expect(messageQueries, [
+        {'composer_action': 'createTopic'},
+      ]);
+      final guidance = find.text(S.current.composer_postingTips);
       if (typedBeforeReady) {
         expect(editor.controller.text, '我抢先写下的正文');
+        expect(guidance, findsOneWidget);
       } else {
         expect(editor.controller.text, '### 模板标题\n请描述问题');
         expect(writes, 0, reason: '系统自动填入分类模板不应触发无意义的草稿上传');
+        expect(guidance, findsNothing, reason: '填入分类模板不算用户输入');
+        editor.controller.text += '我的问题';
+        await tester.pump();
+        expect(guidance, findsOneWidget);
       }
+      expect(
+        tester.getTopLeft(guidance).dy,
+        greaterThan(tester.getTopLeft(find.byType(FluxTextFormField)).dy),
+      );
+      final banner = find.byType(ComposerMessageBanner);
+      final body = find.descendant(
+        of: banner,
+        matching: find.byType(FluxdoRender),
+      );
+      final close = find.descendant(
+        of: banner,
+        matching: find.byTooltip(S.current.common_close),
+      );
+      expect(body, findsNothing);
+      final closeRect = tester.getRect(close);
+      await tester.tap(guidance);
+      await tester.pump();
+      expect(
+        tester.widget<FluxdoRender>(body).cookedHtml,
+        contains('/guidelines'),
+      );
+      expect(tester.getRect(close), closeRect);
+      expect(tester.getRect(body).top, greaterThanOrEqualTo(closeRect.bottom));
+      expect(tester.getRect(body).right, greaterThan(closeRect.left));
+      await tester.tap(find.byTooltip(S.current.post_foldFullText));
+      await tester.pump();
+      expect(body, findsNothing);
+      expect(guidance, findsOneWidget);
+      await tester.tap(close);
+      await tester.pump();
+      expect(guidance, findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -515,13 +575,11 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               floatingActionButton: TopicsFab(
-                onRefresh: () {},
                 onCreateTopic: () {},
                 onOpenDrafts: () {},
                 onPrepareCreateTopic: () => prepared++,
@@ -613,10 +671,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const CreateTopicPage(
               draftKey: 'new_topic_from_list',
@@ -701,10 +758,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const CreateTopicPage(draftKey: 'floating_preview_draft'),
           ),
@@ -715,8 +771,8 @@ void main() {
 
     final banner = find.byKey(const ValueKey('create-topic-draft-banner'));
     final island = find.byKey(const ValueKey('composer-island-surface'));
-    final restoreBtn = find.widgetWithText(
-      FilledButton,
+    final restoreBtn = findFluxButton(
+      FluxButtonVariant.tonal,
       S.current.common_restore,
     );
     expect(banner, findsOneWidget);
@@ -724,7 +780,7 @@ void main() {
     expect(find.text('这是一段无标题的草稿首句 第二行正文'), findsOneWidget);
 
     // 确认草稿卡独立悬浮在工具岛上方（隔开 8dp）且左右边缘与工具岛对齐
-    final titleRect = tester.getRect(find.byType(TextFormField));
+    final titleRect = tester.getRect(find.byType(FluxTextFormField));
     final bannerRect = tester.getRect(banner);
     final islandRect = tester.getRect(island);
     final restoreRect = tester.getRect(restoreBtn);

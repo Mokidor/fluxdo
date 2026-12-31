@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,7 +15,6 @@ import '../../../utils/fluxdo_render_callbacks.dart';
 import '../../../utils/responsive.dart';
 import '../../../utils/time_utils.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:common_ui/common_ui.dart';
 
 import '../../common/smart_avatar.dart';
@@ -209,19 +209,21 @@ class _PostRevisionViewState extends ConsumerState<PostRevisionView> {
     final result = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) {
-        final theme = Theme.of(dialogContext);
-        return AlertDialog(
+        final theme = FluxTheme.of(dialogContext);
+        return FluxAlertDialog(
           title: Text(title),
           content: Text(body),
           actions: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(dialogContext).pop(false),
               child: Text(dialogContext.l10n.common_cancel),
             ),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(dialogContext).pop(true),
               style: destructive
-                  ? TextButton.styleFrom(
+                  ? FluxButtonStyle.fixed(
                       foregroundColor: theme.colorScheme.error,
                     )
                   : null,
@@ -237,7 +239,7 @@ class _PostRevisionViewState extends ConsumerState<PostRevisionView> {
   @override
   Widget build(BuildContext context) {
     if (_loading && _revision == null) {
-      return const Center(child: LoadingSpinner(size: 36));
+      return const Center(child: FluxSpinner(size: 36));
     }
     if (_error != null && _revision == null) {
       return _ErrorView(
@@ -279,7 +281,7 @@ class _PostRevisionViewState extends ConsumerState<PostRevisionView> {
                   ? null
                   : () => _navigateTo(revision.lastRevision),
             ),
-            const Divider(height: 1),
+            const FluxDivider(height: 1),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -337,7 +339,7 @@ class _RevisionToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final isMobile = Responsive.isMobile(context);
 
@@ -346,17 +348,17 @@ class _RevisionToolbar extends StatelessWidget {
       child: Row(
         children: [
           if (!isMobile)
-            IconButton(
-              icon: const Icon(Symbols.first_page_rounded),
-              tooltip: l10n.postRevision_first,
+            FluxIconButton(
+              icon: AppIcon(AppIcons.firstPage),
+              label: l10n.postRevision_first,
               onPressed: onFirst,
-              visualDensity: VisualDensity.compact,
+              density: FluxDensity.compact,
             ),
-          IconButton(
-            icon: const Icon(Symbols.chevron_left_rounded),
-            tooltip: l10n.postRevision_previous,
+          FluxIconButton(
+            icon: AppIcon(AppIcons.chevronLeft),
+            label: l10n.postRevision_previous,
             onPressed: onPrevious,
-            visualDensity: VisualDensity.compact,
+            density: FluxDensity.compact,
           ),
           Expanded(
             child: Center(
@@ -371,37 +373,41 @@ class _RevisionToolbar extends StatelessWidget {
               ),
             ),
           ),
-          IconButton(
-            icon: const Icon(Symbols.chevron_right_rounded),
-            tooltip: l10n.postRevision_next,
+          FluxIconButton(
+            icon: AppIcon(AppIcons.chevronRight),
+            label: l10n.postRevision_next,
             onPressed: onNext,
-            visualDensity: VisualDensity.compact,
+            density: FluxDensity.compact,
           ),
           if (!isMobile)
-            IconButton(
-              icon: const Icon(Symbols.last_page_rounded),
-              tooltip: l10n.postRevision_last,
+            FluxIconButton(
+              icon: AppIcon(AppIcons.lastPage),
+              label: l10n.postRevision_last,
               onPressed: onLast,
-              visualDensity: VisualDensity.compact,
+              density: FluxDensity.compact,
             ),
           if (onModeChanged != null)
-            SwipeDismissiblePopupMenuButton<_DiffMode>(
+            FluxMenuButton<_DiffMode>(
               tooltip: _modeLabel(l10n, diffMode),
-              icon: Icon(_modeIcon(diffMode)),
+              icon: AppIcon(_modeIcon(diffMode)),
               onSelected: onModeChanged,
               itemBuilder: (_) => [
                 for (final mode in _DiffMode.values)
-                  PopupMenuItem(
+                  FluxMenuItem(
                     value: mode,
                     child: Row(
                       children: [
-                        Icon(_modeIcon(mode), size: 18),
+                        AppIcon(
+                          _modeIcon(mode),
+                          size: 18,
+                          fill: mode == diffMode ? 1 : 0,
+                        ),
                         const SizedBox(width: 8),
                         Text(_modeLabel(l10n, mode)),
                         if (mode == diffMode) ...[
                           const SizedBox(width: 8),
-                          Icon(
-                            Symbols.check_rounded,
+                          AppIcon(
+                            AppIcons.check,
                             size: 16,
                             color: context.emphasis.selected,
                           ),
@@ -412,31 +418,31 @@ class _RevisionToolbar extends StatelessWidget {
               ],
             ),
           if (isMobile && (onFirst != null || onLast != null))
-            SwipeDismissiblePopupMenuButton<String>(
-              tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
-              icon: const Icon(Symbols.more_vert_rounded),
+            FluxMenuButton<String>(
+              tooltip: ControlLocalizations.of(context).moreButtonTooltip,
+              icon: AppIcon(AppIcons.moreVert),
               onSelected: (value) {
                 if (value == 'first') onFirst?.call();
                 if (value == 'last') onLast?.call();
               },
               itemBuilder: (_) => [
                 if (onFirst != null)
-                  PopupMenuItem(
+                  FluxMenuItem(
                     value: 'first',
                     child: Row(
                       children: [
-                        const Icon(Symbols.first_page_rounded, size: 18),
+                        AppIcon(AppIcons.firstPage, size: 18),
                         const SizedBox(width: 8),
                         Text(l10n.postRevision_first),
                       ],
                     ),
                   ),
                 if (onLast != null)
-                  PopupMenuItem(
+                  FluxMenuItem(
                     value: 'last',
                     child: Row(
                       children: [
-                        const Icon(Symbols.last_page_rounded, size: 18),
+                        AppIcon(AppIcons.lastPage, size: 18),
                         const SizedBox(width: 8),
                         Text(l10n.postRevision_last),
                       ],
@@ -449,14 +455,14 @@ class _RevisionToolbar extends StatelessWidget {
     );
   }
 
-  static IconData _modeIcon(_DiffMode mode) {
+  static AppIconSpec _modeIcon(_DiffMode mode) {
     switch (mode) {
       case _DiffMode.inline:
-        return Symbols.view_agenda_rounded;
+        return AppIcons.cards;
       case _DiffMode.sideBySide:
-        return Symbols.view_column_rounded;
+        return AppIcons.columns;
       case _DiffMode.sideBySideMarkdown:
-        return Symbols.code_rounded;
+        return AppIcons.sourceCode;
     }
   }
 
@@ -479,7 +485,7 @@ class _AuthorMeta extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final avatarUrl = revision.getAvatarUrl();
     final timeText = TimeUtils.formatDetailTime(revision.createdAt);
@@ -571,7 +577,7 @@ class _MetaChanges extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final categoryMap =
         ref.watch(categoryMapProvider).whenOrNull(data: (m) => m) ?? const {};
 
@@ -673,7 +679,7 @@ class _MetaChanges extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (var i = 0; i < entries.length; i++) ...[
-            if (i > 0) const Divider(height: 16),
+            if (i > 0) const FluxDivider(height: 16),
             _MetaRow(entry: entries[i]),
           ],
         ],
@@ -709,7 +715,7 @@ class _MetaRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final delBg = theme.colorScheme.errorContainer.withValues(alpha: 0.4);
     final insBg = theme.colorScheme.tertiaryContainer.withValues(alpha: 0.4);
     return Row(
@@ -733,7 +739,7 @@ class _MetaRow extends StatelessWidget {
             runSpacing: 6,
             children: [
               _MetaChip(text: entry.previous, color: delBg, strike: true),
-              const Icon(Symbols.arrow_right_alt_rounded, size: 18),
+              AppIcon(AppIcons.forward, size: 18),
               _MetaChip(text: entry.current, color: insBg, strike: false),
             ],
           ),
@@ -756,7 +762,7 @@ class _MetaChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: ShapeDecoration(
@@ -783,7 +789,7 @@ class _BodyDiff extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     if (revision.diffError) {
       return Container(
         padding: const EdgeInsets.all(12),
@@ -896,7 +902,7 @@ class _TwoColumnDiff extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final delBorder = theme.colorScheme.error.withValues(alpha: 0.25);
     final insBorder = theme.colorScheme.tertiary.withValues(alpha: 0.3);
     return Row(
@@ -935,7 +941,7 @@ class _DiffColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // markdown 模式:用等宽字体 + 保留换行;新引擎不识别 white-space:pre,
     // 直接把 raw 文本里的 \n 替换成 <br/> 让渲染保留行结构。
     final processed = preformatted ? html.replaceAll('\n', '<br/>') : html;
@@ -989,7 +995,7 @@ class _StaffActions extends ConsumerWidget {
     if (currentUser == null || !currentUser.isStaff) {
       return const SizedBox.shrink();
     }
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     return Container(
       decoration: BoxDecoration(
@@ -1006,37 +1012,41 @@ class _StaffActions extends ConsumerWidget {
         alignment: WrapAlignment.end,
         children: [
           if (revision.currentHidden)
-            OutlinedButton.icon(
+            FluxButton(
+              variant: FluxButtonVariant.outlined,
               onPressed: busy ? null : onShow,
-              icon: const Icon(Symbols.visibility_rounded, size: 16),
-              label: Text(l10n.postRevision_show),
+              icon: AppIcon(AppIcons.preview, size: 16),
+              child: Text(l10n.postRevision_show),
             )
           else
-            OutlinedButton.icon(
+            FluxButton(
+              variant: FluxButtonVariant.outlined,
               onPressed: busy ? null : onHide,
-              icon: const Icon(Symbols.visibility_off_rounded, size: 16),
-              label: Text(l10n.postRevision_hide),
-              style: OutlinedButton.styleFrom(
+              icon: AppIcon(AppIcons.visibilityOff, size: 16),
+              style: FluxButtonStyle.fixed(
                 foregroundColor: theme.colorScheme.error,
               ),
+              child: Text(l10n.postRevision_hide),
             ),
           if (revision.hasPreviousRevision)
-            OutlinedButton.icon(
+            FluxButton(
+              variant: FluxButtonVariant.outlined,
               onPressed: busy ? null : onRevert,
-              icon: const Icon(Symbols.history_rounded, size: 16),
-              label: Text(l10n.postRevision_revert),
-              style: OutlinedButton.styleFrom(
+              icon: AppIcon(AppIcons.history, size: 16),
+              style: FluxButtonStyle.fixed(
                 foregroundColor: theme.colorScheme.error,
               ),
+              child: Text(l10n.postRevision_revert),
             ),
           if (revision.previousHidden)
-            OutlinedButton.icon(
+            FluxButton(
+              variant: FluxButtonVariant.outlined,
               onPressed: busy ? null : onPermanentlyDelete,
-              icon: const Icon(Symbols.delete_forever_rounded, size: 16),
-              label: Text(l10n.postRevision_permanentlyDelete),
-              style: OutlinedButton.styleFrom(
+              icon: AppIcon(AppIcons.trash, size: 16),
+              style: FluxButtonStyle.fixed(
                 foregroundColor: theme.colorScheme.error,
               ),
+              child: Text(l10n.postRevision_permanentlyDelete),
             ),
         ],
       ),
@@ -1050,8 +1060,8 @@ class _BlockingOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.55),
-      child: const Center(child: LoadingSpinner(size: 32)),
+      color: FluxTheme.of(context).colorScheme.surface.withValues(alpha: 0.55),
+      child: const Center(child: FluxSpinner(size: 32)),
     );
   }
 }
@@ -1064,7 +1074,7 @@ class _ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     return Center(
       child: Padding(
@@ -1072,18 +1082,14 @@ class _ErrorView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.error_rounded,
-              color: theme.colorScheme.error,
-              size: 36,
-            ),
+            AppIcon(AppIcons.error, color: theme.colorScheme.error, size: 36),
             const SizedBox(height: 12),
             Text(
               l10n.postRevision_loadFailed,
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 16),
-            ElevatedButton(
+            FluxButton(
               onPressed: onRetry,
               child: Text(l10n.postRevision_retry),
             ),

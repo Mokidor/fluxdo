@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -24,13 +25,13 @@ class AiModelConfigPage extends ConsumerWidget {
     final textDefault = _resolveModel(allModels, textDefaultKey);
     final imageDefault = _resolveModel(allModels, imageDefaultKey);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(AiL10n.current.modelConfig)),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(AiL10n.current.modelConfig)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
           _ModelCard(
-            icon: Symbols.chat_rounded,
+            icon: AppIcons.chat,
             title: AiL10n.current.defaultChatModel,
             current: textDefault,
             onPick: () => _showPicker(
@@ -49,7 +50,7 @@ class AiModelConfigPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           _ModelCard(
-            icon: Symbols.image_rounded,
+            icon: AppIcons.photo,
             title: AiL10n.current.defaultImageModel,
             current: imageDefault,
             onPick: () => _showPicker(
@@ -68,7 +69,7 @@ class AiModelConfigPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           _ModelCard(
-            icon: Symbols.title_rounded,
+            icon: AppIcons.heading,
             title: AiL10n.current.titleGenerationModel,
             subtitle: AiL10n.current.autoGenerateTitleSubtitle,
             current: titleModel,
@@ -86,7 +87,7 @@ class AiModelConfigPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           _ModelCard(
-            icon: Symbols.auto_fix_high_rounded,
+            icon: AppIcons.magicWand,
             title: AiL10n.current.imagePromptOptimizerModel,
             subtitle: AiL10n.current.imagePromptOptimizerSubtitle,
             current: optimizer,
@@ -135,16 +136,16 @@ class AiModelConfigPage extends ConsumerWidget {
   }) {
     showAppBottomSheet<void>(
       context: context,
-      builder: (ctx) => AppSheetScaffold(
+      builder: (ctx) => FluxSheetScaffold(
         contentPadding: EdgeInsets.zero,
         child: ListView(
           shrinkWrap: true,
           padding: EdgeInsets.zero,
           children: [
-            ListTile(
+            FluxListRow(
               title: Text(clearLabel ?? AiL10n.current.notSet),
               trailing: (currentKey == null && current == null)
-                  ? const Icon(Symbols.check_rounded)
+                  ? AppIcon(AppIcons.check)
                   : null,
               onTap: () {
                 onClear();
@@ -161,7 +162,7 @@ class AiModelConfigPage extends ConsumerWidget {
                     item.provider.id == current.provider.id &&
                     item.model.id == current.model.id;
               }
-              return ListTile(
+              return FluxListRow(
                 leading: ModelIcon(
                   providerName: item.provider.name,
                   modelName: item.model.name ?? item.model.id,
@@ -169,7 +170,7 @@ class AiModelConfigPage extends ConsumerWidget {
                 ),
                 title: Text(item.model.name ?? item.model.id),
                 subtitle: Text(item.provider.name),
-                trailing: isCurrent ? const Icon(Symbols.check_rounded) : null,
+                trailing: isCurrent ? AppIcon(AppIcons.check) : null,
                 onTap: () {
                   onSelect(item.provider.id, item.model.id);
                   Navigator.pop(ctx);
@@ -185,7 +186,7 @@ class AiModelConfigPage extends ConsumerWidget {
 
 /// 参考 Kelivo _ModelCard：圆角卡片，标题行 + 描述 + 模型选择行
 class _ModelCard extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String title;
   final String? subtitle;
   final ({AiProvider provider, AiModel model})? current;
@@ -203,8 +204,8 @@ class _ModelCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cs = FluxTheme.of(context).colorScheme;
+    final isDark = FluxTheme.of(context).brightness == Brightness.dark;
 
     return Container(
       decoration: ShapeDecoration(
@@ -224,7 +225,7 @@ class _ModelCard extends StatelessWidget {
           // 标题行
           Row(
             children: [
-              Icon(icon, size: 18, color: cs.onSurface),
+              AppIcon(icon, size: 18, color: cs.onSurface),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -241,10 +242,10 @@ class _ModelCard extends StatelessWidget {
                 width: 32,
                 height: 32,
                 child: onReset != null
-                    ? IconButton(
-                        icon: Icon(Symbols.restart_alt_rounded,
+                    ? FluxIconButton(
+                        icon: AppIcon(AppIcons.reset,
                             size: 18, color: cs.onSurfaceVariant),
-                        tooltip: AiL10n.current.modelDetailResetAuto,
+                        label: AiL10n.current.modelDetailResetAuto,
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
                         onPressed: onReset,
@@ -266,12 +267,12 @@ class _ModelCard extends StatelessWidget {
           ],
           const SizedBox(height: 10),
           // 模型选择行
-          Material(
+          FluxSurface(
             color: cs.surfaceContainerHigh,
             shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(12)),
-            child: InkWell(
-              customBorder: RoundedSuperellipseBorder(
+            child: FluxPressable(
+              shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(12)),
               onTap: onPick,
               child: Padding(
@@ -318,8 +319,11 @@ class _ModelCard extends StatelessWidget {
                               ),
                             ),
                     ),
-                    Icon(Symbols.chevron_right_rounded,
-                        size: 18, color: cs.onSurfaceVariant),
+                    AppIcon(
+                      AppIcons.chevronRight,
+                      size: 18,
+                      color: cs.onSurfaceVariant,
+                    ),
                   ],
                 ),
               ),

@@ -1,8 +1,8 @@
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
+import 'package:common_ui/common_ui.dart' show UiDecor, UiShapesContext;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../widgets/common/predictive_back_overlay_handler.dart';
@@ -271,7 +271,7 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final topInset = MediaQuery.viewPaddingOf(context).top;
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final feedbackExtent = 80 + MediaQuery.textScalerOf(context).scale(36);
@@ -284,10 +284,7 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
           0.0,
           returnExtent,
         );
-    _sheet.reduceMotion =
-        (MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context));
-    _sheet.expressive = M3eFlags.of(context).enabled;
+    _sheet.reduceMotion = isReducedMotionEnabled(context);
     _sheet.refreshExtent = topInset + feedbackExtent;
     return NotificationListener<RefreshRevealNotification>(
       onNotification: (event) {
@@ -311,7 +308,14 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
           }
           return ListenableBuilder(
             listenable: _sheet,
-            child: RepaintBoundary(child: widget.child),
+            // 首页会整体移出视口。顶栏和底栏在拖动途中重绘也要相对首页取景，
+            // 否则前景归位时会复用偏移后的背景，底栏甚至会采到画布以外。
+            child: RepaintBoundary(
+              child: RoutePageBackground(
+                independent: true,
+                child: widget.child,
+              ),
+            ),
             builder: (context, home) {
               final y = widget.enabled ? _sheet.offset : 0.0;
               final galleryOpacity = widget.enabled
@@ -471,10 +475,10 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
                                 borderRadius: BorderRadius.vertical(
                                   top: context.shapes.radius(corner),
                                 ),
-                                child: Material(
+                                child: FluxSurface(
                                   color: y > 0
                                       ? theme.colorScheme.surfaceContainerHigh
-                                      : Colors.transparent,
+                                      : FluxSwatches.transparent,
                                   child: Stack(
                                     fit: StackFit.expand,
                                     children: [
@@ -502,7 +506,7 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
                                             child: IgnorePointer(
                                               // 返回条尚未显露时不能留下隐形点击区域。
                                               ignoring: returnOpacity < .5,
-                                              child: InkWell(
+                                              child: FluxPressable(
                                                 key: const ValueKey(
                                                   'mini-app-return-home',
                                                 ),
@@ -558,7 +562,13 @@ class _PullFeedback extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
+    // 与松手动作共用同一判定，深拉后反向拖回也跟随原有的阈值回差。
+    final indicator = !sheet.armed
+        ? UiDecor.maybeOf(context)?.expandedRefreshIndicator
+        : null;
+    final topInset = sheet.refreshExtent - extent;
+    final progress = ((sheet.offset - topInset) / extent).clamp(0.0, 1.0);
     final title = sheet.refreshing
         ? l.miniApp_refreshing
         : sheet.armed
@@ -579,11 +589,23 @@ class _PullFeedback extends StatelessWidget {
               SizedBox.square(
                 key: const ValueKey('mini-app-refresh-feedback'),
                 dimension: 40,
-                // 首页下拉同时承载刷新和小程序入口，整段手势沿用专属反馈。
-                child: MiniAppRefreshLogo(
-                  progress: sheet.offset / sheet.refreshExtent,
-                  refreshing: sheet.refreshing,
-                ),
+                child: indicator == null
+                    ? MiniAppRefreshLogo(
+                        progress: sheet.offset / sheet.refreshExtent,
+                        refreshing: sheet.refreshing,
+                      )
+                    // 在原有上下留白内各借 6 像素，文字和触发位置不动。
+                    : OverflowBox(
+                        minWidth: 80,
+                        maxWidth: 80,
+                        minHeight: 52,
+                        maxHeight: 52,
+                        child: indicator(
+                          context,
+                          40,
+                          pullProgress: sheet.refreshing ? null : progress,
+                        ),
+                      ),
               ),
               const SizedBox(height: 8),
               Text(

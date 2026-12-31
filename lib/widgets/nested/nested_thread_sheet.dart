@@ -1,8 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import '../../l10n/s.dart';
@@ -16,6 +15,7 @@ import '../../utils/blocked_user_filter.dart';
 import '../../utils/dialog_utils.dart';
 import '../common/positioned_stream_list.dart';
 import '../post/quote_navigation_scope.dart';
+import '../post/post_reply.dart';
 import 'nested_post_card.dart';
 
 /// 打开深层嵌套子树弹框
@@ -31,7 +31,7 @@ void showNestedThreadSheet({
   required int maxDepth,
   int? rootPostNumber,
   required bool isLoggedIn,
-  required void Function(Post? replyToPost, {String? initialContent}) onReply,
+  required TopicPostReply onReply,
   required void Function(Post post) onEdit,
   required void Function(int postId) onRefreshPost,
   required void Function(int postNumber) onJumpToPost,
@@ -43,7 +43,9 @@ void showNestedThreadSheet({
   showAppBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    useSafeArea: true,
+    enableDrag: false,
+    backgroundColor: FluxSwatches.transparent,
     builder: (context) => QuoteNavigationScope(
       topicId: topicId,
       onJump: (number) {
@@ -79,7 +81,7 @@ class _NestedThreadSheetContent extends ConsumerStatefulWidget {
   final NestedTopicParams params;
   final int maxDepth;
   final bool isLoggedIn;
-  final void Function(Post? replyToPost, {String? initialContent}) onReply;
+  final TopicPostReply onReply;
   final void Function(Post post) onEdit;
   final void Function(int postId) onRefreshPost;
   final void Function(int postNumber) onJumpToPost;
@@ -207,7 +209,7 @@ class _NestedThreadSheetContentState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final post = widget.node.post;
     final blockedUsernames = ref.watch(
       preferencesProvider.select((p) => p.normalizedBlockedUsernames),
@@ -217,134 +219,121 @@ class _NestedThreadSheetContentState
       blockedUsernames,
     );
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.7,
-      minChildSize: 0.4,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (context, scrollController) {
-        return AppSheetScaffold(
-          expandToFill: true,
-          showTitleDivider: true,
-          contentPadding: EdgeInsets.zero,
-          titleWidget: Text(
-            '@${post.username} · ${context.l10n.nested_continueThread}',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-            overflow: TextOverflow.ellipsis,
-          ),
-          child: NestedReadingScope(
-            controller: _viewport,
-            session: _session,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification is ScrollStartNotification) {
-                  _readingAnchor?.cancel();
-                }
-                if (notification is ScrollStartNotification &&
-                    notification.dragDetails != null) {
-                  _interacted = true;
-                }
-                _viewport.scheduleSample();
-                if (_hasMore &&
-                    !_isLoadingMore &&
-                    !_loadMoreFailed &&
-                    notification.metrics.pixels >=
-                        notification.metrics.maxScrollExtent - 300) {
-                  _loadChildren();
-                }
-                return false;
-              },
-              child: PositionedStreamList(
-                key: _viewport.viewportKey,
-                scrollController: scrollController,
-                listController: _listController,
-                positionKey: widget.node.post.id,
-                initialIndex: null,
-                cacheExtent: 300,
-                physics: const ScrollPhysics(),
-                itemKeys: [
-                  for (final child in children) 'post-${child.post.id}',
-                  if (_hasMore || _isLoadingMore || _loadMoreFailed)
-                    'load-more',
-                  'bottom-inset',
-                ],
-                itemBuilder: (context, i) {
-                  if (i < children.length) {
-                    return NestedPostCard(
-                      key: ValueKey(children[i].post.id),
-                      node: children[i],
-                      rootPostNumber:
-                          widget.rootPostNumber ?? widget.node.post.postNumber,
-                      topicId: widget.topicId,
-                      detail: widget.detail,
-                      params: widget.params,
-                      depth: 0,
-                      maxDepth: widget.maxDepth,
-                      isLastChild: i == children.length - 1 && !_hasMore,
-                      isLoggedIn: widget.isLoggedIn,
-                      blockedUsernames: blockedUsernames,
-                      onReply: widget.onReply,
-                      onEdit: widget.onEdit,
-                      onRefreshPost: widget.onRefreshPost,
-                      onJumpToPost: widget.onJumpToPost,
-                      onSolutionChanged: widget.onSolutionChanged,
-                      onQuoteSelection: widget.onQuoteSelection,
-                      expansionState: _expansionState,
-                    );
-                  }
-                  if (i == children.length &&
-                      (_hasMore || _isLoadingMore || _loadMoreFailed)) {
-                    if (_loadMoreFailed) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                        child: Center(
-                          child: GestureDetector(
-                            onTap: _loadChildren,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Symbols.refresh_rounded,
-                                  size: 16,
-                                  color: context.emphasis.accent,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  context.l10n.topicDetail_loadFailedTapRetry,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: context.emphasis.accent,
-                                  ),
-                                ),
-                              ],
+    return FluxResizableSheet.scrollable(
+      initialSize: 0.7,
+      showTitleDivider: true,
+      title: Text(
+        '@${post.username} · ${context.l10n.nested_continueThread}',
+        style: theme.textTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
+        overflow: TextOverflow.ellipsis,
+      ),
+      builder: (context, scrollController) => NestedReadingScope(
+        controller: _viewport,
+        session: _session,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification is ScrollStartNotification) {
+              _readingAnchor?.cancel();
+            }
+            if (notification is ScrollStartNotification &&
+                notification.dragDetails != null) {
+              _interacted = true;
+            }
+            _viewport.scheduleSample();
+            if (_hasMore &&
+                !_isLoadingMore &&
+                !_loadMoreFailed &&
+                notification.metrics.pixels >=
+                    notification.metrics.maxScrollExtent - 300) {
+              _loadChildren();
+            }
+            return false;
+          },
+          child: PositionedStreamList(
+            key: _viewport.viewportKey,
+            scrollController: scrollController,
+            listController: _listController,
+            positionKey: widget.node.post.id,
+            initialIndex: null,
+            cacheExtent: 300,
+            physics: const ScrollPhysics(),
+            itemKeys: [
+              for (final child in children) 'post-${child.post.id}',
+              if (_hasMore || _isLoadingMore || _loadMoreFailed) 'load-more',
+              'bottom-inset',
+            ],
+            itemBuilder: (context, i) {
+              if (i < children.length) {
+                return NestedPostCard(
+                  key: ValueKey(children[i].post.id),
+                  node: children[i],
+                  rootPostNumber:
+                      widget.rootPostNumber ?? widget.node.post.postNumber,
+                  topicId: widget.topicId,
+                  detail: widget.detail,
+                  params: widget.params,
+                  depth: 0,
+                  maxDepth: widget.maxDepth,
+                  isLastChild: i == children.length - 1 && !_hasMore,
+                  isLoggedIn: widget.isLoggedIn,
+                  blockedUsernames: blockedUsernames,
+                  onReply: widget.onReply,
+                  onEdit: widget.onEdit,
+                  onRefreshPost: widget.onRefreshPost,
+                  onJumpToPost: widget.onJumpToPost,
+                  onSolutionChanged: widget.onSolutionChanged,
+                  onQuoteSelection: widget.onQuoteSelection,
+                  expansionState: _expansionState,
+                );
+              }
+              if (i == children.length &&
+                  (_hasMore || _isLoadingMore || _loadMoreFailed)) {
+                if (_loadMoreFailed) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Center(
+                      child: GestureDetector(
+                        onTap: _loadChildren,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AppIcon(
+                              AppIcons.reload,
+                              size: 16,
+                              color: context.emphasis.accent,
                             ),
-                          ),
+                            const SizedBox(width: 6),
+                            Text(
+                              context.l10n.topicDetail_loadFailedTapRetry,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: context.emphasis.accent,
+                              ),
+                            ),
+                          ],
                         ),
-                      );
-                    }
-                    if (!_isLoadingMore) {
-                      return const SizedBox.shrink();
-                    }
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
                       ),
-                      child: Center(child: LoadingSpinner(size: 20)),
-                    );
-                  }
-                  return const SizedBox(height: 32);
-                },
-              ),
-            ),
+                    ),
+                  );
+                }
+                if (!_isLoadingMore) {
+                  return const SizedBox.shrink();
+                }
+                return const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Center(child: FluxSpinner(size: 20)),
+                );
+              }
+              return const SizedBox(height: 32);
+            },
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

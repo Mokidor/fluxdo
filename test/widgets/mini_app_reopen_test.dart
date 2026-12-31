@@ -3,11 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,9 +22,8 @@ import 'package:fluxdo/modules/mini_apps/mini_app_engine.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_host_adapter.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runner_page.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runtime_surface.dart';
-import 'package:fluxdo/modules/mini_apps/mini_app_modal_blur.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_floating_controls.dart';
-import 'package:fluxdo/modules/mini_apps/mini_app_glass_backdrop.dart';
+import 'package:fluxdo/modules/mini_apps/mini_app_backdrop.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_tab_session.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_providers.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_embed_card.dart';
@@ -31,7 +31,6 @@ import 'package:fluxdo/services/browser_tabs.dart';
 import 'package:fluxdo/services/auth_session.dart';
 import 'package:fluxdo/services/navigation/browser_dock_observer.dart';
 import 'package:fluxdo/widgets/browser/browser_dock_host.dart';
-import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/navigation/app_route_observer.dart';
@@ -64,16 +63,13 @@ class _Platform extends CfTestPlatform {
   late _Controller current;
   int loads = 0;
   bool pendingSound = false;
-  final kept = <InAppWebViewKeepAlive, _Controller>{};
-  final released = <InAppWebViewKeepAlive>[];
+  final kept = <WebViewKeepAlive, _Controller>{};
+  final released = <WebViewKeepAlive>[];
   @override
-  PlatformInAppWebViewController createPlatformInAppWebViewControllerStatic() =>
-      current;
+  _Controller get controller => current;
   @override
-  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
-    PlatformInAppWebViewWidgetCreationParams params,
-  ) {
-    expect(params.initialSettings?.cacheEnabled, isTrue);
+  TestView createView(WebViewConfig params) {
+    expect(params.initialSettings.cacheEnabled, isTrue);
     current = params.keepAlive == null
         ? _Controller(this)
         : kept.putIfAbsent(params.keepAlive!, () => _Controller(this));
@@ -85,7 +81,7 @@ class _Platform extends CfTestPlatform {
 }
 
 class _View extends CfTestWebView {
-  _View(PlatformInAppWebViewWidgetCreationParams params, this.controller)
+  _View(WebViewConfig params, this.controller)
     : super(params, controller.pointers.add);
   final _Controller controller;
   bool created = false;
@@ -101,7 +97,7 @@ class _View extends CfTestWebView {
     if (!created) {
       created = true;
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => params.onWebViewCreated!(controller.wrapped),
+        (_) => params.onWebViewCreated!(controller),
       );
     }
     if (!controller.owner.probeNativeInput) return const SizedBox.expand();
@@ -133,7 +129,7 @@ class _NativeInput extends PlatformViewController {
 class _Controller extends CfTestController {
   _Controller(this.owner) : super(owner.cookies);
   final _Platform owner;
-  late PlatformInAppWebViewWidgetCreationParams viewParams;
+  late WebViewConfig viewParams;
   String url = 'about:blank';
   bool compatible = true;
   bool ready = false;
@@ -141,15 +137,21 @@ class _Controller extends CfTestController {
   bool destroyed = false;
   String? html;
   Completer<Map<String, dynamic>>? snapshotGate;
-  Uint8List? screenshot;
-  Completer<Uint8List?>? screenshotGate;
-  ScreenshotConfiguration? lastCaptureConfiguration;
+  WebViewPixels? screenshot;
+  Completer<WebViewPixels?>? screenshotGate;
+  int? pixelWidth;
+  Rect? pixelRegion;
   int captures = 0;
+  final captureRegions = <Rect?>[];
   int pauses = 0, resumes = 0;
   Completer<void>? pauseGate, hostSuspendGate;
   bool nativeSuspended = false, hostSuspended = false;
   Map<String, dynamic>? permission;
   Map<String, dynamic>? externalLink;
+  String? fileSaveId;
+  String? filePermission, lastAnswer;
+  final fileTakes = <String>[];
+  Completer<void>? fileGate;
   bool linkClaimed = false;
   Completer<bool>? permissionGate;
   void Function(bool)? onPermissionAnswer;
@@ -158,29 +160,42 @@ class _Controller extends CfTestController {
     ScreenshotConfiguration? screenshotConfiguration,
   }) async {
     captures++;
-    lastCaptureConfiguration = screenshotConfiguration;
+    captureRegions.add(screenshotConfiguration?.rect);
+    return null;
+  }
+
+  @override
+  Future<WebViewPixels?> capturePixels({
+    required int width,
+    Rect? region,
+    bool unobscured = false,
+  }) async {
+    captures++;
+    captureRegions.add(region);
+    pixelWidth = width;
+    pixelRegion = region;
     return screenshotGate == null ? screenshot : await screenshotGate!.future;
   }
 
   Completer<void>? cssGate;
   final soundProbe = Completer<CallAsyncJavaScriptResult?>();
   @override
-  Future<WebUri?> getUrl() async => WebUri(url);
+  Future<Uri?> getUrl() async => Uri.parse(url);
   @override
   Future<void> loadUrl({
     required URLRequest urlRequest,
-    WebUri? allowingReadAccessTo,
+    Uri? allowingReadAccessTo,
     Uri? iosAllowingReadAccessTo,
   }) async {
     owner.loads++;
     url = urlRequest.url.toString();
     ready = false;
-    viewParams.onLoadStart!(wrapped, WebUri(url));
-    if (viewParams.initialSettings?.useShouldInterceptRequest == true) {
+    viewParams.onLoadStart!(this, Uri.parse(url));
+    if (viewParams.initialSettings.useShouldInterceptRequest == true) {
       final response = await viewParams.shouldInterceptRequest!(
-        wrapped,
+        this,
         WebResourceRequest(
-          url: WebUri(url),
+          url: Uri.parse(url),
           method: 'GET',
           isForMainFrame: true,
           headers: {'Sec-Fetch-Dest': 'document'},
@@ -195,23 +210,20 @@ class _Controller extends CfTestController {
     required String data,
     String mimeType = 'text/html',
     String encoding = 'utf8',
-    WebUri? baseUrl,
-    WebUri? historyUrl,
-    WebUri? allowingReadAccessTo,
+    Uri? baseUrl,
+    Uri? historyUrl,
+    Uri? allowingReadAccessTo,
     Uri? androidHistoryUrl,
     Uri? iosAllowingReadAccessTo,
   }) async {
     owner.loads++;
     html = data;
     url = baseUrl.toString();
-    viewParams.onLoadStart!(wrapped, WebUri(url));
+    viewParams.onLoadStart!(this, Uri.parse(url));
   }
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
     if (source.startsWith('window.fluxdoMiniAppHost?.setSuspended(')) {
       final suspend = source.contains('(true)');
       if (suspend) await hostSuspendGate?.future;
@@ -222,10 +234,23 @@ class _Controller extends CfTestController {
       destroyed = true;
       return null;
     }
-    if (source == MiniAppHostAdapter.clearExternalLinks) {
+    if (lastAnswer != null &&
+        source == MiniAppHostAdapter.clearPendingActions(lastAnswer!)) {
       externalLink = null;
+      if (filePermission == lastAnswer) fileSaveId = null;
       linkClaimed = false;
       return null;
+    }
+    if (fileSaveId != null &&
+        source == MiniAppHostAdapter.takeFile(fileSaveId!)) {
+      fileTakes.add(fileSaveId!);
+      fileSaveId = null;
+      await fileGate?.future;
+      return null;
+    }
+    if (fileTakes.isNotEmpty &&
+        source == MiniAppHostAdapter.finishFile(fileTakes.last)) {
+      return fileSaveId != null;
     }
     if (externalLink case final link?) {
       if (source == MiniAppHostAdapter.takeExternalLink(link['id'] as String)) {
@@ -247,6 +272,7 @@ class _Controller extends CfTestController {
       for (final allow in [false, true]) {
         if (source ==
             MiniAppHostAdapter.permissionOperation(signature, allow: allow)) {
+          lastAnswer = signature;
           onPermissionAnswer?.call(allow);
           return permissionGate == null ? true : permissionGate!.future;
         }
@@ -265,6 +291,7 @@ class _Controller extends CfTestController {
       'webPermission': permission != null,
       'permission': permission,
       'externalLink': linkClaimed ? null : externalLink,
+      'fileSaveId': fileSaveId,
     };
   }
 
@@ -272,7 +299,6 @@ class _Controller extends CfTestController {
   Future<CallAsyncJavaScriptResult?> callAsyncJavaScript({
     required String functionBody,
     Map<String, dynamic> arguments = const {},
-    ContentWorld? contentWorld,
   }) async {
     if (owner.pendingSound) {
       return soundProbe.future;
@@ -315,15 +341,7 @@ class _Controller extends CfTestController {
   }
 
   @override
-  Future<void> pauseAllMediaPlayback() {
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      throw UnimplementedError();
-    }
-    return Future.value();
-  }
-
-  @override
-  Future<void> disposeKeepAlive(InAppWebViewKeepAlive keepAlive) async {
+  Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {
     owner.released.add(keepAlive);
     owner.kept.remove(keepAlive);
   }
@@ -349,20 +367,20 @@ void main() {
         );
   });
   for (final engine in MiniAppEngine.values) {
-    testWidgets('官方授权后外链接续、导航竞态与过期取消 (${engine.name})', (tester) async {
+    testWidgets('官方授权后文件导出、外链接续与过期取消 (${engine.name})', (tester) async {
       final platform = _Platform();
-      final previous = InAppWebViewPlatform.instance;
+      final previous = WebViewPlatform.instance;
       final previousLauncher = UrlLauncherPlatform.instance;
       final launcher = TestUrlLauncher();
       UrlLauncherPlatform.instance = launcher;
-      InAppWebViewPlatform.instance = platform;
+      WebViewPlatform.instance = platform;
       PlatformUtils.debugDesktopOverride = false;
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       addTearDown(() {
         PlatformUtils.debugDesktopOverride = null;
         debugDefaultTargetPlatformOverride = null;
         UrlLauncherPlatform.instance = previousLauncher;
-        if (previous != null) InAppWebViewPlatform.instance = previous;
+        WebViewPlatform.instance = previous;
       });
       SharedPreferences.setMockInitialValues({
         'pref_mini_app_engine': engine.name,
@@ -401,9 +419,9 @@ void main() {
             currentUserProvider.overrideWith(_Me.new),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
+              builder: (_, child) => child!,
               navigatorObservers: [appRouteObserver],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: MiniAppRunnerPage(details: configuredDetails),
             ),
@@ -416,35 +434,34 @@ void main() {
       controller.ready = true;
       final callbacks = controller.viewParams;
       expect(
-        callbacks.initialUserScripts!.any(
-          (script) => script.source.contains('assets/polyfill/compat-polyfill.js'),
+        callbacks.initialUserScripts.any(
+          (script) =>
+              script.source.contains('assets/polyfill/compat-polyfill.js'),
         ),
         engine == MiniAppEngine.web,
       );
-      final navigationScript = callbacks.initialUserScripts!.singleWhere(
+      final navigationScript = callbacks.initialUserScripts.singleWhere(
         (script) =>
             script.source ==
             MiniAppHostAdapter.navigationScript(Uri.parse(details.embedUrl)),
       );
       expect(navigationScript.forMainFrameOnly, isTrue);
-      expect(
-        navigationScript.injectionTime,
-        UserScriptInjectionTime.AT_DOCUMENT_START,
-      );
+      expect(navigationScript.injectionTime, UserScriptInjectionTime.start);
       await tester.pump(const Duration(milliseconds: 260));
       const url = 'https://hb.lafi.sh/tips';
       var serial = 0;
       Future<void> prompt({
+        bool saveFile = false,
         bool navigation = false,
         bool staleRead = false,
       }) async {
         controller.permission = {
           'signature': 'link-${++serial}',
           'title': '软块合成 请求操作',
-          'action': '打开外部链接',
-          'notice': url,
-          'allow': '允许打开',
-          'reject': '拒绝打开',
+          'action': saveFile ? '保存文件' : '打开外部链接',
+          'notice': saveFile ? '动态头像.svg' : url,
+          'allow': saveFile ? '允许保存' : '允许打开',
+          'reject': saveFile ? '拒绝保存' : '拒绝打开',
         };
         controller.permissionGate = Completer<bool>();
         controller.onPermissionAnswer = (allow) {
@@ -453,15 +470,18 @@ void main() {
             unawaited(
               Future<void>.sync(() async {
                 await callbacks.shouldOverrideUrlLoading!(
-                  controller.wrapped,
+                  controller,
                   NavigationAction(
-                    request: URLRequest(url: WebUri(url)),
+                    request: URLRequest(url: Uri.parse(url)),
                     isForMainFrame: true,
                     hasGesture: false,
                   ),
                 );
               }),
             );
+          } else if (saveFile && allow) {
+            controller.fileSaveId = 'file-$serial';
+            controller.filePermission = controller.lastAnswer;
           } else if (allow) {
             controller.externalLink = {'id': 'link-$serial', 'url': url};
           }
@@ -477,12 +497,14 @@ void main() {
 
       Future<void> answer(bool allow, {bool accepted = true}) async {
         final oldPermission = controller.permission;
+        final takes = controller.fileTakes.length;
         await tester.tap(
           find.byKey(
             ValueKey('mini-app-permission-${allow ? 'allow' : 'reject'}'),
           ),
         );
         await tester.pump();
+        expect(controller.fileTakes.length, takes, reason: '网页授权尚未完成，不能提前读取文件');
         expect(
           find.text(t.externalLink_openInSystemBrowser),
           findsNothing,
@@ -512,6 +534,25 @@ void main() {
         await tester.pumpAndSettle();
         expect(controller.url, details.embedUrl);
       }
+
+      await prompt(saveFile: true);
+      await answer(true, accepted: false);
+      expect(controller.fileSaveId, isNull);
+      expect(controller.fileTakes, isEmpty);
+      final fileGate = controller.fileGate = Completer<void>();
+      await prompt(saveFile: true);
+      await answer(true);
+      expect(controller.fileTakes, ['file-2']);
+      await prompt(saveFile: true);
+      await answer(true);
+      await prompt();
+      await answer(false);
+      expect(controller.fileTakes, ['file-2'], reason: '第一份导出结束前不并发领取');
+      expect(controller.fileSaveId, 'file-3', reason: '拒绝外链不撤销已获准的文件');
+      controller.fileGate = null;
+      fileGate.complete();
+      await tester.pump();
+      expect(controller.fileTakes, ['file-2', 'file-3'], reason: '无需等下一次轮询');
 
       await prompt(staleRead: true);
       await answer(true);
@@ -552,16 +593,16 @@ void main() {
       await prompt(navigation: true);
       await tester.tap(find.byKey(const ValueKey('mini-app-permission-allow')));
       await tester.pump();
-      callbacks.onLoadStart!(controller.wrapped, WebUri(details.embedUrl));
+      callbacks.onLoadStart!(controller, Uri.parse(details.embedUrl));
       controller.permission = null;
       await tester.pump(const Duration(milliseconds: 260));
       await tester.pumpAndSettle();
       expect(find.text(t.externalLink_openInSystemBrowser), findsNothing);
       expect(launcher.opened, [url, url], reason: '刷新后的旧授权不能打开页面');
       await callbacks.shouldOverrideUrlLoading!(
-        controller.wrapped,
+        controller,
         NavigationAction(
-          request: URLRequest(url: WebUri(url)),
+          request: URLRequest(url: Uri.parse(url)),
           isForMainFrame: true,
         ),
       );
@@ -585,18 +626,18 @@ void main() {
 
   testWidgets('小程序当前窗口和新窗口外链确认后启动，取消和返回立即恢复触摸', (tester) async {
     final platform = _Platform()..probeNativeInput = true;
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     final previousLauncher = UrlLauncherPlatform.instance;
     final launcher = TestUrlLauncher();
     UrlLauncherPlatform.instance = launcher;
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     PlatformUtils.debugDesktopOverride = false;
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() {
       PlatformUtils.debugDesktopOverride = null;
       debugDefaultTargetPlatformOverride = null;
       UrlLauncherPlatform.instance = previousLauncher;
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({
       'pref_mini_app_engine': 'web',
@@ -616,9 +657,9 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
+            builder: (_, child) => child!,
             navigatorObservers: [appRouteObserver],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const MiniAppRunnerPage(details: details),
           ),
@@ -633,11 +674,11 @@ void main() {
     final callbacks = controller.viewParams;
     const url = 'https://hb.lafi.sh/tips';
     Future<void> open(bool newWindow) async {
-      final request = URLRequest(url: WebUri(url));
+      final request = URLRequest(url: Uri.parse(url));
       if (newWindow) {
         expect(
           await callbacks.onCreateWindow!(
-            controller.wrapped,
+            controller,
             CreateWindowAction(
               request: request,
               isForMainFrame: true,
@@ -650,14 +691,14 @@ void main() {
       } else {
         expect(
           await callbacks.shouldOverrideUrlLoading!(
-            controller.wrapped,
+            controller,
             NavigationAction(
               request: request,
               isForMainFrame: true,
               hasGesture: true,
             ),
           ),
-          NavigationActionPolicy.CANCEL,
+          NavigationActionPolicy.cancel,
         );
       }
     }
@@ -683,7 +724,7 @@ void main() {
         final input = platform.views.last.input;
         input.events.clear();
         final touch = await tester.startGesture(
-          tester.getCenter(find.byType(InAppWebView)),
+          tester.getCenter(find.byType(WebView)),
         );
         await touch.moveBy(const Offset(0, 80));
         await tester.pump();
@@ -704,12 +745,12 @@ void main() {
     testWidgets('帖子弹窗收起恢复、切到完整页不重载、关闭销毁和账号清理 ($desktop)', (tester) async {
       final platform = _Platform();
       platform.probeNativeInput = true;
-      final previous = InAppWebViewPlatform.instance;
-      InAppWebViewPlatform.instance = platform;
+      final previous = WebViewPlatform.instance;
+      WebViewPlatform.instance = platform;
       PlatformUtils.debugDesktopOverride = desktop;
       addTearDown(() {
         PlatformUtils.debugDesktopOverride = null;
-        if (previous != null) InAppWebViewPlatform.instance = previous;
+        WebViewPlatform.instance = previous;
       });
       SharedPreferences.setMockInitialValues({'pref_mini_app_engine': 'web'});
       final prefs = await SharedPreferences.getInstance();
@@ -731,7 +772,7 @@ void main() {
             browserTabsProvider.overrideWithValue(tabs),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: nav,
               navigatorObservers: [
                 observer,
@@ -747,7 +788,7 @@ void main() {
                   session as MiniAppTabSession,
                 ),
               ),
-              home: Scaffold(
+              home: FluxScaffold(
                 body: MiniAppEmbedCard(url: '${details.embedUrl}&room=42'),
               ),
             ),
@@ -773,7 +814,7 @@ void main() {
         for (final dy in [-100.0, 100.0, -50.0, 50.0]) {
           input.events.clear();
           final touch = await tester.startGesture(
-            tester.getCenter(find.byType(InAppWebView)),
+            tester.getCenter(find.byType(WebView)),
           );
           await touch.moveBy(Offset(0, dy));
           await tester.pump(const Duration(milliseconds: 16));
@@ -790,7 +831,7 @@ void main() {
       await scrollBothWays();
       if (!desktop) {
         final runner = find.byType(MiniAppRunnerPage);
-        final viewportSize = tester.getSize(find.byType(InAppWebView));
+        final viewportSize = tester.getSize(find.byType(WebView));
         final expandedY = tester.getTopLeft(runner).dy;
         final loads = platform.loads;
         // 顶栏与把手都能下拉；停手即停、回拉即退，网页尺寸不随拖动变化。
@@ -805,7 +846,7 @@ void main() {
           await drag.moveBy(const Offset(0, 65));
           await tester.pump();
           expect(tester.getTopLeft(runner).dy, closeTo(start + 65, 1));
-          expect(tester.getSize(find.byType(InAppWebView)), viewportSize);
+          expect(tester.getSize(find.byType(WebView)), viewportSize);
           await tester.pump(const Duration(milliseconds: 120));
           expect(tester.getTopLeft(runner).dy, closeTo(start + 65, 1));
           await drag.moveBy(const Offset(0, -30));
@@ -907,7 +948,7 @@ void main() {
           final input = platform.views.last.input;
           input.events.clear();
           await tester.drag(
-            find.byType(InAppWebView),
+            find.byType(WebView),
             const Offset(0, -60),
             warnIfMissed: false,
           );
@@ -920,8 +961,8 @@ void main() {
 
         // 普通页面覆盖与系统后台状态叠加，pop 不能恢复仍在后台的实例。
         original.hostSuspendGate = Completer<void>();
-        final route = MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('覆盖小程序的页面')),
+        final route = InteractionPageRoute<void>(
+          builder: (_) => const FluxScaffold(body: Text('覆盖小程序的页面')),
         );
         unawaited(nav.currentState!.push(route));
         await tester.pumpAndSettle();
@@ -952,7 +993,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('mini-app-minimize')));
       } else {
         // 快速下甩确认收起，不依赖截图完成；真实实例随后从底栏恢复。
-        original.screenshotGate = Completer<Uint8List?>();
+        original.screenshotGate = Completer<WebViewPixels?>();
         final before = original.captures;
         final gesture = await tester.startGesture(
           tester.getTopLeft(find.byType(MiniAppRunnerPage)) +
@@ -1111,21 +1152,21 @@ void main() {
     });
   }
 
-  testWidgets('Android 菜单立即打开，慢帧启用统一模糊；开关关闭不取帧且不重建网页', (tester) async {
+  testWidgets('Android 菜单在旧模糊偏好开启时也不截图，键盘收起和网页刷新不重建视图', (tester) async {
     tester.view.physicalSize = const Size(780, 1688);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
     final platform = _Platform();
-    final previous = InAppWebViewPlatform.instance;
-    InAppWebViewPlatform.instance = platform;
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = platform;
     PlatformUtils.debugDesktopOverride = false;
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() {
       PlatformUtils.debugDesktopOverride = null;
       debugDefaultTargetPlatformOverride = null;
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({
       'pref_mini_app_engine': 'web',
@@ -1133,9 +1174,8 @@ void main() {
     });
     final prefs = await SharedPreferences.getInstance();
     final nav = GlobalKey<NavigatorState>();
-    final preview = GlobalKey();
     await tester.runAsync(() async {
-      final folder = await Directory.systemTemp.createTemp('mini-app-blur-');
+      final folder = await Directory.systemTemp.createTemp('mini-app-overlay-');
       await platform.initialize(cookieDirectory: folder.path);
       await WebViewCookiePriming.instance.prime(details.embedUrl);
     });
@@ -1146,11 +1186,9 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: nav,
-            builder: (_, child) => RepaintBoundary(key: preview, child: child!),
             navigatorObservers: [appRouteObserver],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const MiniAppRunnerPage(details: details),
           ),
@@ -1162,180 +1200,69 @@ void main() {
     final controller = platform.current;
     controller.ready = true;
     await tester.pump(const Duration(milliseconds: 260));
-    final recorder = ui.PictureRecorder();
-    ui.Canvas(recorder).drawColor(Colors.green, ui.BlendMode.src);
-    final picture = recorder.endRecording();
-    controller.screenshot = await tester.runAsync(() async {
-      final image = await picture.toImage(40, 80);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      image.dispose();
-      picture.dispose();
-      return data!.buffer.asUint8List();
-    });
-    final frame = find.descendant(
-      of: find.byType(MiniAppModalFrame),
-      matching: find.byType(RawImage),
-    );
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     await tester.pumpAndSettle();
-    final keyboardSize = tester.getSize(find.byType(InAppWebView));
-    controller.screenshotGate = Completer<Uint8List?>();
-    // 在真实异步区发起解码链，但保持截图挂起，避免用等待时长模拟成功。
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
-    });
-    await tester.pumpAndSettle();
-    expect(find.text(t.miniApp_info), findsOneWidget, reason: '截图未到菜单已可操作');
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(frame, findsNothing);
-    expect(find.byType(BackdropFilter), findsNothing, reason: '不能仅模糊顶栏');
-    // 开菜单后键盘收起，首帧仍是旧尺寸。重试必须取新的尺寸，而非永久拒绝。
-    tester.view.viewInsets = const FakeViewPadding();
-    await tester.pumpAndSettle();
-    final blur = tester
-        .widget<MiniAppModalFrame>(find.byType(MiniAppModalFrame))
-        .blur;
-    controller.screenshotGate!.complete(controller.screenshot);
-    // 退避计时器走测试时钟，图像解码走真实异步区，同时推进到有效帧到达。
-    for (var i = 0; i < 20 && !blur.value; i++) {
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
-    await tester.pumpAndSettle();
-    expect(frame, findsOneWidget);
-    expect(
-      find.byType(BackdropFilter),
-      findsNothing,
-      reason: '原生页面的合成图直接用 ImageFiltered，公共弹层不能再拆层取背景',
-    );
-    expect(
-      find.descendant(
-        of: find.byType(MiniAppModalFrame),
-        matching: find.byType(ImageFiltered),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.getSize(frame),
-      const Size(390, 844),
-      reason: '模糊底图必须覆盖顶栏和正文，不能只在 WebView 内拼接',
-    );
-    await tester.runAsync(() async {
-      final boundary =
-          preview.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final shot = await boundary.toImage();
-      final pixels = await shot.toByteData(format: ui.ImageByteFormat.rawRgba);
-      // 顶栏底部 y=56 两侧必须连续，避免平台视图边界形成硬接缝。
-      int channel(int y, int c) =>
-          pixels!.getUint8((y * shot.width + 200) * 4 + c);
-      for (var y = 52; y < 61; y++) {
-        for (var c = 0; c < 3; c++) {
-          expect((channel(y, c) - channel(y - 1, c)).abs(), lessThan(15));
-        }
-      }
-      const directory = String.fromEnvironment('MINI_APP_PREVIEW_DIR');
-      if (directory.isNotEmpty) {
-        await Directory(directory).create(recursive: true);
-        final png = await shot.toByteData(format: ui.ImageByteFormat.png);
-        await File('$directory/modal-continuous.png')
-            .writeAsBytes(png!.buffer.asUint8List());
-      }
-      shot.dispose();
-    });
-    expect(controller.captures, 2, reason: '丢弃键盘收起前的画面，重新取得有效帧');
-    expect(
-      controller.lastCaptureConfiguration?.compressFormat,
-      CompressFormat.JPEG,
-    );
-    expect(
-      controller.lastCaptureConfiguration!.snapshotWidth! *
-          tester.view.devicePixelRatio,
-      lessThanOrEqualTo(360),
-    );
-    final beforeReload = tester.widget<RawImage>(frame).image!;
-    controller.screenshotGate = Completer<Uint8List?>();
-    controller.viewParams.onLoadStart!(
-      controller.wrapped,
-      WebUri(controller.url),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(blur.value, isTrue, reason: '弹层期间网页重新加载，也保留当前模糊');
-    expect(tester.widget<RawImage>(frame).image, same(beforeReload));
-    controller.screenshotGate!.complete(controller.screenshot);
-    for (var i = 0; i < 20 && identical(blur.image, beforeReload); i++) {
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
-    await tester.pump();
-    expect(controller.captures, 3);
-    expect(blur.image, isNot(same(beforeReload)));
-    expect(beforeReload.debugDisposed, isTrue);
-    final captured = tester.widget<RawImage>(frame).image!;
-    nav.currentState!.pop();
+    final keyboardSize = tester.getSize(find.byType(WebView));
+    final captures = controller.captures;
+    final menu = find.byKey(const ValueKey('mini-app-menu-button'));
+    await tester.tap(menu);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(frame, findsOneWidget, reason: '退场中仍使用同一画面');
+    expect(find.byType(BackdropFilter), findsNothing);
     await tester.pumpAndSettle();
-    // 截图解码在真实异步区执行，弹层完成后也要排空该区的 continuation。
-    await tester.runAsync(() async => Future<void>.delayed(Duration.zero));
-    await tester.pump();
-    expect(frame, findsNothing);
-    expect(captured.debugDisposed, isTrue);
+    expect(find.text(t.miniApp_info), findsOneWidget);
+    expect(find.byType(AnimatedModalBarrier), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpAndSettle();
     expect(
-      tester.getSize(find.byType(InAppWebView)).height,
+      tester.getSize(find.byType(WebView)).height,
       keyboardSize.height + 200,
     );
-    expect(platform.views, hasLength(1));
-    await ProviderScope.containerOf(
-      tester.element(find.byType(MiniAppRunnerPage)),
-    ).read(preferencesProvider.notifier).setDialogBlur(false);
-    await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
-    await tester.pumpAndSettle();
-    expect(controller.captures, 3, reason: '关闭模糊完全跳过取帧');
+
+    controller.viewParams.onLoadStart!(controller, Uri.parse(controller.url));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text(t.miniApp_info), findsOneWidget);
     expect(find.byType(BackdropFilter), findsNothing);
+    expect(controller.captures, captures, reason: '键盘和网页变化不应触发弹窗截图');
+
     nav.currentState!.pop();
     await tester.pumpAndSettle();
-    await ProviderScope.containerOf(
-      tester.element(find.byType(MiniAppRunnerPage)),
-    ).read(preferencesProvider.notifier).setDialogBlur(true);
-    controller.screenshotGate = null;
-    controller.screenshot = null;
-    await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
+    // 两次菜单之间，网页恢复可见时允许顶栏和底栏恢复局部取色。
+    final beforeReopen = controller.captures;
+    await tester.tap(menu);
     await tester.pumpAndSettle();
-    for (var i = 0; i < 24; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
-    expect(controller.captures, greaterThanOrEqualTo(6), reason: '空帧持续退避重试');
+    await tester.pump(const Duration(seconds: 2));
     expect(find.text(t.miniApp_info), findsOneWidget);
-    expect(find.byType(BackdropFilter), findsNothing, reason: '失败后不独自模糊工具栏');
-    expect(frame, findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(controller.captures, beforeReopen, reason: '重复打开不应发起截图或重试');
+    for (final region in controller.captureRegions.skip(captures)) {
+      expect(region, isNotNull, reason: '页面恢复时也不应请求整页截图');
+      expect(region!.height, lessThan(keyboardSize.height));
+    }
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(platform.views, hasLength(1));
+    expect(platform.current, same(controller));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('Android 全屏玻璃从完整快照裁出控件区域，收回后改用低频取色', (tester) async {
+  testWidgets('Android 全屏模糊只读控件覆盖区域，收回后改用低频取色', (tester) async {
     tester.view.physicalSize = const Size(780, 1688);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     final platform = _Platform();
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     PlatformUtils.debugDesktopOverride = false;
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() {
       PlatformUtils.debugDesktopOverride = null;
       debugDefaultTargetPlatformOverride = null;
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({'pref_mini_app_engine': 'web'});
     final prefs = await SharedPreferences.getInstance();
@@ -1351,7 +1278,10 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(home: const MiniAppRunnerPage(details: details)),
+          child: AppWindow(
+            builder: (_, child) => child!,
+            home: const MiniAppRunnerPage(details: details),
+          ),
         ),
       ),
     );
@@ -1361,45 +1291,38 @@ void main() {
     controller.ready = true;
     await tester.pump(const Duration(milliseconds: 260));
     final recorder = ui.PictureRecorder();
-    ui.Canvas(recorder).drawColor(Colors.green, ui.BlendMode.src);
+    ui.Canvas(recorder).drawColor(FluxSwatches.green, ui.BlendMode.src);
     final picture = recorder.endRecording();
     controller.screenshot = await tester.runAsync(() async {
       final image = await picture.toImage(40, 20);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      final data = await image.toByteData();
       image.dispose();
       picture.dispose();
-      return bytes!.buffer.asUint8List();
+      return (width: 40, height: 20, rgba: data!.buffer.asUint8List());
     });
     await tester.tap(find.byKey(const ValueKey('mini-app-fullscreen')));
     await tester.pumpAndSettle();
     final dock = tester.widget<MiniAppFullscreenDock>(
       find.byType(MiniAppFullscreenDock),
     );
-    MiniAppGlassFrame? patch;
+    SurfaceFrame? patch;
     for (var i = 0; i < 10 && patch == null; i++) {
       await tester.pump(const Duration(milliseconds: 150));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
-      patch = await tester.runAsync<MiniAppGlassFrame?>(
+      patch = await tester.runAsync<SurfaceFrame?>(
         () => dock.captureBackdrop!(const Rect.fromLTWH(250, 200, 180, 80)),
       );
     }
     expect(patch, isNotNull);
     expect(patch!.globalBounds.right, lessThanOrEqualTo(390));
-    expect(
-      controller.lastCaptureConfiguration!.rect,
-      isNull,
-      reason: 'Android 不再调用会干扰嵌套滚动的原生局部截图',
-    );
     expect(patch.globalBounds, const Rect.fromLTWH(250, 200, 140, 80));
-    expect(
-      controller.lastCaptureConfiguration!.snapshotWidth! * 2,
-      lessThanOrEqualTo(512),
-    );
+    expect(controller.pixelRegion!.size, patch.globalBounds.size);
+    expect(controller.pixelWidth, 220);
     patch.image.dispose();
     // 真正展开后，慢取样不挡住按钮，且不会生成全屏的截图覆盖层。
-    controller.screenshotGate = Completer<Uint8List?>();
+    controller.screenshotGate = Completer<WebViewPixels?>();
     final beforeOpen = controller.captures;
     await tester.tap(find.byKey(const ValueKey('mini-app-show-controls')));
     await tester.pump();
@@ -1410,18 +1333,15 @@ void main() {
       reason: '原生圆弧点击展开不能等网页滚动的 500ms 空闲计时',
     );
     await tester.pumpAndSettle();
-    expect(find.byType(MiniAppGlassBackdrop), findsOneWidget);
+    expect(find.byType(MiniAppBackdrop), findsOneWidget);
     expect(
       find.byKey(const ValueKey('mini-app-fullscreen-exit')),
       findsOneWidget,
     );
-    expect(
-      find.descendant(
-        of: find.byType(MiniAppModalFrame),
-        matching: find.byType(RawImage),
-      ),
-      findsNothing,
-    );
+    final viewSize = tester.getSize(find.byType(MiniAppRunnerPage));
+    for (final image in find.byType(RawImage).evaluate()) {
+      expect(image.size, isNot(viewSize), reason: '局部模糊不能覆盖整个页面');
+    }
     final captureCount = controller.captures;
     await tester.pump(const Duration(milliseconds: 400));
     expect(controller.captures, captureCount);
@@ -1429,9 +1349,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<MiniAppGlassBackdrop>(find.byType(MiniAppGlassBackdrop))
-          .showBackdrop,
-      isFalse,
+          .widget<MiniAppBackdrop>(find.byType(MiniAppBackdrop))
+          .mode,
+      MiniAppBackdropMode.colorOnly,
     );
     controller.screenshotGate!.complete(null);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1441,12 +1361,12 @@ void main() {
 
   testWidgets('轻量引擎切换销毁旧页面，隔离迟到回调，失败可切回网页且不改默认偏好', (tester) async {
     final platform = _Platform();
-    final previous = InAppWebViewPlatform.instance;
-    InAppWebViewPlatform.instance = platform;
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = platform;
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() {
       PlatformUtils.debugDesktopOverride = null;
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({
       'pref_mini_app_engine': 'lightweight',
@@ -1481,9 +1401,9 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
+            builder: (_, child) => child!,
             navigatorObservers: [appRouteObserver],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: MiniAppRunnerPage(details: lightDetails),
           ),
@@ -1498,8 +1418,9 @@ void main() {
     await tester.pumpAndSettle();
     final first = platform.current;
     bool hasForumScript(_Controller controller) =>
-        controller.viewParams.initialUserScripts!.any(
-          (script) => script.source.contains('assets/polyfill/compat-polyfill.js'),
+        controller.viewParams.initialUserScripts.any(
+          (script) =>
+              script.source.contains('assets/polyfill/compat-polyfill.js'),
         );
     expect(hasForumScript(first), isFalse);
     // 保持旧快照等待，验证新文档不被旧轮询阻塞。
@@ -1507,10 +1428,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 260));
 
     first.viewParams.onReceivedError!(
-      first.wrapped,
-      WebResourceRequest(url: WebUri(first.url), isForMainFrame: true),
+      first,
+      WebResourceRequest(url: Uri.parse(first.url), isForMainFrame: true),
       WebResourceError(
-        type: WebResourceErrorType.UNKNOWN,
+        type: WebResourceErrorType.unknown,
         description: 'WebKit 测试加载错误',
       ),
     );
@@ -1543,8 +1464,8 @@ void main() {
       reason: '新的文档不能等待旧页面的状态查询结束',
     );
     first.snapshotGate!.complete({'compatible': true, 'failed': true});
-    first.viewParams.onLoadStart!(first.wrapped, WebUri(first.url));
-    first.viewParams.onLoadStop!(first.wrapped, WebUri(first.url));
+    first.viewParams.onLoadStart!(first, Uri.parse(first.url));
+    first.viewParams.onLoadStop!(first, Uri.parse(first.url));
     await tester.pump();
     expect(find.byType(MiniAppLaunchSurface), findsNothing);
 
@@ -1564,10 +1485,10 @@ void main() {
 
   testWidgets('关闭销毁页面，重开使用新实例；资源缓存开启且就绪不等待 loadStop 或声音探测', (tester) async {
     final platform = _Platform();
-    final previous = InAppWebViewPlatform.instance;
-    InAppWebViewPlatform.instance = platform;
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = platform;
     addTearDown(() {
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -1579,12 +1500,12 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
+            builder: (_, child) => child!,
             navigatorKey: nav,
             navigatorObservers: [appRouteObserver],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: const Scaffold(),
+            home: const FluxScaffold(),
           ),
         ),
       ),
@@ -1592,7 +1513,7 @@ void main() {
     Future<void> open(MiniAppDetails app) async {
       unawaited(
         nav.currentState!.push(
-          MaterialPageRoute<void>(
+          InteractionPageRoute<void>(
             builder: (_) => MiniAppRunnerPage(
               details: app,
               initialEngine: MiniAppEngine.web,
@@ -1646,10 +1567,10 @@ void main() {
     // 上一份文档的 loadStop 延迟完成，不能撤掉新文档的加载遮罩。
     final second = platform.current;
     second.cssGate = Completer<void>();
-    second.viewParams.onLoadStop!(second.wrapped, WebUri(second.url));
+    second.viewParams.onLoadStop!(second, Uri.parse(second.url));
     await tester.pump();
     second.compatible = false;
-    second.viewParams.onLoadStart!(second.wrapped, WebUri(second.url));
+    second.viewParams.onLoadStart!(second, Uri.parse(second.url));
     await tester.pump();
     second.cssGate!.complete();
     await tester.pump();

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,7 +8,6 @@ import '../providers/cdk_providers.dart';
 import '../modules/cdk/ui/cdk_home_page.dart';
 import '../services/network/exceptions/oauth_exception.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import 'common/balance_card_action_button.dart';
@@ -56,13 +56,13 @@ class CdkBalanceCard extends ConsumerWidget {
     final userInfo = cdkUserInfo.value;
     if (userInfo == null) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isRefreshing = isProcessing || cdkUserInfo.isLoading;
 
     if (inline) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
+      return FluxSurface(
+        color: FluxSwatches.transparent,
+        child: FluxPressable(
           onTap: () => CdkHomePage.open(context),
           child: Column(
             children: [
@@ -79,8 +79,8 @@ class CdkBalanceCard extends ConsumerWidget {
                         color: theme.colorScheme.tertiaryContainer,
                         shape: context.shapes.circle(),
                       ),
-                      child: Icon(
-                        Symbols.token_rounded,
+                      child: AppIcon(
+                        AppIcons.coin,
                         size: 20,
                         color: theme.colorScheme.onTertiaryContainer,
                       ),
@@ -107,13 +107,13 @@ class CdkBalanceCard extends ConsumerWidget {
                       ),
                     ),
                     if (isRefreshing)
-                      LoadingSpinner(
+                      FluxSpinner(
                         size: 20,
                         color: theme.colorScheme.tertiary,
                       )
                     else
-                      Icon(
-                        Symbols.chevron_right_rounded,
+                      AppIcon(
+                        AppIcons.chevronRight,
                         color: theme.colorScheme.outline.withValues(alpha: 0.4),
                         size: 20,
                       ),
@@ -129,7 +129,7 @@ class CdkBalanceCard extends ConsumerWidget {
     if (compact) {
       return GestureDetector(
         onTap: () => CdkHomePage.open(context),
-        child: Card(
+        child: FluxCard(
           elevation: 0,
           color: theme.colorScheme.surfaceContainerLow,
           shape: RoundedSuperellipseBorder(
@@ -149,8 +149,8 @@ class CdkBalanceCard extends ConsumerWidget {
                     color: theme.colorScheme.tertiaryContainer,
                     shape: context.shapes.circle(),
                   ),
-                  child: Icon(
-                    Symbols.token_rounded,
+                  child: AppIcon(
+                    AppIcons.coin,
                     size: 20,
                     color: theme.colorScheme.onTertiaryContainer,
                   ),
@@ -176,7 +176,7 @@ class CdkBalanceCard extends ConsumerWidget {
                 ),
                 if (isRefreshing) ...[
                   const Spacer(),
-                  LoadingSpinner(size: 20, color: theme.colorScheme.tertiary),
+                  FluxSpinner(size: 20, color: theme.colorScheme.tertiary),
                 ],
               ],
             ),
@@ -187,7 +187,7 @@ class CdkBalanceCard extends ConsumerWidget {
 
     return GestureDetector(
       onTap: () => CdkHomePage.open(context),
-      child: Card(
+      child: FluxCard(
         elevation: 8,
         shadowColor: theme.colorScheme.tertiary.withValues(alpha: 0.3),
         shape: RoundedSuperellipseBorder(
@@ -209,10 +209,10 @@ class CdkBalanceCard extends ConsumerWidget {
               Positioned(
                 right: -20,
                 top: -20,
-                child: Icon(
-                  Symbols.token_rounded,
+                child: AppIcon(
+                  AppIcons.coin,
                   size: 150,
-                  color: Colors.white.withValues(alpha: 0.1),
+                  color: FluxSwatches.white.withValues(alpha: 0.1),
                 ),
               ),
               Padding(
@@ -225,14 +225,14 @@ class CdkBalanceCard extends ConsumerWidget {
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: ShapeDecoration(
-                            color: Colors.white.withValues(alpha: 0.2),
+                            color: FluxSwatches.white.withValues(alpha: 0.2),
                             shape: RoundedSuperellipseBorder(
                               borderRadius: context.shapes.borderRadius(12),
                             ),
                           ),
-                          child: const Icon(
-                            Symbols.token_rounded,
-                            color: Colors.white,
+                          child: AppIcon(
+                            AppIcons.coin,
+                            color: FluxSwatches.white,
                             size: 20,
                           ),
                         ),
@@ -241,25 +241,25 @@ class CdkBalanceCard extends ConsumerWidget {
                           child: Text(
                             'LINUX DO CDK',
                             style: theme.textTheme.titleMedium?.copyWith(
-                              color: Colors.white.withValues(alpha: 0.9),
+                              color: FluxSwatches.white.withValues(alpha: 0.9),
                               letterSpacing: 0.5,
                             ),
                           ),
                         ),
                         if (isRefreshing)
-                          const LoadingSpinner(size: 30, color: Colors.white70)
+                          const FluxSpinner(size: 30, color: FluxSwatches.white70)
                         else if (onDisable != null)
                           GestureDetector(
                             onTap: onDisable,
                             child: Container(
                               padding: const EdgeInsets.all(6),
                               decoration: ShapeDecoration(
-                                color: Colors.white.withValues(alpha: 0.15),
+                                color: FluxSwatches.white.withValues(alpha: 0.15),
                                 shape: context.shapes.circle(),
                               ),
-                              child: Icon(
-                                Symbols.power_settings_new_rounded,
-                                color: Colors.white.withValues(alpha: 0.7),
+                              child: AppIcon(
+                                AppIcons.power,
+                                color: FluxSwatches.white.withValues(alpha: 0.7),
                                 size: 18,
                               ),
                             ),
@@ -275,7 +275,7 @@ class CdkBalanceCard extends ConsumerWidget {
                           '${userInfo.score}',
                           style: theme.textTheme.displaySmall?.copyWith(
                             fontWeight: FontWeight.w600,
-                            color: Colors.white,
+                            color: FluxSwatches.white,
                             fontSize: 36,
                           ),
                         ),
@@ -283,7 +283,7 @@ class CdkBalanceCard extends ConsumerWidget {
                         Text(
                           S.current.cdk_points,
                           style: theme.textTheme.bodyMedium?.copyWith(
-                            color: Colors.white.withValues(alpha: 0.7),
+                            color: FluxSwatches.white.withValues(alpha: 0.7),
                           ),
                         ),
                       ],
@@ -299,7 +299,7 @@ class CdkBalanceCard extends ConsumerWidget {
   }
 
   Widget _buildErrorCard(BuildContext context, WidgetRef ref, Object error) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isExpired = error is OAuthExpiredException;
     final isCfChallenge = OAuthErrorPolicy.isCfChallenge(error);
     final errorTitle = isCfChallenge
@@ -330,8 +330,8 @@ class CdkBalanceCard extends ConsumerWidget {
           );
 
     if (inline) {
-      return Material(
-        color: Colors.transparent,
+      return FluxSurface(
+        color: FluxSwatches.transparent,
         child: Column(
           children: [
             Padding(
@@ -346,12 +346,12 @@ class CdkBalanceCard extends ConsumerWidget {
                           : theme.colorScheme.tertiaryContainer,
                       shape: context.shapes.circle(),
                     ),
-                    child: Icon(
+                    child: AppIcon(
                       isCfChallenge
-                          ? Symbols.shield_rounded
+                          ? AppIcons.shield
                           : isExpired
-                          ? Symbols.lock_clock_rounded
-                          : Symbols.error_rounded,
+                          ? AppIcons.balanceLocked
+                          : AppIcons.error,
                       size: 20,
                       color: isExpired
                           ? theme.colorScheme.error
@@ -391,7 +391,7 @@ class CdkBalanceCard extends ConsumerWidget {
     }
 
     if (compact) {
-      return Card(
+      return FluxCard(
         elevation: 0,
         color: isExpired
             ? theme.colorScheme.errorContainer.withValues(alpha: 0.3)
@@ -417,12 +417,12 @@ class CdkBalanceCard extends ConsumerWidget {
                       : theme.colorScheme.tertiaryContainer,
                   shape: context.shapes.circle(),
                 ),
-                child: Icon(
+                child: AppIcon(
                   isCfChallenge
-                      ? Symbols.shield_rounded
+                      ? AppIcons.shield
                       : isExpired
-                      ? Symbols.lock_clock_rounded
-                      : Symbols.error_rounded,
+                      ? AppIcons.balanceLocked
+                      : AppIcons.error,
                   size: 20,
                   color: isExpired
                       ? theme.colorScheme.error
@@ -460,7 +460,7 @@ class CdkBalanceCard extends ConsumerWidget {
     }
 
     // full 模式错误卡片
-    return Card(
+    return FluxCard(
       elevation: 8,
       shadowColor: isExpired
           ? theme.colorScheme.error.withValues(alpha: 0.3)
@@ -488,14 +488,14 @@ class CdkBalanceCard extends ConsumerWidget {
             Positioned(
               right: -20,
               top: -20,
-              child: Icon(
+              child: AppIcon(
                 isCfChallenge
-                    ? Symbols.shield_rounded
+                    ? AppIcons.shield
                     : isExpired
-                    ? Symbols.lock_clock_rounded
-                    : Symbols.error_rounded,
+                    ? AppIcons.balanceLocked
+                    : AppIcons.error,
                 size: 150,
-                color: Colors.white.withValues(alpha: 0.1),
+                color: FluxSwatches.white.withValues(alpha: 0.1),
               ),
             ),
             Padding(
@@ -508,18 +508,18 @@ class CdkBalanceCard extends ConsumerWidget {
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: ShapeDecoration(
-                          color: Colors.white.withValues(alpha: 0.2),
+                          color: FluxSwatches.white.withValues(alpha: 0.2),
                           shape: RoundedSuperellipseBorder(
                             borderRadius: context.shapes.borderRadius(12),
                           ),
                         ),
-                        child: Icon(
+                        child: AppIcon(
                           isCfChallenge
-                              ? Symbols.shield_rounded
+                              ? AppIcons.shield
                               : isExpired
-                              ? Symbols.lock_clock_rounded
-                              : Symbols.error_rounded,
-                          color: Colors.white,
+                              ? AppIcons.balanceLocked
+                              : AppIcons.error,
+                          color: FluxSwatches.white,
                           size: 20,
                         ),
                       ),
@@ -528,7 +528,7 @@ class CdkBalanceCard extends ConsumerWidget {
                         child: Text(
                           'LINUX DO CDK',
                           style: theme.textTheme.titleMedium?.copyWith(
-                            color: Colors.white.withValues(alpha: 0.9),
+                            color: FluxSwatches.white.withValues(alpha: 0.9),
                             letterSpacing: 0.5,
                           ),
                         ),
@@ -539,12 +539,12 @@ class CdkBalanceCard extends ConsumerWidget {
                           child: Container(
                             padding: const EdgeInsets.all(6),
                             decoration: ShapeDecoration(
-                              color: Colors.white.withValues(alpha: 0.15),
+                              color: FluxSwatches.white.withValues(alpha: 0.15),
                               shape: context.shapes.circle(),
                             ),
-                            child: Icon(
-                              Symbols.power_settings_new_rounded,
-                              color: Colors.white.withValues(alpha: 0.7),
+                            child: AppIcon(
+                              AppIcons.power,
+                              color: FluxSwatches.white.withValues(alpha: 0.7),
                               size: 18,
                             ),
                           ),
@@ -556,7 +556,7 @@ class CdkBalanceCard extends ConsumerWidget {
                     errorTitle,
                     style: theme.textTheme.displaySmall?.copyWith(
                       fontWeight: FontWeight.w600,
-                      color: Colors.white,
+                      color: FluxSwatches.white,
                       fontSize: 28,
                     ),
                   ),
@@ -568,7 +568,7 @@ class CdkBalanceCard extends ConsumerWidget {
                         ? S.current.cdk_reAuthHint
                         : S.current.common_checkNetworkRetry,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: Colors.white.withValues(alpha: 0.7),
+                      color: FluxSwatches.white.withValues(alpha: 0.7),
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -583,7 +583,7 @@ class CdkBalanceCard extends ConsumerWidget {
   }
 
   Widget _buildLoadingCard(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     if (inline) {
       return Column(
@@ -598,8 +598,8 @@ class CdkBalanceCard extends ConsumerWidget {
                     color: theme.colorScheme.tertiaryContainer,
                     shape: context.shapes.circle(),
                   ),
-                  child: Icon(
-                    Symbols.token_rounded,
+                  child: AppIcon(
+                    AppIcons.coin,
                     size: 20,
                     color: theme.colorScheme.onTertiaryContainer,
                   ),
@@ -627,7 +627,7 @@ class CdkBalanceCard extends ConsumerWidget {
                     ],
                   ),
                 ),
-                LoadingSpinner(size: 20, color: theme.colorScheme.tertiary),
+                FluxSpinner(size: 20, color: theme.colorScheme.tertiary),
               ],
             ),
           ),
@@ -636,7 +636,7 @@ class CdkBalanceCard extends ConsumerWidget {
     }
 
     if (compact) {
-      return Card(
+      return FluxCard(
         elevation: 0,
         color: theme.colorScheme.surfaceContainerLow,
         shape: RoundedSuperellipseBorder(
@@ -656,8 +656,8 @@ class CdkBalanceCard extends ConsumerWidget {
                   color: theme.colorScheme.tertiaryContainer,
                   shape: context.shapes.circle(),
                 ),
-                child: Icon(
-                  Symbols.token_rounded,
+                child: AppIcon(
+                  AppIcons.coin,
                   size: 20,
                   color: theme.colorScheme.onTertiaryContainer,
                 ),
@@ -670,7 +670,7 @@ class CdkBalanceCard extends ConsumerWidget {
                 ),
               ),
               const Spacer(),
-              LoadingSpinner(size: 16, color: theme.colorScheme.tertiary),
+              FluxSpinner(size: 16, color: theme.colorScheme.tertiary),
             ],
           ),
         ),
@@ -678,7 +678,7 @@ class CdkBalanceCard extends ConsumerWidget {
     }
 
     // full 模式
-    return Card(
+    return FluxCard(
       elevation: 8,
       shadowColor: theme.colorScheme.tertiary.withValues(alpha: 0.3),
       shape: RoundedSuperellipseBorder(
@@ -700,14 +700,14 @@ class CdkBalanceCard extends ConsumerWidget {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: ShapeDecoration(
-                color: Colors.white.withValues(alpha: 0.2),
+                color: FluxSwatches.white.withValues(alpha: 0.2),
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(12),
                 ),
               ),
-              child: const Icon(
-                Symbols.token_rounded,
-                color: Colors.white,
+              child: AppIcon(
+                AppIcons.coin,
+                color: FluxSwatches.white,
                 size: 20,
               ),
             ),
@@ -716,12 +716,12 @@ class CdkBalanceCard extends ConsumerWidget {
               child: Text(
                 'LINUX DO CDK',
                 style: theme.textTheme.titleMedium?.copyWith(
-                  color: Colors.white.withValues(alpha: 0.9),
+                  color: FluxSwatches.white.withValues(alpha: 0.9),
                   letterSpacing: 0.5,
                 ),
               ),
             ),
-            const LoadingSpinner(size: 16, color: Colors.white),
+            const FluxSpinner(size: 16, color: FluxSwatches.white),
           ],
         ),
       ),

@@ -1,16 +1,20 @@
 import 'package:common_ui/common_ui.dart';
+
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../widgets/search/inline_search_bar.dart';
 import '../../models/chat/chat_channel.dart';
 import '../../providers/discourse_providers.dart';
-import '../../services/toast_service.dart';
+import '../../utils/chat_action_feedback.dart';
 import '../../utils/dialog_utils.dart';
+import '../../widgets/common/error_view.dart';
+import '../../widgets/common/paged_list_footer.dart';
 import '../../widgets/common/smart_avatar.dart';
 import '../user_profile_page.dart';
 
@@ -45,6 +49,10 @@ class _ChatChannelMembersPageState
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
+  int _version = 0;
+  int _offset = 0;
+  Object? _error;
+  bool _loadMoreFailed = false;
   String _filter = '';
 
   @override
@@ -62,72 +70,91 @@ class _ChatChannelMembersPageState
 
   Future<void> _load({required bool reset}) async {
     if (reset) {
+      _debounce?.cancel();
+      _version++;
       setState(() {
         _loading = true;
+        _loadingMore = _loadMoreFailed = false;
+        _error = null;
+        _offset = 0;
         _members.clear();
         _hasMore = true;
       });
     }
+    final version = _version;
     try {
       final page = await ref
           .read(discourseServiceProvider)
           .getChatChannelMembers(
             widget.channelId,
-            offset: reset ? 0 : _members.length,
+            offset: _offset,
             limit: _pageSize,
             username: _filter.isEmpty ? null : _filter,
           );
-      if (!mounted) return;
+      if (!mounted || version != _version) return;
       setState(() {
         final existing = _members.map((m) => m.user.id).toSet();
-        _members.addAll(page.where((m) => !existing.contains(m.user.id)));
+        _members.addAll(page.where((m) => existing.add(m.user.id)));
+        _offset += page.length;
         _hasMore = page.length >= _pageSize;
         _loading = false;
         _loadingMore = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && version == _version) {
         setState(() {
+          if (reset) _error = e;
+          _loadMoreFailed = !reset;
           _loading = false;
           _loadingMore = false;
         });
-        ToastService.showError(e.toString());
       }
     }
   }
 
   void _onSearchChanged(String term) {
+    _version++;
     _debounce?.cancel();
+    _filter = term.trim();
     _debounce = Timer(const Duration(milliseconds: 300), () {
-      _filter = term.trim();
       _load(reset: true);
     });
   }
 
   void _loadMore() {
-    if (_loadingMore || !_hasMore || _loading) return;
-    setState(() => _loadingMore = true);
+    if (_loadingMore ||
+        !_hasMore ||
+        _loading ||
+        (_debounce?.isActive ?? false)) {
+      return;
+    }
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailed = false;
+    });
     _load(reset: false);
   }
 
   Future<void> _removeMember(ChatChannelMember member) async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(
           dialogContext.l10n.chat_removeMemberConfirm(member.user.username),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(dialogContext.l10n.common_cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               dialogContext.l10n.chat_removeMember,
               style: TextStyle(
-                color: Theme.of(dialogContext).colorScheme.error,
+                color: FluxTheme.of(dialogContext).colorScheme.error,
               ),
             ),
           ),
@@ -139,114 +166,120 @@ class _ChatChannelMembersPageState
       await ref
           .read(discourseServiceProvider)
           .removeChatChannelMember(widget.channelId, member.user.id);
-      setState(() => _members.removeWhere((m) => m.user.id == member.user.id));
+      if (!mounted) return;
+      setState(() {
+        final count = _members.length;
+        _members.removeWhere((m) => m.user.id == member.user.id);
+        _offset -= count - _members.length;
+      });
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) showChatActionError(e, context.l10n.chat_removeMemberFailed);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final currentUserId = ref.watch(currentUserProvider).value?.id;
     // 我置顶,其余按服务端顺序
-    final self = _members.where((m) => m.user.id == currentUserId).toList();
-    final others = _members.where((m) => m.user.id != currentUserId).toList();
+    final selfIndex = currentUserId == null
+        ? -1
+        : _members.indexWhere((m) => m.user.id == currentUserId);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.chat_members)),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              onChanged: _onSearchChanged,
-              decoration: InputDecoration(
-                hintText: context.l10n.chat_searchUserHint,
-                hintStyle: TextStyle(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(
-                    alpha: 0.5,
-                  ),
-                ),
-                prefixIcon: const Icon(Symbols.search_rounded, size: 20),
-                isDense: true,
-                filled: true,
-                fillColor: theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.4,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
+    return FluxScaffold(
+      appBar: FluxPageBar(
+        title: Text(context.l10n.chat_members),
+        bottom: InlineSearchBar.bottom(
+          context,
+          controller: _searchController,
+          hintText: context.l10n.chat_searchUserHint,
+          onChanged: _onSearchChanged,
+        ),
+      ),
+      scrollBody: (topInset) {
+        Widget state(Widget child) => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: child,
+        );
+        if (_loading) return state(const Center(child: FluxSpinner()));
+        if (_error != null) {
+          return state(
+            ErrorView(error: _error!, onRetry: () => _load(reset: true)),
+          );
+        }
+        if (_members.isEmpty) {
+          return state(
+            FluxEmptyState(
+              icon: AppEmptyIcon(
+                _filter.isEmpty ? AppIcons.people : AppIcons.searchEmpty,
               ),
+              title: context.l10n.chat_noMatchingMembers,
             ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: LoadingSpinner())
-                : NotificationListener<ScrollNotification>(
-                    onNotification: (n) {
-                      if (n.metrics.pixels > n.metrics.maxScrollExtent - 300) {
-                        _loadMore();
-                      }
-                      return false;
-                    },
-                    child: ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        12,
-                        4,
-                        12,
-                        16 + MediaQuery.paddingOf(context).bottom,
-                      ),
+          );
+        }
+        final hasSelf = selfIndex >= 0;
+        final otherCount = _members.length - (hasSelf ? 1 : 0);
+        return NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.depth == 0 &&
+                !_loadMoreFailed &&
+                n.metrics.extentAfter < 300) {
+              _loadMore();
+            }
+            return false;
+          },
+          child: ListView.builder(
+            padding: EdgeInsets.fromLTRB(
+              12,
+              4 + topInset,
+              12,
+              16 + MediaQuery.paddingOf(context).bottom,
+            ),
+            itemCount: _members.length + 1,
+            itemBuilder: (context, index) {
+              if (index == _members.length) {
+                return PagedListFooter(
+                  hasMore: _hasMore,
+                  isLoadingMore: _loadingMore,
+                  isLoadMoreFailed: _loadMoreFailed,
+                  onRetry: _loadMore,
+                );
+              }
+              if (hasSelf && index == 0) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionLabel(theme, context.l10n.chat_memberSelf),
+                    FluxListGroup(
                       children: [
-                        if (self.isNotEmpty) ...[
-                          _sectionLabel(theme, context.l10n.chat_memberSelf),
-                          SegmentedCardGroup(
-                            children: [
-                              for (final m in self)
-                                _memberTile(m, isSelf: true),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        if (others.isNotEmpty) ...[
-                          if (self.isNotEmpty)
-                            _sectionLabel(theme, context.l10n.chat_members),
-                          SegmentedCardGroup(
-                            children: [
-                              for (final m in others)
-                                _memberTile(m, isSelf: false),
-                            ],
-                          ),
-                        ],
-                        if (_loadingMore)
-                          const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(child: LoadingSpinner()),
-                          ),
+                        _memberTile(_members[selfIndex], isSelf: true),
                       ],
                     ),
-                  ),
+                    if (otherCount > 0) ...[
+                      const SizedBox(height: 12),
+                      _sectionLabel(theme, context.l10n.chat_members),
+                    ],
+                  ],
+                );
+              }
+              final row = hasSelf ? index - 1 : index;
+              final member =
+                  _members[hasSelf && row >= selfIndex ? row + 1 : row];
+              return FluxListItem(
+                key: ValueKey(member.user.id),
+                index: row,
+                count: otherCount,
+                gap: FluxListGroup.defaultGap,
+                child: _memberTile(member, isSelf: false),
+              );
+            },
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  Widget _sectionLabel(ThemeData theme, String label) {
+  Widget _sectionLabel(FluxThemeData theme, String label) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
       child: Text(
@@ -260,8 +293,8 @@ class _ChatChannelMembersPageState
   }
 
   Widget _memberTile(ChatChannelMember member, {required bool isSelf}) {
-    final theme = Theme.of(context);
-    return ListTile(
+    final theme = FluxTheme.of(context);
+    return FluxListRow(
       leading: SmartAvatar(
         imageUrl: member.user.getAvatarUrl(size: 96),
         radius: 18,
@@ -272,14 +305,14 @@ class _ChatChannelMembersPageState
           ? Text(member.user.name!)
           : null,
       trailing: !isSelf && widget.canRemoveMembers
-          ? IconButton(
-              icon: Icon(
-                Symbols.person_remove_rounded,
+          ? FluxIconButton(
+              icon: AppIcon(
+                AppIcons.removeUser,
                 size: 20,
                 color: theme.colorScheme.error,
               ),
               onPressed: () => _removeMember(member),
-              tooltip: context.l10n.chat_removeMember,
+              label: context.l10n.chat_removeMember,
             )
           : null,
       onTap: isSelf

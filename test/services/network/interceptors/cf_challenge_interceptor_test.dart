@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io' as io;
 import 'dart:typed_data';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -70,11 +72,10 @@ void main() {
     ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: error == null
                 ? null
                 : ErrorView(error: error, onRetry: onRetry ?? () {}),
@@ -102,27 +103,35 @@ void main() {
       await tester.pump(const Duration(milliseconds: 10));
     }
     expect(platform.webView, isNotNull);
-    platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
+    platform.webView!.params.onWebViewCreated!(platform.controller);
     await tester.pump();
   }
 
   void finishVerification() {
     platform.webView!.params.onReceivedHttpError!(
-      platform.controller.wrapped,
+      platform.controller,
       WebResourceRequest(
-        url: WebUri('https://linux.do/challenge'),
+        url: Uri.parse('https://linux.do/challenge'),
         isForMainFrame: true,
       ),
       WebResourceResponse(statusCode: 404),
     );
   }
 
+  // Windows 切回 WebView 适配器前要等待验证页的 1.2 秒销毁冷却。
+  // 先让验证完成并注册计时器，再推进虚拟时钟，重试本身的时限仍单独检查。
+  Future<void> pumpWebViewTeardown(WidgetTester tester) async {
+    if (!io.Platform.isWindows) return;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1200));
+  }
+
   void requireInteraction() {
     platform.controller.documentHtml =
         '<html><div class="cf-turnstile"></div></html>';
     platform.webView!.params.onPageCommitVisible!(
-      platform.controller.wrapped,
-      WebUri('https://linux.do/challenge'),
+      platform.controller,
+      Uri.parse('https://linux.do/challenge'),
     );
     unawaited(platform.controller.widgetEvent('interactiveBegin'));
   }
@@ -218,6 +227,7 @@ void main() {
         platform.cookies.values = [cfTestCookie('current-webview-value')];
       }
       finishVerification();
+      if (useCompat) await pumpWebViewTeardown(tester);
       if (pendingSnapshot != null) {
         await tester.pump(const Duration(seconds: 31));
         expect(
@@ -296,6 +306,54 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('排队请求取消后立即解除验证监听，不影响其他等待者', (tester) async {
+    await mount(tester);
+    final page = cfService.verifyPage(presentation: CfVerifyPresentation.pill);
+    await openVerification(tester);
+    final adapter = _ChallengeAdapter([ok]);
+    final dio = client(adapter)
+      ..interceptors.insert(0, RequestSchedulerInterceptor());
+    final first = CancelToken();
+    final second = CancelToken();
+    Future<void> wait(CancelToken token) => expectLater(
+      dio.get<dynamic>('/queued', cancelToken: token),
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.type,
+          'type',
+          DioExceptionType.cancel,
+        ),
+      ),
+    );
+    // 测试宿主没有其他进度订阅，直接核对全局通知器是否还留着请求的监听。
+    // ignore: invalid_use_of_protected_member
+    bool listening() => cfService.inProgressNotifier.hasListeners;
+    expect(listening(), isFalse);
+    final one = wait(first);
+    final two = wait(second);
+    await tester.pump(const Duration(milliseconds: 20));
+    final queued = listening();
+    first.cancel();
+    await tester.pump(const Duration(milliseconds: 20));
+    final stillWaiting = listening();
+    second.cancel();
+    await tester.pump(const Duration(milliseconds: 20));
+    await Future.wait([one, two]);
+    expect(queued, isTrue);
+    expect(stillWaiting, isTrue);
+    expect(listening(), isFalse);
+    expect(cfService.isVerifying, isTrue);
+    expect(adapter.requests, 0);
+
+    finishVerification();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await page;
+    expect(cfService.isVerifying, isFalse);
+    expect(adapter.requests, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('并发前台请求独立计算验证时限，等待面板和快照共用两分钟', (tester) async {
     await mount(tester);
@@ -435,6 +493,7 @@ void main() {
 
     await openVerification(tester);
     finishVerification();
+    await pumpWebViewTeardown(tester);
     for (var i = 0; i < 30 && !completed; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
@@ -539,6 +598,7 @@ void main() {
 
     await openVerification(tester);
     finishVerification();
+    await pumpWebViewTeardown(tester);
     for (var i = 0; i < 30 && adapter.requests < 2; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
@@ -622,7 +682,7 @@ void main() {
     expect(find.text(expectedHint), findsNothing);
 
     // 用户点击取消关闭弹窗后，再展示出口不一致提示条
-    final cancelLabel = MaterialLocalizations.of(
+    final cancelLabel = ControlLocalizations.of(
       tester.element(find.text(S.current.cf_sessionCompatTitle)),
     ).cancelButtonLabel;
     await tester.tap(find.text(cancelLabel));
@@ -979,6 +1039,7 @@ void main() {
     expect(cfService.rapidRechallengeCount, 0);
 
     finishVerification();
+    await pumpWebViewTeardown(tester);
     await tester.pump(const Duration(milliseconds: 200));
     final response = await request;
     expect(response.statusCode, 200);
@@ -1047,36 +1108,37 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('验证放行后按生产冷却延后重启 CfClearanceRefreshService，且可被新一轮验证取消', (
-    tester,
-  ) async {
-    await mount(tester);
-    await CfClearanceRefreshService().resetForTest();
-    final previousDelay = cfService.refreshRestartCooldownForTesting;
-    cfService.refreshRestartCooldownForTesting = null;
-    addTearDown(() async {
-      cfService.refreshRestartCooldownForTesting = previousDelay;
-      cfService.cancelPendingRefreshRestartForTesting();
-      await CfClearanceRefreshService().resetForTest();
+  for (final windows in [false, true]) {
+    final expected = windows ? 'Windows 保持静默续期关闭' : '其他平台延后恢复静默续期';
+    testWidgets('验证放行后按生产冷却处理，$expected', (tester) async {
+      await mount(tester);
+      final refresh = CfClearanceRefreshService();
+      await refresh.resetForTest();
+      refresh.debugIsWindowsOverride = windows;
+      final previousDelay = cfService.refreshRestartCooldownForTesting;
+      cfService.refreshRestartCooldownForTesting = null;
+      addTearDown(() async {
+        cfService.refreshRestartCooldownForTesting = previousDelay;
+        cfService.cancelPendingRefreshRestartForTesting();
+        await refresh.resetForTest();
+      });
+
+      final dio = client(_ChallengeAdapter([ok]));
+      final request = dio.get<dynamic>('/latest.json');
+      await openVerification(tester);
+      finishVerification();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect((await request).statusCode, 200);
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(refresh.shouldBeRunningForTest, isFalse);
+
+      // 经过验证页销毁和续期冷却。没有 sitekey 时仅检查运行意图。
+      await tester.pump(const Duration(seconds: 17));
+      expect(refresh.shouldBeRunningForTest, !windows);
+      await tester.pumpWidget(const SizedBox.shrink());
     });
-
-    final dio = client(_ChallengeAdapter([ok]));
-    final request = dio.get<dynamic>('/latest.json');
-    await openVerification(tester);
-    finishVerification();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect((await request).statusCode, 200);
-
-    // 5 秒内不应急于重建续期 WebView
-    await tester.pump(const Duration(seconds: 5));
-    expect(CfClearanceRefreshService().shouldBeRunningForTest, isFalse);
-
-    // 超过 21.2s 后自动恢复期望运行态（无 sitekey 时不会触碰 HeadlessWebView）
-    await tester.pump(const Duration(seconds: 17));
-    expect(CfClearanceRefreshService().shouldBeRunningForTest, isTrue);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  }
 
   testWidgets('已处于临时兼容模式且重试仍遇挑战时，不重复重放且不关闭临时兼容模式', (tester) async {
     await mount(tester);

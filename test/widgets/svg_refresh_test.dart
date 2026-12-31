@@ -9,13 +9,14 @@ import 'package:crypto/crypto.dart' show md5;
 import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/android_avif_decoder.dart';
 import 'package:fluxdo/services/auth_session.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart' show navigatorKey;
 import 'package:fluxdo/widgets/common/image_context_menu.dart';
-import 'package:fluxdo/widgets/common/image_lift_menu.dart';
 import 'package:fluxdo/services/dio_http_client.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart';
 import 'package:fluxdo/services/image_stream_lifecycle.dart';
@@ -30,7 +31,8 @@ import 'package:fluxdo/widgets/content/animated_svg_view.dart';
 import 'package:fluxdo/widgets/content/image_refresh_scope.dart';
 import 'package:fluxdo/widgets/content/svg_view.dart';
 import 'package:jovial_svg/jovial_svg.dart';
-import 'package:material_ui/material_ui.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 class _SvgServer implements HttpClientAdapter {
   int requests = 0;
@@ -117,10 +119,10 @@ void main() {
 
   Future<void> pump(WidgetTester tester, Widget child) => tester.pumpWidget(
     TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigator,
         navigatorObservers: [appRouteObserver, contentPageRouteObserver],
-        home: Scaffold(
+        home: FluxScaffold(
           body: ImageRefreshScope(revision: revision, child: child),
         ),
       ),
@@ -525,8 +527,8 @@ void main() {
     expect(server.requests, 1);
     await pump(
       tester,
-      Theme(
-        data: ThemeData.dark(),
+      FluxTheme(
+        data: FluxThemeData.standard(brightness: Brightness.dark, ),
         child: const DiscourseSvgView(url: 'https://cards.test/shared.svg'),
       ),
     );
@@ -549,7 +551,7 @@ void main() {
       lift: ImageLiftSpec(
         sourceContext: context,
         previewBuilder: (_) => const DiscourseSvgView(url: url),
-        press: const ImageMenuPress.longPress(),
+        press: const FluxContextMenuPress.longPress(),
       ),
     );
     await tester.pump();
@@ -558,7 +560,7 @@ void main() {
     expect(server.requests, 1);
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
     expect(server.requests, 1);
     await finish(tester);
   });
@@ -585,7 +587,7 @@ void main() {
           builder: (_) => SvgPresentationScope(
             session: session,
             revision: revision.value,
-            child: const Scaffold(body: DiscourseSvgView(url: url)),
+            child: const FluxScaffold(body: DiscourseSvgView(url: url)),
           ),
         ),
       ),
@@ -636,7 +638,7 @@ void main() {
     unawaited(
       navigator.currentState!.push<void>(
         InteractionPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('用户主页')),
+          builder: (_) => const FluxScaffold(body: Text('用户主页')),
         ),
       ),
     );
@@ -666,7 +668,7 @@ void main() {
       navigator.currentState!.push<void>(
         InteractionPageRoute<void>(
           settings: const RouteSettings(arguments: ExternalStateRoute()),
-          builder: (_) => const Scaffold(body: Text('内置浏览器')),
+          builder: (_) => const FluxScaffold(body: Text('内置浏览器')),
         ),
       ),
     );
@@ -690,7 +692,7 @@ void main() {
     unawaited(
       showInteractionDialog<void>(
         context: context,
-        builder: (_) => const AlertDialog(content: Text('确认')),
+        builder: (_) => const FluxAlertDialog(content: Text('确认')),
       ),
     );
     await tester.pumpAndSettle();
@@ -962,7 +964,7 @@ void main() {
     unawaited(
       navigator.currentState!.push(
         InteractionPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('登录页')),
+          builder: (_) => const FluxScaffold(body: Text('登录页')),
         ),
       ),
     );
@@ -971,7 +973,7 @@ void main() {
       navigator.currentState!.push(
         InteractionPageRoute<void>(
           settings: const RouteSettings(arguments: ExternalStateRoute()),
-          builder: (_) => const Scaffold(body: Text('外部登录 WebView')),
+          builder: (_) => const FluxScaffold(body: Text('外部登录 WebView')),
         ),
       ),
     );
@@ -3079,8 +3081,8 @@ void main() {
         // 1. 浅色主题首次加载 max-age=0 动态签名（width=80）后卸载视图。
         await pump(
           tester,
-          Theme(
-            data: ThemeData(brightness: Brightness.light),
+          FluxTheme(
+            data: FluxThemeData.standard(brightness: Brightness.light),
             child: SvgPresentationScope(
               key: const ValueKey('theme-light-post'),
               session: Object(),
@@ -3100,7 +3102,7 @@ void main() {
           navigator.currentState!.push(
             InteractionPageRoute<void>(
               settings: const RouteSettings(arguments: ExternalStateRoute()),
-              builder: (_) => const Scaffold(body: Text('外部页面')),
+              builder: (_) => const FluxScaffold(body: Text('外部页面')),
             ),
           ),
         );
@@ -3112,8 +3114,8 @@ void main() {
         // 先用浅色 rawSource 跨主题重解析展示 80 防闪白，同时自动发起第 2 次后台重验。
         await pump(
           tester,
-          Theme(
-            data: ThemeData(brightness: Brightness.dark),
+          FluxTheme(
+            data: FluxThemeData.standard(brightness: Brightness.dark),
             child: SvgPresentationScope(
               key: const ValueKey('theme-dark-post'),
               session: Object(),
@@ -8415,12 +8417,12 @@ void main() {
               reason: () =>
                   'reqCount=$reqCount, raw=${find.byType(RawImage).evaluate().length}, '
                   'svg=${image().evaluate().length}, '
-                  'err=${find.byIcon(Symbols.broken_image_rounded).evaluate().length}, '
+                  'err=${findAppIcon(AppIcons.imageBroken).evaluate().length}, '
                   'known=${DiscourseSvgView.isKnownSvg(svgToPngSwitchUrl)}',
             );
             expect(image(), findsNothing, reason: '首次收到 PNG 切换时不得再渲染 SVG');
             expect(
-              find.byIcon(Symbols.broken_image_rounded),
+              findAppIcon(AppIcons.imageBroken),
               findsNothing,
               reason: '重挂本身首次发现 SVG 切为 PNG 时绝不得破图',
             );
@@ -8460,7 +8462,7 @@ void main() {
                   find.byType(RawImage).evaluate().isNotEmpty,
             );
             expect(image(), findsNothing);
-            expect(find.byIcon(Symbols.broken_image_rounded), findsNothing);
+            expect(findAppIcon(AppIcons.imageBroken), findsNothing);
             final secondRaw = tester.widget<RawImage>(find.byType(RawImage));
             expect(secondRaw.image?.width, 2);
 

@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:ai_model_manager/ai_model_manager.dart'
     show SwipeActionCell, SwipeAction, SwipeActionScope;
 import 'package:cross_file/cross_file.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
@@ -22,7 +23,7 @@ import '../utils/dialog_utils.dart';
 import '../utils/platform_utils.dart';
 import '../utils/share_utils.dart';
 import '../utils/time_utils.dart';
-import '../widgets/common/app_bottom_sheet.dart';
+import '../widgets/common/app_context_menu.dart';
 import '../theme/app_colors.dart';
 
 /// 导出历史页面：列出当前账号所有导出/同步记录。
@@ -43,8 +44,8 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
         ? all
         : all.where((e) => e.format == _filter).toList(growable: false);
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.exportHistory_title),
         actions: [
           if (all.isNotEmpty) ...[
@@ -52,28 +53,35 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
               current: _filter,
               onChange: (v) => setState(() => _filter = v),
             ),
-            IconButton(
-              icon: const Icon(Symbols.delete_sweep_rounded),
-              tooltip: context.l10n.exportHistory_clearAll,
+            FluxIconButton(
+              icon: AppIcon(AppIcons.clearList),
+              label: context.l10n.exportHistory_clearAll,
               onPressed: _confirmClear,
             ),
           ],
         ],
       ),
-      body: entries.isEmpty
-          ? const _EmptyState()
+      scrollBody: (topInset) => entries.isEmpty
+          ? Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.exportHistory),
+                title: context.l10n.exportHistory_empty,
+              ),
+            )
           : SwipeActionScope(
               child: ListView.separated(
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
                 itemCount: entries.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, index) {
                   final entry = entries[index];
                   return SwipeActionCell(
                     key: ValueKey(entry.id),
+                    enableLongPressMenu: false,
                     trailingActions: [
                       SwipeAction(
-                        icon: Symbols.delete_rounded,
+                        icon: AppIcons.trash,
                         color: context.appColors.red,
                         label: context.l10n.exportHistory_deleteRecord,
                         onPressed: () => ref
@@ -84,7 +92,7 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
                     child: _ExportEntryCard(
                       entry: entry,
                       onTap: () => _handleTap(entry),
-                      onLongPress: () => _showEntryActions(entry),
+                      actionsBuilder: () => _entryActions(entry),
                     ),
                   );
                 },
@@ -93,84 +101,56 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
     );
   }
 
-  /// 长按菜单：动作按条目自身能力派生，不写死平台/类型清单。
-  ///
-  /// - Notion 条目 → 在浏览器打开
-  /// - 本地文件 → 打开文件；桌面还能定位到所在文件夹；能拿到真实路径时可再次
-  ///   分享（Android 公共目录/另存为拿到的是 content uri，share_plus 分享不了，
-  ///   所以那种条目没有这一项）
-  /// - 分享出去的条目 → 没有本地副本，只有删除
-  Future<void> _showEntryActions(ExportHistoryEntry entry) async {
-    final isNotion = entry.targetType == ExportHistoryTarget.notion;
-    final ref0 = entry.targetRef;
-    final isUri = ref0.startsWith('content://');
-    final hasLocalFile =
-        entry.targetType == ExportHistoryTarget.localFile && ref0.isNotEmpty;
-    final fileExists = hasLocalFile && (isUri || File(ref0).existsSync());
-
-    final actions = <(String, IconData, String)>[
-      if (isNotion && ref0.isNotEmpty)
-        ('open', Symbols.public_rounded, S.current.exportHistory_openInBrowser),
-      if (fileExists)
-        ('open', Symbols.file_open_rounded, S.current.exportHistory_openFile),
-      if (fileExists && !isUri && PlatformUtils.isDesktop)
-        (
-          'reveal',
-          Symbols.folder_open_rounded,
-          S.current.exportHistory_revealInFolder,
+  /// 内容 URI 的授权由系统管理。只有本地路径需要检查文件是否仍在。
+  Future<List<FluxContextMenuAction>> _entryActions(
+    ExportHistoryEntry entry,
+  ) async {
+    final target = entry.targetRef;
+    final isUri = PublicFileChannel.isContentUri(target);
+    final fileExists =
+        entry.targetType == ExportHistoryTarget.localFile &&
+        target.isNotEmpty &&
+        (isUri || await File(target).exists());
+    if (!mounted) return const [];
+    final l10n = context.l10n;
+    return [
+      if (entry.targetType == ExportHistoryTarget.notion && target.isNotEmpty)
+        FluxContextMenuAction(
+          icon: AppIcon(AppIcons.network),
+          label: l10n.exportHistory_openInBrowser,
+          onTap: () => _handleTap(entry),
         ),
-      // content uri 走原生 ACTION_SEND，本地路径走 share_plus
+      if (fileExists)
+        FluxContextMenuAction(
+          icon: AppIcon(AppIcons.fileOpen),
+          label: l10n.exportHistory_openFile,
+          onTap: () => _handleLocalFile(entry, revealOnDesktop: false),
+        ),
+      if (fileExists && !isUri && PlatformUtils.isDesktop)
+        FluxContextMenuAction(
+          icon: AppIcon(AppIcons.folder),
+          label: l10n.exportHistory_revealInFolder,
+          onTap: () => _revealInFolder(target),
+        ),
       if (fileExists && (isUri || ShareUtils.canShareFiles))
-        ('share', Symbols.share_rounded, S.current.exportHistory_shareAgain),
-      ('delete', Symbols.delete_rounded, S.current.exportHistory_deleteRecord),
-    ];
-
-    await AppBottomSheet.show<void>(
-      context: context,
-      contentPadding: EdgeInsets.zero,
-      title: entry.sourceTitle.isEmpty
-          ? '#${entry.sourceTopicId}'
-          : entry.sourceTitle,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (id, icon, label) in actions)
-            ListTile(
-              leading: Icon(
-                icon,
-                color: id == 'delete' ? Theme.of(ctx).colorScheme.error : null,
-              ),
-              title: Text(
-                label,
-                style: id == 'delete'
-                    ? TextStyle(color: Theme.of(ctx).colorScheme.error)
-                    : null,
-              ),
-              onTap: () {
-                Navigator.pop(ctx);
-                _runEntryAction(id, entry);
-              },
-            ),
-        ],
+        FluxContextMenuAction(
+          icon: AppIcon(AppIcons.share),
+          label: l10n.exportHistory_shareAgain,
+          onTap: () {
+            if (isUri) {
+              PublicFileChannel.shareUri(target);
+            } else {
+              ShareUtils.shareFile(XFile(target));
+            }
+          },
+        ),
+      FluxContextMenuAction(
+        icon: AppIcon(AppIcons.trash),
+        label: l10n.exportHistory_deleteRecord,
+        destructive: true,
+        onTap: () => ref.read(exportHistoryProvider.notifier).remove(entry.id),
       ),
-    );
-  }
-
-  Future<void> _runEntryAction(String id, ExportHistoryEntry entry) async {
-    switch (id) {
-      case 'open':
-        await _handleTap(entry);
-      case 'reveal':
-        await _revealInFolder(entry.targetRef);
-      case 'share':
-        if (PublicFileChannel.isContentUri(entry.targetRef)) {
-          await PublicFileChannel.shareUri(entry.targetRef);
-        } else {
-          await ShareUtils.shareFile(XFile(entry.targetRef));
-        }
-      case 'delete':
-        ref.read(exportHistoryProvider.notifier).remove(entry.id);
-    }
+    ];
   }
 
   Future<void> _handleTap(ExportHistoryEntry entry) async {
@@ -190,7 +170,10 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
     }
   }
 
-  Future<void> _handleLocalFile(ExportHistoryEntry entry) async {
+  Future<void> _handleLocalFile(
+    ExportHistoryEntry entry, {
+    bool revealOnDesktop = true,
+  }) async {
     final path = entry.targetRef;
     if (path.isEmpty) {
       ToastService.showError(S.current.exportHistory_fileNotFound);
@@ -198,7 +181,7 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
     }
     // Android 落公共目录 / SAF 另存为拿到的是 content uri，不能用 File 判断
     // 存在性，也不能交给 OpenFilex，只能让系统按 uri 授权打开。
-    if (path.startsWith('content://')) {
+    if (PublicFileChannel.isContentUri(path)) {
       // 落盘时没写 MIME_TYPE（避免 MediaStore 改扩展名），这里按格式补一个
       // 系统认得的类型，否则 ACTION_VIEW 匹配不到任何应用。
       final mime = entry.format == ExportHistoryFormat.html
@@ -214,7 +197,7 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
       ToastService.showError(S.current.exportHistory_fileNotFound);
       return;
     }
-    if (PlatformUtils.isDesktop) {
+    if (PlatformUtils.isDesktop && revealOnDesktop) {
       await _revealInFolder(path);
       return;
     }
@@ -242,21 +225,22 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
   void _confirmClear() {
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(S.current.exportHistory_clearAll),
         content: Text(S.current.exportHistory_clearConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               ref.read(exportHistoryProvider.notifier).clear();
               Navigator.pop(ctx);
             },
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(S.current.exportHistory_clearAll),
           ),
@@ -268,7 +252,7 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
 
 /// 顶部右上的过滤菜单。激活态在图标上叠加一个小圆点。
 ///
-/// Flutter 的 [PopupMenuButton] 在 `PopupMenuItem.value` 为 null 时会被
+/// Flutter 的 [FluxMenuButton] 在 `PopupMenuItem.value` 为 null 时会被
 /// 当作"取消选择"，导致"全部"这一项点了不触发回调。这里用 String sentinel
 /// 当作 value，回调时再翻译成 `ExportHistoryFormat?`。
 class _FilterMenu extends StatelessWidget {
@@ -285,7 +269,7 @@ class _FilterMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final active = current != null;
     final items = <(ExportHistoryFormat?, String)>[
       (null, context.l10n.exportHistory_filterAll),
@@ -293,12 +277,12 @@ class _FilterMenu extends StatelessWidget {
       (ExportHistoryFormat.html, 'HTML'),
       (ExportHistoryFormat.notion, 'Notion'),
     ];
-    return SwipeDismissiblePopupMenuButton<String>(
+    return FluxMenuButton<String>(
       tooltip: context.l10n.exportHistory_filterAll,
       icon: Stack(
         clipBehavior: Clip.none,
         children: [
-          const Icon(Symbols.filter_list_rounded),
+          AppIcon(AppIcons.filter, fill: active ? 1 : 0),
           if (active)
             Positioned(
               right: -1,
@@ -321,53 +305,12 @@ class _FilterMenu extends StatelessWidget {
       onSelected: (key) => onChange(_formatFor(key)),
       itemBuilder: (context) => [
         for (final (value, label) in items)
-          PopupMenuItem(
+          FluxCheckedMenuItem(
             value: _keyFor(value),
-            child: Row(
-              children: [
-                Icon(
-                  current == value
-                      ? Symbols.check_rounded
-                      : Symbols.circle_rounded,
-                  size: 16,
-                  color: current == value
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.outline.withValues(alpha: 0.3),
-                ),
-                const SizedBox(width: 12),
-                Text(label),
-              ],
-            ),
+            checked: current == value,
+            child: Text(label),
           ),
       ],
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Symbols.history_edu_rounded,
-            size: 64,
-            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            context.l10n.exportHistory_empty,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -376,12 +319,12 @@ class _ExportEntryCard extends StatelessWidget {
   const _ExportEntryCard({
     required this.entry,
     required this.onTap,
-    required this.onLongPress,
+    required this.actionsBuilder,
   });
 
   final ExportHistoryEntry entry;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final Future<List<FluxContextMenuAction>> Function() actionsBuilder;
 
   static const _kFormatBlue = Color(0xFF3B82F6);
   static const _kFormatOrange = Color(0xFFF97316);
@@ -389,111 +332,133 @@ class _ExportEntryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final accent = _accentColor;
     final failed = entry.status == ExportHistoryStatus.failed;
 
-    return Material(
-      color: theme.colorScheme.surfaceContainerLow,
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(14)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 左侧 icon
-              Container(
-                width: 40,
-                height: 40,
-                decoration: ShapeDecoration(
-                  color: accent.withValues(alpha: 0.12),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(10),
-                  ),
-                ),
-                child: Icon(_icon, color: accent, size: 20),
-              ),
-              const SizedBox(width: 12),
-              // 中间内容
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            entry.sourceTitle.isEmpty
-                                ? '#${entry.sourceTopicId}'
-                                : entry.sourceTitle,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
-                              height: 1.3,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        _FormatPill(label: _formatLabel, color: accent),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    DefaultTextStyle.merge(
-                      style: theme.textTheme.bodySmall!.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 11.5,
-                      ),
-                      child: Wrap(
-                        spacing: 10,
-                        runSpacing: 2,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+    final title = entry.sourceTitle.isEmpty
+        ? '#${entry.sourceTopicId}'
+        : entry.sourceTitle;
+    return AppContextMenuSource(
+      sourceRadius: 14,
+      actionsBuilder: actionsBuilder,
+      onPreviewTap: onTap,
+      previewBuilder: (context) => FluxContextMenuCard(
+        leading: _formatIcon(context),
+        title: title,
+        detail: [
+          _formatLabel,
+          if (failed) context.l10n.exportHistory_statusFailed,
+          if (entry.postCount != null)
+            context.l10n.exportHistory_postCount(entry.postCount!),
+          if (entry.size != null && entry.size! > 0) _formatSize(entry.size!),
+          TimeUtils.formatRelativeTime(entry.createdAt),
+        ].join(' · '),
+      ),
+      child: FluxSurface(
+        color: theme.colorScheme.surfaceContainerLow,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(14),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: FluxPressable(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _formatIcon(context),
+                const SizedBox(width: 12),
+                // 中间内容
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Text(TimeUtils.formatRelativeTime(entry.createdAt)),
-                          if (entry.postCount != null)
-                            Text(
-                              context.l10n.exportHistory_postCount(
-                                entry.postCount!,
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
+                                height: 1.3,
                               ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          if (entry.size != null && entry.size! > 0)
-                            Text(_formatSize(entry.size!)),
-                          if (failed)
-                            Text(
-                              context.l10n.exportHistory_statusFailed,
-                              style: TextStyle(color: theme.colorScheme.error),
-                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _FormatPill(label: _formatLabel, color: accent),
                         ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 6),
+                      DefaultTextStyle.merge(
+                        style: theme.textTheme.bodySmall!.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontSize: 11.5,
+                        ),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(TimeUtils.formatRelativeTime(entry.createdAt)),
+                            if (entry.postCount != null)
+                              Text(
+                                context.l10n.exportHistory_postCount(
+                                  entry.postCount!,
+                                ),
+                              ),
+                            if (entry.size != null && entry.size! > 0)
+                              Text(_formatSize(entry.size!)),
+                            if (failed)
+                              Text(
+                                context.l10n.exportHistory_statusFailed,
+                                style: TextStyle(
+                                  color: theme.colorScheme.error,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Icon(
-                  _trailingIcon,
-                  color: theme.colorScheme.outline.withValues(alpha: 0.5),
-                  size: 18,
+                const SizedBox(width: 4),
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: AppIcon(
+                    _trailingIcon,
+                    color: theme.colorScheme.outline.withValues(alpha: 0.5),
+                    size: 18,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  IconData get _icon => switch (entry.format) {
-    ExportHistoryFormat.markdown => Symbols.description_rounded,
-    ExportHistoryFormat.html => Symbols.public_rounded,
-    ExportHistoryFormat.notion => Symbols.cloud_sync_rounded,
+  Widget _formatIcon(BuildContext context) => Container(
+    width: 40,
+    height: 40,
+    decoration: ShapeDecoration(
+      color: _accentColor.withValues(alpha: 0.12),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(10),
+      ),
+    ),
+    child: AppIcon(_icon, color: _accentColor, size: 20),
+  );
+
+  AppIconSpec get _icon => switch (entry.format) {
+    ExportHistoryFormat.markdown => AppIcons.article,
+    ExportHistoryFormat.html => AppIcons.network,
+    ExportHistoryFormat.notion => AppIcons.sync,
   };
 
   Color get _accentColor => switch (entry.format) {
@@ -508,13 +473,11 @@ class _ExportEntryCard extends StatelessWidget {
     ExportHistoryFormat.notion => 'Notion',
   };
 
-  IconData get _trailingIcon => switch (entry.targetType) {
-    ExportHistoryTarget.notion => Symbols.north_east_rounded,
-    ExportHistoryTarget.shared => Symbols.share_rounded,
+  AppIconSpec get _trailingIcon => switch (entry.targetType) {
+    ExportHistoryTarget.notion => AppIcons.openInNew,
+    ExportHistoryTarget.shared => AppIcons.share,
     ExportHistoryTarget.localFile =>
-      PlatformUtils.isDesktop
-          ? Symbols.folder_open_rounded
-          : Symbols.file_open_rounded,
+      PlatformUtils.isDesktop ? AppIcons.folder : AppIcons.fileOpen,
   };
 
   String _formatSize(int bytes) {

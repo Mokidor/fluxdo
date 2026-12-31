@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -43,21 +44,21 @@ class _AiChatHistoryPageState extends ConsumerState<AiChatHistoryPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(AiL10n.current.sessionHistory),
         actions: [
           if (_groups.isNotEmpty)
-            IconButton(
-              icon: const Icon(Symbols.delete_sweep_rounded),
-              tooltip: AiL10n.current.clearAllConversations,
+            FluxIconButton(
+              icon: AppIcon(AppIcons.clearList),
+              label: AiL10n.current.clearAllConversations,
               onPressed: () => _confirmDeleteAll(context),
             ),
         ],
       ),
       body: _groups.isEmpty
-          ? AppEmptyState(
-              icon: const Icon(Symbols.chat_bubble_rounded),
+          ? FluxEmptyState(
+              icon: AppEmptyIcon(AppIcons.comment),
               title: AiL10n.current.noSessionHistory,
             )
           : ListView.builder(
@@ -103,16 +104,17 @@ class _AiChatHistoryPageState extends ConsumerState<AiChatHistoryPage> {
   void _confirmDeleteAll(BuildContext context) {
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(AiL10n.current.clearAllConversations),
         content:
             Text(AiL10n.current.confirmDeleteAllSessions(_totalSessionCount)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(AiL10n.current.cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () async {
               final storageService = ref.read(aiChatStorageServiceProvider);
               await storageService.deleteAllSessions();
@@ -123,8 +125,8 @@ class _AiChatHistoryPageState extends ConsumerState<AiChatHistoryPage> {
                 Navigator.pop(ctx);
               }
             },
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(AiL10n.current.clearAll),
           ),
@@ -150,13 +152,13 @@ class _TopicGroupTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final topicTitle =
         group.topicTitle ?? AiL10n.current.topicWithId(group.topicId);
 
-    return ExpansionTile(
-      leading: Icon(
-        Symbols.topic_rounded,
+    return FluxExpansionRow(
+      leading: AppIcon(
+        AppIcons.article,
         size: 20,
         color: theme.colorScheme.primary,
       ),
@@ -175,23 +177,23 @@ class _TopicGroupTile extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            icon: Icon(
-              Symbols.delete_rounded,
+          FluxIconButton(
+            icon: AppIcon(
+              AppIcons.trash,
               size: 18,
               color: theme.colorScheme.error,
             ),
-            tooltip: AiL10n.current.deleteAllTopicSessions,
+            label: AiL10n.current.deleteAllTopicSessions,
             onPressed: () => _confirmDeleteTopic(context, topicTitle),
           ),
-          const Icon(Symbols.expand_more_rounded, size: 20),
+          AppIcon(AppIcons.chevronDown, size: 20),
         ],
       ),
       children: group.sessions.map((session) {
-        return ListTile(
+        return FluxListRow(
           contentPadding: const EdgeInsets.only(left: 56, right: 16),
-          leading: Icon(
-            Symbols.chat_bubble_rounded,
+          leading: AppIcon(
+            AppIcons.comment,
             size: 16,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -207,9 +209,9 @@ class _TopicGroupTile extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          trailing: IconButton(
-            icon: Icon(
-              Symbols.close_rounded,
+          trailing: FluxIconButton(
+            icon: AppIcon(
+              AppIcons.close,
               size: 16,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -226,21 +228,22 @@ class _TopicGroupTile extends StatelessWidget {
   void _confirmDeleteTopic(BuildContext context, String topicTitle) {
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(AiL10n.current.deleteTopicSessions),
         content: Text(AiL10n.current.confirmDeleteTopicSessions(topicTitle)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(AiL10n.current.cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               onDeleteTopic();
               Navigator.pop(ctx);
             },
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(AiL10n.current.delete),
           ),
@@ -269,12 +272,12 @@ class _MaxSessionsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: InkWell(
-        customBorder: RoundedSuperellipseBorder(
+      child: FluxPressable(
+        shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(12)),
         onTap: () => _showPicker(context),
         child: Container(
@@ -287,7 +290,7 @@ class _MaxSessionsRow extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(Symbols.storage_rounded,
+              AppIcon(AppIcons.storage,
                   size: 20, color: theme.colorScheme.onSurfaceVariant),
               const SizedBox(width: 12),
               Expanded(
@@ -332,19 +335,19 @@ class _MaxSessionsRow extends StatelessWidget {
     const options = [10, 20, 30, 50, 100, 200];
     final selected = await showAppBottomSheet<int>(
       context: context,
-      builder: (ctx) => AppSheetScaffold(
+      builder: (ctx) => FluxSheetScaffold(
         contentPadding: EdgeInsets.zero,
         child: ListView(
           shrinkWrap: true,
           padding: EdgeInsets.zero,
           children: options
-              .map((v) => ListTile(
-                    title: Text('$v'),
-                    trailing: v == currentValue
-                        ? const Icon(Symbols.check_rounded)
-                        : null,
-                    onTap: () => Navigator.pop(ctx, v),
-                  ))
+              .map(
+                (v) => FluxListRow(
+                  title: Text('$v'),
+                  trailing: v == currentValue ? AppIcon(AppIcons.check) : null,
+                  onTap: () => Navigator.pop(ctx, v),
+                ),
+              )
               .toList(),
         ),
       ),

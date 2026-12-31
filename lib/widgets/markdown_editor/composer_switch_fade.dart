@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+
+import '../../services/preloaded_data_service.dart';
+import 'composer_shortcuts.dart' show composerDirectionActivator;
+import 'composer_target.dart';
 
 /// 切换模式瞬间用于承接平台输入连接的极简保活客户端。
 ///
@@ -111,10 +115,7 @@ SpringDescription _criticallyDampedSpring(double responseSeconds) {
   );
 }
 
-const Tolerance _kSpringTolerance = Tolerance(
-  distance: 0.001,
-  velocity: 0.001,
-);
+const Tolerance _kSpringTolerance = Tolerance(distance: 0.001, velocity: 0.001);
 
 /// 双模切换的局部光学失焦→对焦过渡协调作用域。
 ///
@@ -127,6 +128,7 @@ class ComposerSwitchFade extends StatefulWidget {
   const ComposerSwitchFade({
     super.key,
     required this.child,
+    this.target = const ComposerTarget(),
     this.controller,
     this.duration = const Duration(milliseconds: 260),
     this.maxBlurSigma = 3.0,
@@ -137,6 +139,7 @@ class ComposerSwitchFade extends StatefulWidget {
   });
 
   final Widget child;
+  final ComposerTarget target;
   final ComposerSwitchTransitionController? controller;
 
   /// 临界阻尼弹簧响应周期（设为 [Duration.zero] 时直接瞬切）。
@@ -170,6 +173,17 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
   static const double _kSlowWaitBlurSigma = 1.8;
 
   final GlobalKey _fallbackBoundaryKey = GlobalKey();
+
+  // 仅影响本次撰写的正文排版，切换编辑器时保留，不写进帖子内容。
+  TextDirection? _direction;
+  void _toggleDirection() {
+    final current = _direction ?? Directionality.of(context);
+    setState(() {
+      _direction = current == TextDirection.ltr
+          ? TextDirection.rtl
+          : TextDirection.ltr;
+    });
+  }
 
   /// 当前挂载的正文视口抓拍槽位；存在时仅过渡正文区，不动外层 Chrome。
   _ComposerBodyTransitionViewportState? _registeredViewport;
@@ -273,7 +287,7 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
     _releaseImeKeepAlive();
     try {
       final viewId = View.maybeOf(context)?.viewId;
-      final brightness = Theme.of(context).brightness;
+      final brightness = FluxTheme.of(context).brightness;
       final connection = TextInput.attach(
         _imeKeepAliveClient,
         TextInputConfiguration(
@@ -392,7 +406,10 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
     }
     try {
       final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
-      return (image: renderObject.toImageSync(pixelRatio: dpr), logicalSize: size);
+      return (
+        image: renderObject.toImageSync(pixelRatio: dpr),
+        logicalSize: size,
+      );
     } catch (_) {
       return null;
     }
@@ -519,13 +536,11 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
                 animation: Listenable.merge([_anim, _stateVersion]),
                 builder: (context, child) {
                   if (_useScopedSlots) {
-                    return Transform.scale(
+                    return BlurFadeTransition.frame(
                       scale: 1.0,
-                      child: ImageFiltered(
-                        enabled: false,
-                        imageFilter: ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0),
-                        child: Opacity(opacity: 1.0, child: child),
-                      ),
+                      sigma: 0,
+                      opacity: 1,
+                      child: child!,
                     );
                   }
                   final p = _anim.value.clamp(0.0, 1.0);
@@ -549,21 +564,24 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
                       : Curves.easeOut.transform(
                           (p / _kFallbackFadePortion).clamp(0.0, 1.0),
                         );
-                  return Transform.scale(
+                  return BlurFadeTransition.frame(
                     scale: scale,
-                    filterQuality: settling ? FilterQuality.medium : null,
-                    child: ImageFiltered(
-                      enabled: sigma > kBlurTransitionDisableThreshold,
-                      imageFilter: ui.ImageFilter.blur(
-                        sigmaX: sigma,
-                        sigmaY: sigma,
-                        tileMode: ui.TileMode.clamp,
-                      ),
-                      child: Opacity(opacity: opacity, child: child),
-                    ),
+                    sigma: sigma,
+                    opacity: opacity,
+                    child: child!,
                   );
                 },
-                child: widget.child,
+                child: ComposerTargetScope(
+                  target: widget.target,
+                  direction: _direction ?? Directionality.of(context),
+                  toggleDirection:
+                      PreloadedDataService()
+                              .siteSettingsSync?['support_mixed_text_direction'] ==
+                          true
+                      ? _toggleDirection
+                      : null,
+                  child: widget.child,
+                ),
               ),
               if (hasFallbackSnapshot)
                 Positioned.fill(
@@ -647,19 +665,12 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
           scale = 1.0 + (widget.exitTargetScale - 1.0) * exitT;
         }
 
-        return Transform.scale(
+        return BlurFadeTransition.frame(
           scale: scale,
           alignment: Alignment.topCenter,
-          filterQuality: scale != 1.0 ? FilterQuality.medium : null,
-          child: ImageFiltered(
-            enabled: sigma > kBlurTransitionDisableThreshold,
-            imageFilter: ui.ImageFilter.blur(
-              sigmaX: sigma,
-              sigmaY: sigma,
-              tileMode: ui.TileMode.clamp,
-            ),
-            child: Opacity(opacity: opacity, child: child),
-          ),
+          sigma: sigma,
+          opacity: opacity,
+          child: child!,
         );
       },
       child: rawSnapshot,
@@ -670,10 +681,10 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
 
   Widget _buildSlowProgressBar(BuildContext context) => IgnorePointer(
     child: ExcludeSemantics(
-      child: LinearProgressIndicator(
+      child: FluxLinearProgress(
         minHeight: 2,
-        backgroundColor: Colors.transparent,
-        color: Theme.of(context).colorScheme.primary,
+        trackColor: FluxSwatches.transparent,
+        color: FluxTheme.of(context).colorScheme.primary,
       ),
     ),
   );
@@ -684,9 +695,8 @@ class _ComposerSwitchScope extends InheritedWidget {
 
   final _ComposerSwitchFadeState state;
 
-  static _ComposerSwitchFadeState? maybeOf(BuildContext context) => context
-      .getInheritedWidgetOfExactType<_ComposerSwitchScope>()
-      ?.state;
+  static _ComposerSwitchFadeState? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_ComposerSwitchScope>()?.state;
 
   @override
   bool updateShouldNotify(_ComposerSwitchScope oldWidget) =>
@@ -843,6 +853,9 @@ class ComposerBodyTransitionContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final scope = _ComposerSwitchScope.maybeOf(context);
     if (scope == null) return child;
+    final target = context
+        .dependOnInheritedWidgetOfExactType<ComposerTargetScope>();
+    final toggle = target?.toggleDirection;
 
     final reduceMotion = isReducedMotionEnabled(context);
     final allowBlur = isBlurTransitionEnabled(context);
@@ -877,22 +890,23 @@ class ComposerBodyTransitionContent extends StatelessWidget {
             ),
           );
         }
-        return Transform.scale(
+        return BlurFadeTransition.frame(
           scale: scale,
           alignment: Alignment.topCenter,
-          filterQuality: active ? FilterQuality.medium : null,
-          child: ImageFiltered(
-            enabled: sigma > kBlurTransitionDisableThreshold,
-            imageFilter: ui.ImageFilter.blur(
-              sigmaX: sigma,
-              sigmaY: sigma,
-              tileMode: ui.TileMode.clamp,
-            ),
-            child: Opacity(opacity: opacity, child: child),
-          ),
+          sigma: sigma,
+          opacity: opacity,
+          child: child!,
         );
       },
-      child: child,
+      child: toggle == null
+          ? child
+          : CallbackShortcuts(
+              bindings: {composerDirectionActivator(): toggle},
+              child: Directionality(
+                textDirection: target!.direction,
+                child: child,
+              ),
+            ),
     );
   }
 }
@@ -913,24 +927,17 @@ class ComposerToolbarToolsTransition extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([scope._anim, scope._stateVersion]),
       builder: (context, child) {
-        if (!scope.isModeSwitchSettling || reduceMotion) {
-          return ImageFiltered(
-            enabled: false,
-            imageFilter: ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0),
-            child: Opacity(opacity: 1.0, child: child),
-          );
-        }
-        final p = scope._anim.value.clamp(0.0, 1.0);
-        final t = Curves.easeOut.transform((p / 0.6).clamp(0.0, 1.0));
-        final sigma = allowBlur ? (1.0 - t) * 2.0 : 0.0;
-        return ImageFiltered(
-          enabled: sigma > kBlurTransitionDisableThreshold,
-          imageFilter: ui.ImageFilter.blur(
-            sigmaX: sigma,
-            sigmaY: sigma,
-            tileMode: ui.TileMode.decal,
-          ),
-          child: Opacity(opacity: t, child: child),
+        final active = scope.isModeSwitchSettling && !reduceMotion;
+        final t = active
+            ? Curves.easeOut.transform(
+                (scope._anim.value / 0.6).clamp(0.0, 1.0),
+              )
+            : 1.0;
+        return BlurFadeTransition.frame(
+          sigma: allowBlur ? (1.0 - t) * 2.0 : 0.0,
+          opacity: t,
+          tileMode: ui.TileMode.decal,
+          child: child!,
         );
       },
       child: child,

@@ -3,10 +3,11 @@ import 'dart:io' show Platform;
 import 'dart:ui' show GestureSettings;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -35,11 +36,9 @@ void main() {
   final priming = WebViewCookiePriming.instance;
   setUp(() async {
     platform = BrowserTestPlatform();
-    final previous = InAppWebViewPlatform.instance;
-    InAppWebViewPlatform.instance = platform;
-    if (previous != null) {
-      addTearDown(() => InAppWebViewPlatform.instance = previous);
-    }
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = platform;
+    addTearDown(() => WebViewPlatform.instance = previous);
     await prepareTestWebViewResources();
     writer = MemoryWriter();
     final jar = MemoryJar();
@@ -69,30 +68,105 @@ void main() {
 
   Future<void> activateIfNeeded(WidgetTester tester) async {
     if (!Platform.isWindows) return;
-    expect(find.byType(InAppWebView), findsNothing);
+    expect(find.byType(WebView), findsNothing);
     await tester.tap(
       find.descendant(
         of: find.byType(IframeWidget),
-        matching: find.byType(InkWell),
+        matching: find.byType(FluxPressable),
       ),
     );
     await tester.pump();
   }
 
-  Future<InAppWebView> mount(WidgetTester tester, String url) async {
+  Future<WebView> mount(WidgetTester tester, String url) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: Scaffold(
+          home: FluxScaffold(
             body: IframeWidget(attributes: IframeAttributes(src: url)),
           ),
         ),
       ),
     );
     await activateIfNeeded(tester);
-    return tester.widget<InAppWebView>(find.byType(InAppWebView));
+    return tester.widget<WebView>(find.byType(WebView));
   }
+
+  testWidgets('只有独立合成的内嵌网页需要避让悬浮栏', (tester) async {
+    await mount(tester, 'https://example.test/embed');
+    final clip = find.ancestor(
+      of: find.byType(WebView),
+      matching: find.byType(FluxPlatformViewClip),
+    );
+    expect(clip, WebView.usesTexture ? findsNothing : findsOneWidget);
+    if (!WebView.usesTexture) {
+      expect(
+        find.descendant(of: clip, matching: find.byType(ClipRSuperellipse)),
+        findsOneWidget,
+      );
+    }
+    expect(platform.mounts, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.all());
+
+  testWidgets('楼层补画经过顶栏时，嵌入网页只在栏下响应且不会重新挂载', (tester) async {
+    const url = 'https://example.test/embed';
+    platform.content = const Listener(behavior: HitTestBehavior.opaque);
+    final scroll = ScrollController();
+    final list = ListController();
+    addTearDown(scroll.dispose);
+    addTearDown(list.dispose);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: AppWindow(
+          home: FluxScaffold(
+            appBar: const PreferredSize(
+              preferredSize: Size.fromHeight(56),
+              child: SizedBox(height: 56),
+            ),
+            body: PositionedStreamList(
+              scrollController: scroll,
+              listController: list,
+              positionKey: 1,
+              initialIndex: 0,
+              leadingPaintExtent: 56,
+              cacheExtent: 300,
+              paintItemBackgrounds: true,
+              itemKeys: const ['media', 'post'],
+              itemBuilder: (_, index) => index == 0
+                  ? IframeWidget(
+                      attributes: IframeAttributes(src: url, height: 260),
+                    )
+                  : const SizedBox(height: 1000),
+            ),
+          ),
+        ),
+      ),
+    );
+    await activateIfNeeded(tester);
+    platform.view!.params.onWebViewCreated!(platform.controller);
+    platform.view!.params.onLoadStop!(platform.controller, Uri.parse(url));
+    await tester.pump();
+    final media = find.byType(FluxPlatformViewClip);
+    final box = tester.renderObject<RenderBox>(media);
+    final rect = tester.getRect(media);
+    final top = tester.getTopLeft(find.byType(PositionedStreamList)).dy;
+    bool hits(double y) => box.hitTest(
+      BoxHitTestResult(),
+      position: box.globalToLocal(Offset(rect.center.dx, y)),
+    );
+    for (final offset in [36.0, 145.0, 18.0]) {
+      scroll.jumpTo(offset);
+      await tester.pump();
+      expect(tester.getTopLeft(media).dy, lessThan(top - 1));
+      expect(hits(top - 1), isFalse);
+      expect(hits(top + 1), isTrue);
+      expect(tester.getSize(media), rect.size);
+      expect(platform.mounts, 1);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   test('所有嵌入共用同一策略，尺寸协议独立于来源和兼容脚本', () async {
     WebViewSettings.resetPolyfillForTesting();
@@ -161,8 +235,8 @@ void main() {
   testWidgets('本站 iframe 在 Cookie 就绪后才导航', (tester) async {
     final release = writer.holdRead = Completer<void>();
     final view = await mount(tester, '$origin/embedded');
-    expect(view.platform.params.initialUrlRequest, isNull);
-    view.platform.params.onWebViewCreated!(platform.controller.wrapped);
+    expect(view.config.initialUrlRequest, isNull);
+    view.config.onWebViewCreated!(platform.controller);
     await tester.pump();
     expect(platform.controller.loads, 0);
     release.complete();
@@ -174,7 +248,7 @@ void main() {
   testWidgets('同步失败显示加载错误并阻止本站 iframe 导航', (tester) async {
     writer.acceptWrites = false;
     final view = await mount(tester, '$origin/embedded');
-    view.platform.params.onWebViewCreated!(platform.controller.wrapped);
+    view.config.onWebViewCreated!(platform.controller);
     await tester.pump();
     expect(platform.controller.loads, 0);
     expect(find.text(S.current.common_loadFailed), findsOneWidget);
@@ -184,10 +258,10 @@ void main() {
   testWidgets('第三方 iframe 使用自身的初始导航', (tester) async {
     final view = await mount(tester, 'https://example.test/embed');
     expect(
-      view.platform.params.initialUrlRequest?.url.toString(),
+      view.config.initialUrlRequest?.url.toString(),
       'https://example.test/embed',
     );
-    view.platform.params.onWebViewCreated!(platform.controller.wrapped);
+    view.config.onWebViewCreated!(platform.controller);
     await tester.pump();
     expect(writer.reads, 0);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -201,8 +275,8 @@ void main() {
     addTearDown(url.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: SingleChildScrollView(
               child: SizedBox(
                 width: 360,
@@ -225,21 +299,21 @@ void main() {
       ),
     );
     await activateIfNeeded(tester);
-    final web = find.byType(InAppWebView);
+    final web = find.byType(WebView);
     final view = platform.view!;
     expect(tester.getSize(web), const Size(360, 500));
     expect(view.params.initialUrlRequest!.url.toString(), first);
-    expect(view.params.initialSettings!.iframeAllowFullscreen, isTrue);
-    view.params.onWebViewCreated!(platform.controller.wrapped);
+    expect(view.params.initialSettings.iframeAllowFullscreen, isTrue);
+    view.params.onWebViewCreated!(platform.controller);
     final handler =
         platform.controller.handlers[RedditEmbed.handler]!
-            as JavaScriptHandlerFunction;
+            as JavaScriptFrameHandler;
     void report(num value, {bool main = true, String source = origin}) {
       handler(
         JavaScriptHandlerFunctionData(
           isMainFrame: main,
-          origin: WebUri(source),
-          requestUrl: WebUri(first),
+          origin: Uri.parse(source),
+          requestUrl: Uri.parse(first),
           args: [value],
         ),
       );
@@ -250,7 +324,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(tester.getSize(web).height, 500);
     expect(RedditEmbed.cachedHeight(first, 360), isNull);
-    view.params.onLoadStop!(platform.controller.wrapped, WebUri(first));
+    view.params.onLoadStop!(platform.controller, Uri.parse(first));
     // 加载结束时更新 viewport，旧尺寸即使稳定过也不应抢先上屏。
     await tester.pump(const Duration(milliseconds: 44));
     expect(tester.getSize(web).height, 500);
@@ -273,11 +347,11 @@ void main() {
     expect(tester.getSize(web).height, 500);
 
     // 只在加载期间报过一次最终高度，加载结束后仍能采用它。
-    view.params.onLoadStart!(platform.controller.wrapped, WebUri(first));
+    view.params.onLoadStart!(platform.controller, Uri.parse(first));
     report(418.2);
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.getSize(web).height, 500);
-    view.params.onLoadStop!(platform.controller.wrapped, WebUri(first));
+    view.params.onLoadStop!(platform.controller, Uri.parse(first));
     await tester.pump(const Duration(milliseconds: 150));
     await tester.pump();
     expect(tester.getSize(web), const Size(360, 419));
@@ -318,8 +392,8 @@ void main() {
     addTearDown(list.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: PositionedStreamList(
               scrollController: scroll,
               listController: list,
@@ -352,17 +426,17 @@ void main() {
       ),
     );
     await activateIfNeeded(tester);
-    platform.view!.params.onWebViewCreated!(platform.controller.wrapped);
-    platform.view!.params.onLoadStop!(platform.controller.wrapped, WebUri(url));
+    platform.view!.params.onWebViewCreated!(platform.controller);
+    platform.view!.params.onLoadStop!(platform.controller, Uri.parse(url));
     final handler =
         platform.controller.handlers[RedditEmbed.handler]!
-            as JavaScriptHandlerFunction;
+            as JavaScriptFrameHandler;
     void report(int height) {
       handler(
         JavaScriptHandlerFunctionData(
           isMainFrame: true,
-          origin: WebUri(origin),
-          requestUrl: WebUri(url),
+          origin: Uri.parse(origin),
+          requestUrl: Uri.parse(url),
           args: [height],
         ),
       );
@@ -375,7 +449,7 @@ void main() {
     report(460);
     await tester.pump(const Duration(milliseconds: 150));
     expect(currentTop(), 60);
-    expect(tester.getSize(find.byType(InAppWebView)).height, 460);
+    expect(tester.getSize(find.byType(WebView)).height, 460);
     report(500);
     await tester.pump(const Duration(milliseconds: 150));
     expect(currentTop(), 60);
@@ -388,7 +462,7 @@ void main() {
     report(460);
     await gesture.moveBy(const Offset(0, 10));
     await tester.pump(const Duration(milliseconds: 150));
-    expect(tester.getSize(find.byType(InAppWebView)).height, 500);
+    expect(tester.getSize(find.byType(WebView)).height, 500);
     expect(currentTop(), moreOrLessEquals(beforeDrag + 10));
     await gesture.moveBy(const Offset(0, 8));
     await tester.pump();
@@ -396,7 +470,7 @@ void main() {
     await gesture.cancel();
     await tester.pump();
     await tester.pump();
-    expect(tester.getSize(find.byType(InAppWebView)).height, 460);
+    expect(tester.getSize(find.byType(WebView)).height, 460);
     expect(currentTop(), moreOrLessEquals(beforeDrag + 18));
 
     // 显式跳楼有优先权。
@@ -420,8 +494,8 @@ void main() {
     addTearDown(url.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: ValueListenableBuilder(
               valueListenable: url,
               builder: (_, src, _) =>
@@ -433,7 +507,7 @@ void main() {
     );
     await activateIfNeeded(tester);
     final view = platform.view!;
-    final controller = platform.controller.wrapped;
+    final controller = platform.controller;
     view.params.onLoadStart!(controller, null);
     await tester.pump();
     expect(platform.view, same(view));
@@ -467,7 +541,7 @@ void main() {
     expect(platform.unmounts, 1);
     lease.release();
     await activateIfNeeded(tester);
-    expect(platform.view, isNot(same(first.platform)));
+    expect(platform.view!.params, isNot(same(first.config)));
     expect(platform.mounts, 2);
     await tester.pumpWidget(const SizedBox.shrink());
   }, skip: !Platform.isWindows);
@@ -487,9 +561,9 @@ void main() {
     );
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: Scaffold(
+          home: FluxScaffold(
             body: DirectionalPageView(
               controller: pages,
               children: [
@@ -513,7 +587,7 @@ void main() {
     );
     await activateIfNeeded(tester);
     final surface = find.byType(PlatformViewSurface);
-    platform.view!.params.onLoadStop!(platform.controller.wrapped, null);
+    platform.view!.params.onLoadStop!(platform.controller, null);
     await tester.pump();
     if (Platform.isMacOS) {
       await tester.tap(find.byType(IframeWidget));

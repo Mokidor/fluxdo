@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,7 +47,7 @@ class FilterDropdown extends ConsumerWidget {
       debugOnBuild?.call();
       return true;
     }());
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
 
     // 精准 .select 仅订阅当前按钮真实展示所需的计数；未登录或不展示计数的筛选模式不订阅。
     final needsButtonCount =
@@ -75,10 +76,11 @@ class FilterDropdown extends ConsumerWidget {
       return base;
     }
 
-    return SwipeDismissiblePopupMenuButton<TopicListFilter>(
+    return FluxMenuButton<TopicListFilter>(
+      // 顶栏筛选行支持横向滚动，确认点按后才打开菜单。
+      openOnPress: false,
       onSelected: onFilterChanged,
       offset: const Offset(0, 36),
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(12)),
       tooltip: S.current.topic_filterTooltip(filterLabel(currentFilter)),
       itemBuilder: (context) {
         final menuCategoryId = isLoggedIn
@@ -107,22 +109,10 @@ class FilterDropdown extends ConsumerWidget {
                       option.$1 != TopicListFilter.unseen),
             )
             .map(
-              (option) => PopupMenuItem<TopicListFilter>(
+              (option) => FluxCheckedMenuItem<TopicListFilter>(
                 value: option.$1,
-                child: Row(
-                  children: [
-                    if (option.$1 == currentFilter)
-                      Icon(
-                        Symbols.check_rounded,
-                        size: 16,
-                        color: context.emphasis.selected,
-                      )
-                    else
-                      const SizedBox(width: 16),
-                    const SizedBox(width: 8),
-                    Text(optionLabel(option.$1, option.$2)),
-                  ],
-                ),
+                checked: option.$1 == currentFilter,
+                child: Text(optionLabel(option.$1, option.$2)),
               ),
             )
             .toList();
@@ -149,7 +139,7 @@ class FilterDropdown extends ConsumerWidget {
     }
   }
 
-  Widget _buildNormalChild(ColorScheme colorScheme, String label) {
+  Widget _buildNormalChild(FluxPalette colorScheme, String label) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: ShapeDecoration(
@@ -170,8 +160,8 @@ class FilterDropdown extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 2),
-          Icon(
-            Symbols.arrow_drop_down_rounded,
+          AppIcon(
+            AppIcons.unfold,
             size: 18,
             color: colorScheme.onSurfaceVariant,
           ),
@@ -180,14 +170,14 @@ class FilterDropdown extends ConsumerWidget {
     );
   }
 
-  Widget _buildCompactChild(ColorScheme colorScheme, String label) {
+  Widget _buildCompactChild(FluxPalette colorScheme, String label) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Symbols.filter_list_rounded,
+          AppIcon(
+            AppIcons.filter,
             size: 18,
             color: colorScheme.onSurfaceVariant,
           ),
@@ -221,10 +211,11 @@ class OrderDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final isActive = currentOrder != TopicSortOrder.defaultOrder;
 
-    return SwipeDismissiblePopupMenuButton<TopicSortOrder>(
+    return FluxMenuButton<TopicSortOrder>(
+      openOnPress: false,
       onSelected: (order) {
         if (order == currentOrder && order != TopicSortOrder.defaultOrder) {
           // 再次点击已选中的排序项时，切换升降序
@@ -234,31 +225,20 @@ class OrderDropdown extends StatelessWidget {
         }
       },
       offset: const Offset(0, 36),
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(12)),
       tooltip: S.current.topic_sortTooltip(currentOrder.label),
       itemBuilder: (context) {
         return TopicSortOrder.values.map((order) {
           final isSelected = order == currentOrder;
-          return PopupMenuItem<TopicSortOrder>(
+          return FluxCheckedMenuItem<TopicSortOrder>(
             value: order,
+            checked: isSelected,
             child: Row(
               children: [
-                if (isSelected)
-                  Icon(
-                    Symbols.check_rounded,
-                    size: 16,
-                    color: context.emphasis.selected,
-                  )
-                else
-                  const SizedBox(width: 16),
-                const SizedBox(width: 8),
                 Expanded(child: Text(order.label)),
                 // 当前选中的非默认项显示方向箭头
                 if (isSelected && order != TopicSortOrder.defaultOrder)
-                  Icon(
-                    ascending
-                        ? Symbols.arrow_upward_rounded
-                        : Symbols.arrow_downward_rounded,
+                  AppIcon(
+                    ascending ? AppIcons.up : AppIcons.down,
                     size: 14,
                     color: context.emphasis.selected,
                   ),
@@ -275,7 +255,7 @@ class OrderDropdown extends StatelessWidget {
 
   Widget _buildNormalChild(
     BuildContext context,
-    ColorScheme colorScheme,
+    FluxPalette colorScheme,
     bool isActive,
   ) {
     return Container(
@@ -301,16 +281,14 @@ class OrderDropdown extends StatelessWidget {
           ),
           const SizedBox(width: 2),
           if (isActive)
-            Icon(
-              ascending
-                  ? Symbols.arrow_upward_rounded
-                  : Symbols.arrow_downward_rounded,
+            AppIcon(
+              ascending ? AppIcons.up : AppIcons.down,
               size: 14,
               color: context.emphasis.selected,
             )
           else
-            Icon(
-              Symbols.arrow_drop_down_rounded,
+            AppIcon(
+              AppIcons.unfold,
               size: 18,
               color: colorScheme.onSurfaceVariant,
             ),
@@ -321,7 +299,7 @@ class OrderDropdown extends StatelessWidget {
 
   Widget _buildCompactChild(
     BuildContext context,
-    ColorScheme colorScheme,
+    FluxPalette colorScheme,
     bool isActive,
   ) {
     return Padding(
@@ -329,8 +307,9 @@ class OrderDropdown extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Symbols.sort_rounded,
+          AppIcon(
+            AppIcons.sort,
+            fill: isActive ? 1 : 0,
             size: 18,
             color: isActive
                 ? context.emphasis.selected
@@ -342,10 +321,8 @@ class OrderDropdown extends StatelessWidget {
               currentOrder.label,
               style: TextStyle(fontSize: 12, color: context.emphasis.selected),
             ),
-            Icon(
-              ascending
-                  ? Symbols.arrow_upward_rounded
-                  : Symbols.arrow_downward_rounded,
+            AppIcon(
+              ascending ? AppIcons.up : AppIcons.down,
               size: 12,
               color: context.emphasis.selected,
             ),
@@ -382,33 +359,21 @@ class NewSubsetDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final isActive = currentSubset != NewSubset.all;
 
-    return SwipeDismissiblePopupMenuButton<NewSubset>(
+    return FluxMenuButton<NewSubset>(
+      openOnPress: false,
       onSelected: onSubsetChanged,
       offset: const Offset(0, 36),
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(12)),
       tooltip: _shortLabel(currentSubset),
       itemBuilder: (context) {
         return NewSubset.values.map((subset) {
           final isSelected = subset == currentSubset;
-          return PopupMenuItem<NewSubset>(
+          return FluxCheckedMenuItem<NewSubset>(
             value: subset,
-            child: Row(
-              children: [
-                if (isSelected)
-                  Icon(
-                    Symbols.check_rounded,
-                    size: 16,
-                    color: context.emphasis.selected,
-                  )
-                else
-                  const SizedBox(width: 16),
-                const SizedBox(width: 8),
-                Text(_shortLabel(subset)),
-              ],
-            ),
+            checked: isSelected,
+            child: Text(_shortLabel(subset)),
           );
         }).toList();
       },
@@ -420,7 +385,7 @@ class NewSubsetDropdown extends StatelessWidget {
 
   Widget _buildNormalChild(
     BuildContext context,
-    ColorScheme colorScheme,
+    FluxPalette colorScheme,
     bool isActive,
   ) {
     return Container(
@@ -445,8 +410,8 @@ class NewSubsetDropdown extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 2),
-          Icon(
-            Symbols.arrow_drop_down_rounded,
+          AppIcon(
+            AppIcons.unfold,
             size: 18,
             color: colorScheme.onSurfaceVariant,
           ),
@@ -457,7 +422,7 @@ class NewSubsetDropdown extends StatelessWidget {
 
   Widget _buildCompactChild(
     BuildContext context,
-    ColorScheme colorScheme,
+    FluxPalette colorScheme,
     bool isActive,
   ) {
     return Padding(
@@ -465,9 +430,10 @@ class NewSubsetDropdown extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            isActive ? Symbols.filter_alt_rounded : Symbols.filter_list_rounded,
+          AppIcon(
+            AppIcons.filter,
             size: 18,
+            fill: isActive ? 1 : 0,
             color: isActive
                 ? colorScheme.primary
                 : colorScheme.onSurfaceVariant,

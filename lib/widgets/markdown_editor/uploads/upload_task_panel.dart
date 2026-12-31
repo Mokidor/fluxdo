@@ -1,7 +1,10 @@
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import 'task_controller.dart';
@@ -54,8 +57,8 @@ class _UploadTaskPanelState extends State<UploadTaskPanel> {
       final failed = tasks
           .where((t) => t.phase == UploadTaskPhase.failed)
           .length;
-      return Material(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
+      return FluxSurface(
+        color: FluxTheme.of(context).colorScheme.surfaceContainerLow,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),
         ),
@@ -63,10 +66,10 @@ class _UploadTaskPanelState extends State<UploadTaskPanel> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
+            FluxListRow(
               dense: true,
-              leading: Icon(
-                failed > 0 ? Icons.error_outline : Icons.cloud_upload_outlined,
+              leading: AppIcon(
+                failed > 0 ? AppIcons.error : AppIcons.cloudUpload,
               ),
               title: Text('${labels.title} · $done/${tasks.length}'),
               subtitle: failed > 0 ? Text('${labels.failed} · $failed') : null,
@@ -74,12 +77,14 @@ class _UploadTaskPanelState extends State<UploadTaskPanel> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (done > 0)
-                    IconButton(
-                      tooltip: context.l10n.common_clear,
+                    FluxIconButton(
+                      label: context.l10n.common_clear,
                       onPressed: widget.controller.clearSucceeded,
-                      icon: const Icon(Icons.cleaning_services_outlined),
+                      icon: AppIcon(AppIcons.clean),
                     ),
-                  Icon(_expanded ? Icons.expand_less : Icons.expand_more),
+                  AppIcon(
+                    _expanded ? AppIcons.chevronUp : AppIcons.chevronDown,
+                  ),
                 ],
               ),
               onTap: () => setState(() => _expanded = !_expanded),
@@ -151,11 +156,10 @@ class UploadTaskCard extends StatelessWidget {
                       fit: BoxFit.cover,
                       cacheWidth: 96,
                       cacheHeight: 96,
-                      errorBuilder: (_, _, _) =>
-                          const Icon(Icons.image_outlined),
+                      errorBuilder: (_, _, _) => AppIcon(AppIcons.photo),
                     ),
                   )
-                : const Icon(Icons.insert_drive_file_outlined),
+                : AppIcon(AppIcons.file),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -166,13 +170,13 @@ class UploadTaskCard extends StatelessWidget {
                 Text(task.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text(
                   labels.taskStatus(task),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  style: FluxTheme.of(context).textTheme.bodySmall?.copyWith(
+                    color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
                 if (active) ...[
                   const SizedBox(height: 6),
-                  LinearProgressIndicator(
+                  FluxLinearProgress(
                     value: fraction,
                     minHeight: 2,
                     borderRadius: context.shapes.borderRadius(2),
@@ -182,28 +186,26 @@ class UploadTaskCard extends StatelessWidget {
             ),
           ),
           if (retryable)
-            IconButton(
-              tooltip: context.l10n.common_retry,
+            FluxIconButton(
+              label: context.l10n.common_retry,
               onPressed: () => controller.retry(task.id),
-              icon: const Icon(Icons.refresh),
+              icon: AppIcon(AppIcons.reload),
             ),
-          IconButton(
-            tooltip: active
+          FluxIconButton(
+            label: active
                 ? context.l10n.common_cancel
                 : context.l10n.common_delete,
             onPressed: () => active
                 ? controller.cancel(task.id)
                 : controller.remove(task.id),
-            icon: Icon(
-              active || flat ? Icons.close_rounded : Icons.delete_outline,
-            ),
+            icon: AppIcon(active || flat ? AppIcons.close : AppIcons.trash),
           ),
         ],
       ),
     );
     return flat
         ? content
-        : Card(
+        : FluxCard(
             key: ValueKey(task.id),
             margin: const EdgeInsets.only(bottom: 6),
             child: content,
@@ -238,13 +240,25 @@ class ChatUploadStrip extends StatelessWidget {
 }
 
 class _ChatUploadTile extends StatelessWidget {
-  const _ChatUploadTile({required this.task, required this.controller});
+  const _ChatUploadTile({
+    required this.task,
+    required this.controller,
+    this.showSuccess = true,
+  });
+
+  final bool showSuccess;
+
+  static final _retryShadow = ImageFilter.blur(
+    sigmaX: const Shadow(blurRadius: 4).blurSigma,
+    sigmaY: const Shadow(blurRadius: 4).blurSigma,
+  );
+
   final UploadTask task;
   final UploadTaskController controller;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final labels = UploadTaskLabels.of(context);
     final active =
         task.phase == UploadTaskPhase.queued ||
@@ -262,7 +276,7 @@ class _ChatUploadTile extends StatelessWidget {
     final status = active && fraction != null
         ? '${(fraction * 100).floor()}%'
         : labels.taskStatus(task);
-    return Tooltip(
+    return FluxTooltip(
       message: '${task.name}\n${labels.taskStatus(task)}',
       child: Semantics(
         label: '${task.name}，${labels.taskStatus(task)}',
@@ -285,13 +299,17 @@ class _ChatUploadTile extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               if (task.isImage)
-                Image.file(
-                  File(task.path),
+                Image(
+                  // 限制解码尺寸，同时保留原图比例。裁切由实际缩略图边界决定。
+                  image: ResizeImage(
+                    FileImage(File(task.path)),
+                    width: 192,
+                    height: 192,
+                    policy: ResizeImagePolicy.fit,
+                  ),
                   fit: BoxFit.cover,
-                  cacheWidth: 192,
-                  cacheHeight: 192,
-                  errorBuilder: (_, _, _) => Icon(
-                    Icons.image_outlined,
+                  errorBuilder: (_, _, _) => AppIcon(
+                    AppIcons.photo,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 )
@@ -300,8 +318,8 @@ class _ChatUploadTile extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(10, 10, 32, 24),
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.insert_drive_file_outlined,
+                      AppIcon(
+                        AppIcons.file,
                         size: 25,
                         color: context.emphasis.accent,
                       ),
@@ -323,7 +341,7 @@ class _ChatUploadTile extends StatelessWidget {
                   right: 0,
                   bottom: 0,
                   child: ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.65),
+                    color: FluxSwatches.black.withValues(alpha: 0.65),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -337,15 +355,15 @@ class _ChatUploadTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                             ),
                           ),
                         ),
                         if (active)
-                          LinearProgressIndicator(
+                          FluxLinearProgress(
                             value: fraction,
                             minHeight: 2,
-                            backgroundColor: Colors.white24,
+                            trackColor: FluxSwatches.white24,
                           ),
                       ],
                     ),
@@ -353,21 +371,28 @@ class _ChatUploadTile extends StatelessWidget {
                 ),
               if (failed)
                 Positioned.fill(
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
+                  child: FluxSurface(
+                    color: FluxSwatches.transparent,
+                    child: FluxPressable(
                       onTap: () => controller.retry(task.id),
-                      child: const Center(
-                        child: Icon(
-                          Icons.refresh_rounded,
-                          color: Colors.white,
-                          shadows: [Shadow(blurRadius: 4)],
+                      child: Center(
+                        child: Stack(
+                          children: [
+                            ImageFiltered(
+                              imageFilter: _retryShadow,
+                              child: AppIcon(
+                                AppIcons.reload,
+                                color: FluxSwatches.black,
+                              ),
+                            ),
+                            AppIcon(AppIcons.reload, color: FluxSwatches.white),
+                          ],
                         ),
                       ),
                     ),
                   ),
                 ),
-              if (done)
+              if (done && showSuccess)
                 Positioned(
                   left: 5,
                   bottom: 5,
@@ -378,8 +403,8 @@ class _ChatUploadTile extends StatelessWidget {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(3),
-                      child: Icon(
-                        Icons.check_rounded,
+                      child: AppIcon(
+                        AppIcons.check,
                         size: 13,
                         color: theme.colorScheme.onPrimary,
                       ),
@@ -389,27 +414,27 @@ class _ChatUploadTile extends StatelessWidget {
               Positioned(
                 top: 0,
                 right: 0,
-                child: IconButton(
-                  tooltip: active
+                child: FluxIconButton(
+                  label: active
                       ? context.l10n.common_cancel
                       : context.l10n.common_delete,
                   onPressed: () => controller.remove(task.id),
-                  style: IconButton.styleFrom(
+                  style: FluxButtonStyle.fixed(
                     minimumSize: const Size.square(32),
                     maximumSize: const Size.square(32),
                     padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    target: FluxDensity.compact,
                   ),
                   icon: Container(
                     padding: const EdgeInsets.all(3),
                     decoration: ShapeDecoration(
-                      color: Colors.black.withValues(alpha: 0.6),
+                      color: FluxSwatches.black.withValues(alpha: 0.6),
                       shape: context.shapes.circle(),
                     ),
-                    child: const Icon(
-                      Icons.close_rounded,
+                    child: AppIcon(
+                      AppIcons.close,
                       size: 14,
-                      color: Colors.white,
+                      color: FluxSwatches.white,
                     ),
                   ),
                 ),
@@ -422,7 +447,7 @@ class _ChatUploadTile extends StatelessWidget {
   }
 }
 
-/// 源码编辑器专用浮层：单层玻璃、紧凑状态和任务行，不影响富文本卡片。
+/// 源码编辑器专用浮层：单层背景模糊、紧凑状态和任务行，不影响富文本卡片。
 class SourceUploadPanel extends StatefulWidget {
   const SourceUploadPanel({super.key, required this.controller});
   final UploadTaskController controller;
@@ -444,7 +469,7 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
           .toList();
       if (tasks.isEmpty) return const SizedBox.shrink();
       final labels = UploadTaskLabels.of(context);
-      final colors = Theme.of(context).colorScheme;
+      final colors = FluxTheme.of(context).colorScheme;
       final failed = tasks.any((task) => task.phase == UploadTaskPhase.failed);
       final active = tasks.any(
         (task) =>
@@ -479,16 +504,16 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
-          child: GlassSurfaceFrame(
-            key: const ValueKey('source-upload-glass'),
+          child: FluxBlurSurface(
+            key: const ValueKey('source-upload-surface'),
             radius: 20,
-            recipe: _expanded ? GlassRecipe.sheet : GlassRecipe.toolbar,
-            child: Material(
-              color: Colors.transparent,
+            recipe: _expanded ? FluxBlurRecipe.sheet : FluxBlurRecipe.toolbar,
+            child: FluxSurface(
+              color: FluxSwatches.transparent,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  InkWell(
+                  FluxPressable(
                     onTap: () => setState(() => _expanded = !_expanded),
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
@@ -507,10 +532,8 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
                                 borderRadius: context.shapes.borderRadius(10),
                               ),
                             ),
-                            child: Icon(
-                              failed
-                                  ? Icons.error_outline_rounded
-                                  : Icons.cloud_upload_outlined,
+                            child: AppIcon(
+                              failed ? AppIcons.error : AppIcons.cloudUpload,
                               size: 18,
                               color: failed
                                   ? colors.error
@@ -525,22 +548,22 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
                                   : labels.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelLarge,
+                              style: FluxTheme.of(context).textTheme.labelLarge,
                             ),
                           ),
                           Text(
                             '${all.length - tasks.length}/${all.length}',
-                            style: Theme.of(context).textTheme.labelMedium
+                            style: FluxTheme.of(context).textTheme.labelMedium
                                 ?.copyWith(color: colors.onSurfaceVariant),
                           ),
                           const SizedBox(width: 8),
                           SizedBox(
                             width: 32,
                             height: 32,
-                            child: Icon(
+                            child: AppIcon(
                               _expanded
-                                  ? Icons.keyboard_arrow_up_rounded
-                                  : Icons.keyboard_arrow_down_rounded,
+                                  ? AppIcons.chevronUp
+                                  : AppIcons.chevronDown,
                               size: 20,
                               color: colors.onSurfaceVariant,
                             ),
@@ -550,7 +573,7 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
                     ),
                   ),
                   if (_expanded) ...[
-                    Divider(
+                    FluxDivider(
                       height: 1,
                       indent: 14,
                       endIndent: 14,
@@ -573,10 +596,10 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
                       ),
                     ),
                   ] else if (active)
-                    LinearProgressIndicator(
+                    FluxLinearProgress(
                       value: progress,
                       minHeight: 2,
-                      backgroundColor: colors.primary.withValues(alpha: .08),
+                      trackColor: colors.primary.withValues(alpha: .08),
                     ),
                 ],
               ),
@@ -594,10 +617,15 @@ class UploadGridTile extends StatelessWidget {
     super.key,
     required this.controller,
     required this.task,
+    this.showSuccess = true,
   });
+  final bool showSuccess;
   final UploadTaskController controller;
   final UploadTask task;
   @override
-  Widget build(BuildContext context) =>
-      _ChatUploadTile(task: task, controller: controller);
+  Widget build(BuildContext context) => _ChatUploadTile(
+    task: task,
+    controller: controller,
+    showSuccess: showSuccess,
+  );
 }

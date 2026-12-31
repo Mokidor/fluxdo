@@ -2,15 +2,13 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
@@ -26,6 +24,7 @@ import '../../providers/core_providers.dart';
 import '../../providers/preferences_provider.dart';
 import '../../services/auth_session.dart';
 import '../../services/browser_tabs.dart';
+import '../../services/cf_challenge_service.dart';
 import '../../services/toast_service.dart';
 import '../../services/browser_surface_theme.dart';
 import '../../services/navigation/browser_dock_observer.dart';
@@ -35,8 +34,8 @@ import '../../services/embedded_browser_controller_pool.dart';
 import '../../services/network/cookie/webview_cookie_priming.dart';
 import '../../services/navigation/app_route_observer.dart';
 import '../../services/webview_settings.dart';
+import '../../widgets/browser/app_webview.dart';
 import '../../services/webview_surface_capture.dart';
-import '../../services/windows_webview_environment_service.dart';
 import '../../utils/link_launcher.dart';
 import '../../utils/platform_utils.dart';
 import '../../utils/dialog_utils.dart';
@@ -46,10 +45,10 @@ import '../../widgets/browser/browser_dock_motion.dart';
 import 'mini_app.dart';
 import 'mini_app_detail_page.dart';
 import 'mini_app_feedback_dialog.dart';
+import 'mini_app_file_save.dart';
 import 'mini_app_host_adapter.dart';
 import 'mini_app_host_events.dart';
 import 'mini_app_runtime_cache.dart';
-import 'mini_app_modal_blur.dart';
 import 'mini_app_media_lifecycle.dart';
 import 'mini_app_runner_chrome.dart';
 import 'mini_app_runtime_surface.dart';
@@ -62,7 +61,6 @@ import 'mini_app_lightweight_host.dart';
 import 'mini_app_launch_report.dart';
 import 'mini_app_panel_shell.dart';
 import 'mini_app_panel_motion.dart';
-import 'mini_app_glass_backdrop.dart';
 
 enum _PanelResult { openPage }
 
@@ -188,7 +186,9 @@ class MiniAppRunnerPage extends ConsumerStatefulWidget {
               useRootNavigator: true,
               routeSettings: const RouteSettings(name: miniAppPageRouteName),
               isScrollControlled: true,
-              backgroundColor: Colors.transparent,
+              // 运行面板可原地切换全屏，窗口尺寸和系统遮挡由宿主管理。
+              useSafeArea: false,
+              backgroundColor: FluxSwatches.transparent,
               constraints: const BoxConstraints(maxWidth: double.infinity),
               // 网页内部手势交给 WebView，仅顶部把手/工具栏驱动收起。
               enableDrag: false,
@@ -242,9 +242,9 @@ class MiniAppRunnerPage extends ConsumerStatefulWidget {
 
 class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     with WidgetsBindingObserver, RouteAware {
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   // 插件在 Widget 构造时创建平台包装对象，布局变化时复用同一个实例。
-  InAppWebView? _webView;
+  Widget? _webView;
   EmbeddedBrowserLease? _lease;
   Timer? _stateTimer;
   Timer? _restoreUiTimer;
@@ -262,6 +262,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   int? _createdMs, _cookiesReadyMs;
   num? _reportedStart;
   int? _reportedHostFailureEpoch;
+  ({int status, bool challenge})? _frameHostError;
   late MiniAppDetails _details;
   Uri? _entry;
   late final int _generation;
@@ -289,11 +290,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   bool _soundKnown = false;
   int _soundProbes = 0;
   int _nativeOverlays = 0;
-  final _modalBlur = MiniAppModalBlur();
   final _viewportKey = GlobalKey();
   final _textureCaptureKey = GlobalKey();
-  final _pageKey = GlobalKey();
-  final _toolbarKey = GlobalKey();
   final _surfaceTheme = BrowserSurfaceTheme();
   bool _pointerActive = false;
   final _surfacePointers = <int>{};
@@ -398,22 +396,22 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       _hostScripts = [
         UserScript(
           forMainFrameOnly: false,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          injectionTime: UserScriptInjectionTime.start,
           source: MiniAppHostAdapter.abortSignalScript(site, _details.app.id),
         ),
         UserScript(
           forMainFrameOnly: false,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          injectionTime: UserScriptInjectionTime.start,
           source: MiniAppHostAdapter.frameViewportScript(site),
         ),
         UserScript(
           forMainFrameOnly: true,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          injectionTime: UserScriptInjectionTime.start,
           source: MiniAppHostAdapter.navigationScript(_entry!),
         ),
         UserScript(
           forMainFrameOnly: true,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          injectionTime: UserScriptInjectionTime.start,
           source:
               '''(() => {
             if (location.origin !== ${jsonEncode(_entry!.origin)} ||
@@ -493,7 +491,6 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible == widget.visible) return;
     if (!widget.visible) {
-      _modalBlur.reset();
       _stateTimer?.cancel();
       _restoreUiTimer?.cancel();
       // 折叠不销毁平台视图，也不继续占用全屏、方向或媒体播放。
@@ -535,9 +532,6 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   @override
   void didChangeMetrics() {
     if (!mounted) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _modalBlur.refresh();
-    });
     final keyboardVisible = View.of(context).viewInsets.bottom > 0;
     if (_keyboardVisible && !keyboardVisible && _fullscreen) {
       // Android 收键盘后的一秒内不接受系统栏隐藏请求，等限制结束再恢复。
@@ -615,7 +609,6 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
 
   void _revoked() {
     if (!mounted) return;
-    _modalBlur.reset();
     _viewEpoch++;
     _documentEpoch++;
     _resetHostEvents();
@@ -637,7 +630,6 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
 
   void _sessionChanged() {
     if (!mounted) return;
-    _modalBlur.reset();
     _viewEpoch++;
     _documentEpoch++;
     _resetHostEvents();
@@ -706,7 +698,6 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     _surfaceTheme.dispose();
     _bootTimer?.cancel();
     _viewEpoch++;
-    _modalBlur.dispose();
     unawaited(_systemUi.restore().catchError((_) {}));
     _stateTimer?.cancel();
     _restoreUiTimer?.cancel();
@@ -763,7 +754,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
             () => _controller?.takeScreenshot(
               screenshotConfiguration: ScreenshotConfiguration(
                 snapshotWidth: 360 / MediaQuery.devicePixelRatioOf(context),
-                compressFormat: CompressFormat.JPEG,
+                compressFormat: CompressFormat.jpeg,
                 quality: 65,
               ),
             ),
@@ -817,7 +808,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     _tab?.mediaLifecycle.dispose();
   }
 
-  void _bindMediaLifecycle(InAppWebViewController controller) {
+  void _bindMediaLifecycle(WebViewController controller) {
     final lifecycle = _tab?.mediaLifecycle ?? _localMediaLifecycle;
     final platform = defaultTargetPlatform;
     final generation = _generation;
@@ -912,7 +903,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   }
 
   bool _acceptHostMessage(
-    InAppWebViewController controller,
+    WebViewController controller,
     int viewEpoch,
     JavaScriptHandlerFunctionData data,
   ) =>
@@ -930,8 +921,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       data.requestUrl.port == _entry?.port &&
       data.requestUrl.path == _entry?.path;
 
-  void _registerHostHandlers(InAppWebViewController controller, int viewEpoch) {
-    controller.addJavaScriptHandler(
+  void _registerHostHandlers(WebViewController controller, int viewEpoch) {
+    controller.addJavaScriptFrameHandler(
       handlerName: MiniAppHostEvents.handler,
       callback: (JavaScriptHandlerFunctionData data) {
         if (!_acceptHostMessage(controller, viewEpoch, data) ||
@@ -961,7 +952,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    controller.addJavaScriptFrameHandler(
       handlerName: MiniAppRuntimeCache.handler,
       callback: (JavaScriptHandlerFunctionData data) async {
         if (_engine != MiniAppEngine.lightweight ||
@@ -1082,6 +1073,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
         final failure = MiniAppLaunchReport.hostFailure(
           raw['bootFailure'],
           _details.app.id,
+          frameError: _frameHostError,
         );
         if (failure != null) {
           _reportedHostFailureEpoch = epoch;
@@ -1248,20 +1240,25 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
           ref.read(miniAppRecentsProvider).record(_details.app);
         }
       }
+      final fileSaveId = raw['fileSaveId'];
       final externalLink = raw['externalLink'];
       if (raw['webPermission'] != true &&
           _permission == null &&
           !_permissionBusy &&
           !_openingLink &&
-          _nativeOverlays == 0 &&
-          externalLink is Map) {
-        final id = externalLink['id'];
-        final url = externalLink['url'];
-        if (id is String &&
-            id.length < 256 &&
-            url is String &&
-            url.length <= 8192) {
-          unawaited(_openHostLink(id, url, epoch, permissionRevision));
+          !_savingHostFile &&
+          _nativeOverlays == 0) {
+        if (fileSaveId is String && fileSaveId.length < 256) {
+          unawaited(_saveHostFile(fileSaveId, epoch));
+        } else if (externalLink is Map) {
+          final id = externalLink['id'];
+          final url = externalLink['url'];
+          if (id is String &&
+              id.length < 256 &&
+              url is String &&
+              url.length <= 8192) {
+            unawaited(_openHostLink(id, url, epoch, permissionRevision));
+          }
         }
       }
     } catch (error) {
@@ -1329,9 +1326,9 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       ).timeout(const Duration(seconds: 1)).catchError((_) => null);
     } finally {
       if (mounted && epoch == _documentEpoch && !granted) {
-        await _evaluate(MiniAppHostAdapter.clearExternalLinks)
-            .timeout(const Duration(seconds: 1))
-            .catchError((_) => null);
+        await _evaluate(
+          MiniAppHostAdapter.clearPendingActions(request.signature),
+        ).timeout(const Duration(seconds: 1)).catchError((_) => null);
       }
       if (mounted && epoch == _documentEpoch) {
         _permissionRevision++;
@@ -1346,6 +1343,31 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       }
     }
     await _readState();
+  }
+
+  // 只保留当前宿主文档的错误码和验证信号。子资源的 403 不能作为沙箱失败依据。
+  void _onHostHttpError(
+    WebViewController controller,
+    WebResourceRequest request,
+    WebResourceResponse response,
+  ) {
+    final path = _details.configuration['frameHostUrl'];
+    final status = response.statusCode;
+    if (controller != _controller ||
+        _lightweightHtml == null ||
+        request.isForMainFrame == true ||
+        request.method != 'GET' ||
+        path is! String ||
+        request.url != Uri.parse(AppConstants.baseUrl).resolve(path) ||
+        status == null ||
+        status < 400 ||
+        status > 599) {
+      return;
+    }
+    _frameHostError = (
+      status: status,
+      challenge: CfChallengeService.hasWebViewChallengeHeader(response.headers),
+    );
   }
 
   Future<void> _retryHost() async {
@@ -1365,7 +1387,6 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       return;
     }
     _switchingEngine = true;
-    _modalBlur.reset();
     _stateTimer?.cancel();
     _bootTimer?.cancel();
     _documentEpoch++;
@@ -1462,18 +1483,15 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     _ => context.l10n.miniApp_engineBootFailed,
   };
 
-  Future<void> _loadEntry(
-    InAppWebViewController controller,
-    int viewEpoch,
-  ) async {
+  Future<void> _loadEntry(WebViewController controller, int viewEpoch) async {
     _traceWindowsLaunch('load-entry');
     if (_engine == MiniAppEngine.web) {
       await controller.loadUrl(
-        urlRequest: URLRequest(url: WebUri(_entry.toString())),
+        urlRequest: URLRequest(url: Uri.parse(_entry.toString())),
       );
       return;
     }
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     String cssColor(Color color) =>
         '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}';
     _lightweightHtml = MiniAppLightweightHost.build(
@@ -1491,14 +1509,14 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     if (Platform.isAndroid || Platform.isWindows) {
       // 替换当前精确入口文档，保留真实源、路径与 HTTP 缓存分区。
       await controller.loadUrl(
-        urlRequest: URLRequest(url: WebUri(_entry.toString())),
+        urlRequest: URLRequest(url: Uri.parse(_entry.toString())),
       );
     } else {
       // WKWebView/WPE 使用 HTTPS baseUrl，宿主启动时还会验证真实源。
       await controller.loadData(
         data: _lightweightHtml!,
-        baseUrl: WebUri(_entry.toString()),
-        historyUrl: WebUri(_entry.toString()),
+        baseUrl: Uri.parse(_entry.toString()),
+        historyUrl: Uri.parse(_entry.toString()),
       );
     }
   }
@@ -1577,6 +1595,64 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   bool _visualCapturePending = false;
   bool _openingLink = false;
   bool _takingHostLink = false;
+  bool _savingHostFile = false;
+
+  Future<void> _saveHostFile(String id, int epoch) async {
+    final controller = _controller;
+    bool isCurrent() =>
+        mounted &&
+        controller == _controller &&
+        epoch == _documentEpoch &&
+        _active &&
+        widget.visible &&
+        !_minimized &&
+        !_covered &&
+        !_backgrounded &&
+        AuthSession().isValid(_generation);
+
+    if (controller == null || !isCurrent()) return;
+    final l10n = context.l10n;
+    _savingHostFile = true;
+    try {
+      final payload = await _evaluate(MiniAppHostAdapter.takeFile(id))
+          .timeout(const Duration(seconds: 5));
+      // 轮询和通知可能携带相同的标识，只有第一次能取到文件。
+      if (payload == null || !isCurrent()) return;
+      final saved = await saveMiniAppFile(
+        payload,
+        isCurrent: isCurrent,
+        readChunk: (offset) async {
+          final result = await controller
+              .callAsyncJavaScript(
+                functionBody: MiniAppHostAdapter.readFileChunk,
+                arguments: {'id': id, 'offset': offset},
+              )
+              .timeout(const Duration(seconds: 5));
+          return result?.value;
+        },
+      );
+      if (saved && isCurrent()) {
+        _notice(l10n.share_fileSaved, type: ToastType.success);
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        debugPrint('[MiniApp] 文件导出失败：${error.runtimeType}');
+        _notice(l10n.share_saveFailed, type: ToastType.error);
+      }
+    } finally {
+      var hasNext = false;
+      if (mounted && epoch == _documentEpoch && controller == _controller) {
+        hasNext =
+            await _evaluate(MiniAppHostAdapter.finishFile(id))
+                .timeout(const Duration(seconds: 1))
+                .catchError((_) => null) ==
+            true;
+      }
+      _savingHostFile = false;
+      // 队首变化的通知可能早于清理回调抵达，不要等到下一轮兜底轮询。
+      if (hasNext && isCurrent()) unawaited(_readState());
+    }
+  }
 
   Future<void> _openHostLink(
     String id,
@@ -1611,23 +1687,23 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   }
 
   NavigationActionPolicy _navigationPolicy(
-    WebUri? uri, {
+    Uri? uri, {
     required bool isForMainFrame,
   }) {
-    if (uri == null) return NavigationActionPolicy.ALLOW;
+    if (uri == null) return NavigationActionPolicy.allow;
     if (!{'https', 'http', 'about', 'blob', 'data'}.contains(uri.scheme)) {
-      return NavigationActionPolicy.CANCEL;
+      return NavigationActionPolicy.cancel;
     }
-    if (!isForMainFrame) return NavigationActionPolicy.ALLOW;
+    if (!isForMainFrame) return NavigationActionPolicy.allow;
     final appUri = MiniAppUrl.parse(uri.toString(), AppConstants.baseUrl);
     if (appUri != null && MiniAppUrl.appId(appUri) == _details.app.id) {
-      return NavigationActionPolicy.ALLOW;
+      return NavigationActionPolicy.allow;
     }
-    if (uri.toString() == 'about:blank') return NavigationActionPolicy.ALLOW;
+    if (uri.toString() == 'about:blank') return NavigationActionPolicy.allow;
     if ({'https', 'http'}.contains(uri.scheme)) {
       unawaited(_openLink(uri.toString()));
     }
-    return NavigationActionPolicy.CANCEL;
+    return NavigationActionPolicy.cancel;
   }
 
   Future<void> _openLink(String url) async {
@@ -1661,24 +1737,11 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
           context,
           url,
           confirm: (target, risk) => _withNativeOverlay<ExternalLinkOpenChoice>(
-            (ready, onBlur, filterBackdrop) => showExternalLinkConfirmDialog(
-              context,
-              target,
-              risk,
-              blurReady: ready,
-              onBlurSigmaChanged: onBlur,
-              filterBackdrop: filterBackdrop,
-            ),
+            () => showExternalLinkConfirmDialog(context, target, risk),
           ),
           showBlocked: (target) async {
             await _withNativeOverlay(
-              (ready, onBlur, filterBackdrop) => showLinkBlockedDialog(
-                context,
-                target,
-                blurReady: ready,
-                onBlurSigmaChanged: onBlur,
-                filterBackdrop: filterBackdrop,
-              ),
+              () => showLinkBlockedDialog(context, target),
             );
           },
         );
@@ -1692,37 +1755,48 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     }
   }
 
-  Future<MiniAppGlassFrame?> _captureDockBackdrop(
+  bool get _surfaceVisible =>
+      _active &&
+      widget.visible &&
+      !_covered &&
+      !_minimized &&
+      _nativeOverlays == 0 &&
+      !_pointerActive &&
+      !_nativeSurfaceCoversView &&
+      _permission == null;
+
+  bool get _canSampleSurface =>
+      _surfaceVisible &&
+      widget.panelMotion?.moving.value != true &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
+
+  Future<SurfaceFrame?> _captureDockBackdrop(
     Rect globalBounds, {
     int? maxWidth,
+    bool unobscured = false,
   }) async {
-    if (_visualCapturePending || _pointerActive) return null;
+    if (_visualCapturePending || !_canSampleSurface) return null;
     _visualCapturePending = true;
     try {
-      return await _captureSurface(globalBounds, maxWidth: maxWidth ?? 220);
+      return await _captureSurface(
+        globalBounds,
+        maxWidth: maxWidth ?? 220,
+        unobscured: unobscured,
+      );
     } finally {
       _visualCapturePending = false;
     }
   }
 
-  Future<MiniAppGlassFrame?> _captureSurface(
+  Future<SurfaceFrame?> _captureSurface(
     Rect globalBounds, {
     required int maxWidth,
+    required bool unobscured,
   }) async {
     final controller = _controller;
     final render = _viewportKey.currentContext?.findRenderObject();
-    if (!_active ||
-        widget.panelMotion?.moving.value == true ||
-        !widget.visible ||
-        (WidgetsBinding.instance.lifecycleState != null &&
-            WidgetsBinding.instance.lifecycleState !=
-                AppLifecycleState.resumed) ||
-        _covered ||
-        _nativeOverlays > 0 ||
-        controller == null ||
-        _nativeSurfaceCoversView ||
-        render is! RenderBox ||
-        !render.hasSize) {
+    if (controller == null || render is! RenderBox || !render.hasSize) {
       return null;
     }
     final epoch = _documentEpoch;
@@ -1734,10 +1808,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     final actualGlobal = render.localToGlobal(local.topLeft) & local.size;
     final density = MediaQuery.devicePixelRatioOf(context);
     final SurfaceFrame? frame;
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      // WebView2 的 CDP 局部截图会临时重设 Chromium 视口，导致正文白闪。
-      // Windows 内容本来就是 Flutter Texture，直接读取已显示的纹理；
-      // 独立边界只包含网页，不包含加载遮罩、圆弧或原生菜单。
+    if (WebView.usesTexture) {
+      // 只读取包含网页的纹理边界，避免工具栏混入色样或截图改变网页视口。
       final boundary = _textureCaptureKey.currentContext?.findRenderObject();
       if (boundary is! RenderTextureCaptureBoundary) return null;
       frame = await boundary.capture(
@@ -1747,9 +1819,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       );
     } else {
       frame = await WebViewSurfaceCapture.capture(
-        takeScreenshot: (configuration) =>
-            controller.takeScreenshot(screenshotConfiguration: configuration),
-        viewId: WebViewSurfaceCapture.keepAliveIdOf(controller),
+        controller: controller,
+        unobscured: unobscured,
         platform: defaultTargetPlatform,
         viewport: render.localToGlobal(Offset.zero) & size,
         region: actualGlobal,
@@ -1759,7 +1830,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     }
     if (frame == null) return null;
     if (!mounted ||
-        widget.panelMotion?.moving.value == true ||
+        !_canSampleSurface ||
         epoch != _documentEpoch ||
         controller != _controller ||
         size != _viewportKey.currentContext?.size ||
@@ -1770,105 +1841,17 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     return frame;
   }
 
-  Future<T?> _withNativeOverlay<T>(
-    Future<T?> Function(
-      ValueListenable<bool>? blurReady,
-      ValueChanged<double>? onBlurSigmaChanged,
-      bool filterBackdrop,
-    )
-    show,
-  ) async {
-    if (_nativeOverlays > 0) return null;
+  Future<T?> _withNativeOverlay<T>(Future<T?> Function() show) async {
+    if (!mounted ||
+        _nativeOverlays > 0 ||
+        !AuthSession().isValid(_generation) ||
+        _permission != null) {
+      return null;
+    }
     setState(() => _nativeOverlays++);
-    MiniAppModalFrameLease? frame;
-    final epoch = _documentEpoch;
     try {
-      final controller = _controller;
-      final needsFrame =
-          !PlatformUtils.isDesktop &&
-          defaultTargetPlatform == TargetPlatform.android &&
-          _active &&
-          controller != null &&
-          !_nativeSurfaceCoversView;
-      final enabled = ref.read(preferencesProvider).dialogBlur;
-      if (needsFrame && enabled) {
-        frame = _modalBlur.acquire(() async {
-          if (_visualCapturePending) return null;
-          _visualCapturePending = true;
-          try {
-            if (!mounted || controller != _controller) {
-              return null;
-            }
-            final captureEpoch = _documentEpoch;
-            // 每次尝试读取当前尺寸，不能一直拿打开菜单前的旧键盘/旋转尺寸校验。
-            final size = _viewportKey.currentContext?.size;
-            if (size == null || size.isEmpty) return null;
-            final density = MediaQuery.devicePixelRatioOf(context);
-            // 模糊底图只需约 360 个物理像素
-            final width = (size.width * density).clamp(1.0, 360.0).round();
-            final viewId = WebViewSurfaceCapture.keepAliveIdOf(controller);
-            var image = viewId != null
-                ? await WebViewSurfaceCapture.androidSnapshot(
-                    viewId,
-                    width: width,
-                  )
-                : null;
-            if (image == null) {
-              final bytes = await controller.takeScreenshot(
-                screenshotConfiguration: ScreenshotConfiguration(
-                  // Android 的 snapshotWidth 是逻辑尺寸，会再次乘 DPR。
-                  snapshotWidth: width / density,
-                  compressFormat: CompressFormat.JPEG,
-                  quality: 70,
-                ),
-              );
-              if (bytes == null) return null;
-              final codec = await ui.instantiateImageCodec(bytes);
-              try {
-                image = (await codec.getNextFrame()).image;
-              } finally {
-                codec.dispose();
-              }
-            }
-            if (!mounted ||
-                captureEpoch != _documentEpoch ||
-                controller != _controller ||
-                size != _viewportKey.currentContext?.size) {
-              image.dispose();
-              return null;
-            }
-            try {
-              final composed = await _composeModalFrame(image);
-              if (!mounted ||
-                  captureEpoch != _documentEpoch ||
-                  controller != _controller ||
-                  size != _viewportKey.currentContext?.size ||
-                  !AuthSession().isValid(_generation)) {
-                composed?.dispose();
-                return null;
-              }
-              return composed;
-            } finally {
-              image.dispose();
-            }
-          } finally {
-            _visualCapturePending = false;
-          }
-        });
-      }
-      if (!mounted ||
-          epoch != _documentEpoch ||
-          !AuthSession().isValid(_generation) ||
-          _permission != null) {
-        return null;
-      }
-      return await show(
-        frame == null ? null : _modalBlur,
-        frame?.onBlurSigmaChanged,
-        frame == null,
-      );
+      return await show();
     } finally {
-      frame?.finish();
       if (mounted) setState(() => _nativeOverlays--);
     }
   }
@@ -1876,13 +1859,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   Future<void> _info() async {
     if (_permission != null) return;
     await _withNativeOverlay(
-      (blurReady, onBlur, filterBackdrop) => MiniAppDetailPage.showSummary(
-        context,
-        _details,
-        blurReady: blurReady,
-        onBlurSigmaChanged: onBlur,
-        filterBackdrop: filterBackdrop,
-      ),
+      () => MiniAppDetailPage.showSummary(context, _details),
     );
   }
 
@@ -1892,7 +1869,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     _menuOpen = true;
     try {
       final selected = await _withNativeOverlay(
-        (blurReady, onBlur, filterBackdrop) => showMiniAppMenu(
+        () => showMiniAppMenu(
           context,
           _details,
           loggedIn: loggedIn,
@@ -1904,9 +1881,6 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
           canDetach: !widget.independentWindow,
           canMinimize: !widget.asPanel && _tab != null,
           canRefresh: !_switchingEngine && !_actionBusy,
-          blurReady: blurReady,
-          onBlurSigmaChanged: onBlur,
-          filterBackdrop: filterBackdrop,
         ),
       );
       if (!mounted || selected == null) return;
@@ -1945,7 +1919,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
           _details,
           _entry!,
           engine: _engine,
-          iconBrightness: Theme.of(context).brightness,
+          iconBrightness: FluxTheme.of(context).brightness,
           container: ProviderScope.containerOf(context, listen: false),
           community: (path) async {
             final hostContext = navigatorKey.currentContext;
@@ -1994,13 +1968,10 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
           _ => MiniAppFeedback.report,
         };
         final saved = await _withNativeOverlay(
-          (blurReady, onBlur, filterBackdrop) => MiniAppFeedbackDialog.show(
+          () => MiniAppFeedbackDialog.show(
             context,
             details: _details,
             action: feedback,
-            blurReady: blurReady,
-            onBlurSigmaChanged: onBlur,
-            filterBackdrop: filterBackdrop,
           ),
         );
         if (saved == true && mounted && AuthSession().isValid(generation)) {
@@ -2063,7 +2034,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     return ListenableBuilder(
       listenable: _surfaceTheme,
       builder: (context, _) {
-        final fallback = Theme.of(context).colorScheme.surface;
+        final fallback = FluxTheme.of(context).colorScheme.surface;
         final top = AdaptiveSurfaceColors.resolve(
           sampled: _surfaceTheme.top,
           fallback: fallback,
@@ -2093,33 +2064,22 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     );
   }
 
-  bool get _canSampleSurface => const {
-    TargetPlatform.android,
-    TargetPlatform.iOS,
-    TargetPlatform.macOS,
-    TargetPlatform.windows,
-  }.contains(defaultTargetPlatform);
-
   void _syncSurfaceSampling() {
     if (!mounted) return;
     final render = _viewportKey.currentContext?.findRenderObject();
     _surfaceTheme.configure(
-      enabled:
-          _canSampleSurface &&
-          _active &&
-          widget.visible &&
-          !_covered &&
-          _nativeOverlays == 0 &&
-          !_pointerActive &&
-          widget.panelMotion?.moving.value != true &&
-          !_nativeSurfaceCoversView &&
-          _permission == null &&
-          _hostReady,
+      enabled: _canSampleSurface && _hostReady,
+      // 全屏工具条可拖到任意一侧，窗口取色应始终落在工具条之外。
+      edgeHeight: _fullscreen && defaultTargetPlatform == TargetPlatform.android
+          ? MiniAppFullscreenDock.verticalGap
+          : null,
       document: (_generation, _documentEpoch),
       bounds: render is RenderBox && render.hasSize
           ? render.localToGlobal(Offset.zero) & render.size
           : null,
-      capture: _captureDockBackdrop,
+      revision: _controller?.getFrameRevision,
+      capture: (bounds, {maxWidth}) =>
+          _captureDockBackdrop(bounds, maxWidth: maxWidth, unobscured: true),
     );
   }
 
@@ -2151,518 +2111,457 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: AdaptiveSurfaceColors.overlay(topColor, bottomColor),
-        child: Stack(
-          key: _pageKey,
-          fit: StackFit.expand,
-          children: [
-            Scaffold(
-              backgroundColor: bottomColor,
-              appBar: _fullscreen
-                  ? null
-                  : PreferredSize(
-                      preferredSize: Size.fromHeight(landscape ? 48 : 56),
-                      child: RepaintBoundary(
-                        key: _toolbarKey,
-                        child: MiniAppRunnerToolbar(
-                          backgroundColor: topColor,
-                          independentWindow: widget.independentWindow,
-                          app: _details.app,
-                          onBack:
-                              widget.onCloseWindow ??
-                              () => Navigator.maybePop(context),
-                          onMinimize: widget.asPanel ? _minimize : null,
-                          onOpenPage: widget.asPanel ? _openAsPage : null,
-                          primary: !widget.asPanel,
-                          minimizeBusy: _minimizing || _permission != null,
-                          onInfo: _info,
-                          onMenu: (anchor) => _menu(loggedIn, anchor),
-                          onFullscreen: () => _setFullscreen(true),
-                          onRotate: PlatformUtils.isMobile ? _rotate : null,
-                          landscape: landscape,
-                          compact: landscape,
-                        ),
-                      ),
+        child: FluxScaffold(
+          backgroundColor: bottomColor,
+          appBar: _fullscreen
+              ? null
+              : PreferredSize(
+                  preferredSize: Size.fromHeight(landscape ? 48 : 56),
+                  child: MiniAppPanelDragRegion(
+                    motion: widget.panelMotion,
+                    child: MiniAppRunnerToolbar(
+                      backgroundColor: topColor,
+                      independentWindow: widget.independentWindow,
+                      app: _details.app,
+                      onBack:
+                          widget.onCloseWindow ??
+                          () => Navigator.maybePop(context),
+                      onMinimize: widget.asPanel ? _minimize : null,
+                      onOpenPage: widget.asPanel ? _openAsPage : null,
+                      primary: !widget.asPanel,
+                      minimizeBusy: _minimizing || _permission != null,
+                      onInfo: _info,
+                      onMenu: (anchor) => _menu(loggedIn, anchor),
+                      onFullscreen: () => _setFullscreen(true),
+                      onRotate: PlatformUtils.isMobile ? _rotate : null,
+                      landscape: landscape,
+                      compact: landscape,
                     ),
-              body: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [topColor, bottomColor],
                   ),
                 ),
-                child: SafeArea(
-                  // 全屏仍避让刘海/挖孔；系统栏隐藏后这些 inset 只保留物理遮挡。
-                  top: _fullscreen,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: _trackSurfacePointers(
-                          Stack(
-                            key: _viewportKey,
-                            fit: StackFit.expand,
-                            children: [
-                              if (_active)
-                                TextureCaptureBoundary(
-                                  key: _textureCaptureKey,
-                                  child: IgnorePointer(
-                                    ignoring: _covered || _permission != null,
-                                    child: _webView ??= InAppWebView(
-                                      key: ValueKey((_generation, viewEpoch)),
-                                      // 内容区从按下开始直接接收触摸，不让外层返回/弹层手势
-                                      // 将原生事件拖到抬手才派发；覆盖在上方的按钮仍独立命中。
-                                      gestureRecognizers: {
-                                        Factory<OneSequenceGestureRecognizer>(
-                                          EagerGestureRecognizer.new,
-                                        ),
-                                      },
-                                      keepAlive: _tab?.keepAlive,
-                                      webViewEnvironment: Platform.isWindows
-                                          ? WindowsWebViewEnvironmentService
-                                                .instance
-                                                .environment
-                                          : null,
-                                      initialSettings: WebViewSettings.visible
-                                        ..userAgent =
-                                            MiniAppWindowSession
-                                                .current
-                                                ?.userAgent ??
-                                            WebViewSettings.visible.userAgent
-                                        ..useShouldOverrideUrlLoading = true
-                                        ..useShouldInterceptRequest =
-                                            _engine ==
-                                                MiniAppEngine.lightweight &&
-                                            (Platform.isAndroid ||
-                                                Platform.isWindows)
-                                        ..javaScriptBridgeForMainFrameOnly =
-                                            true
-                                        ..javaScriptHandlersForMainFrameOnly =
-                                            true
-                                        ..contentInsetAdjustmentBehavior =
-                                            ScrollViewContentInsetAdjustmentBehavior
-                                                .NEVER
-                                        ..overScrollMode = OverScrollMode.NEVER
-                                        ..disallowOverScroll = true
-                                        ..iframeAllowFullscreen = true,
-                                      initialUserScripts: _userScripts,
-                                      shouldInterceptRequest: (_, request) async {
-                                        if (!mounted ||
-                                            viewEpoch != _viewEpoch ||
-                                            !AuthSession().isValid(
-                                              _generation,
-                                            ) ||
-                                            _engine !=
-                                                MiniAppEngine.lightweight ||
-                                            _lightweightHtml == null ||
-                                            !MiniAppLightweightHost.intercepts(
-                                              entry: _entry!,
-                                              request: Uri.parse(
-                                                request.url.toString(),
-                                              ),
-                                              method: request.method,
-                                              mainFrame: request.isForMainFrame,
-                                              headers: request.headers,
-                                            )) {
-                                          return null;
-                                        }
-                                        return WebResourceResponse(
-                                          data: Uint8List.fromList(
-                                            utf8.encode(_lightweightHtml!),
-                                          ),
-                                          contentType: 'text/html',
-                                          contentEncoding: 'utf-8',
-                                          statusCode: 200,
-                                          reasonPhrase: 'OK',
-                                          headers: {
-                                            'Cache-Control': 'no-store',
-                                            'X-Content-Type-Options': 'nosniff',
-                                          },
-                                        );
-                                      },
-                                      onWebViewCreated: (controller) async {
-                                        if (!mounted ||
-                                            viewEpoch != _viewEpoch) {
-                                          return;
-                                        }
-                                        _controller = controller;
-                                        _registerHostHandlers(
-                                          controller,
-                                          viewEpoch,
-                                        );
-                                        _bindMediaLifecycle(controller);
-                                        _traceWindowsLaunch('webview-created');
-                                        if (_tab case final tab?) {
-                                          tab.hasWebView = true;
-                                          if (tab.initialLoadRequested) {
-                                            if (_engine ==
-                                                MiniAppEngine.lightweight) {
-                                              _armBootTimeout(viewEpoch);
-                                            }
-                                            _syncVisibility();
-                                            await _startPolling();
-                                            return;
-                                          }
-                                        }
-                                        _createdMs =
-                                            _launchClock.elapsedMilliseconds;
-                                        try {
-                                          if (!mounted ||
-                                              viewEpoch != _viewEpoch ||
-                                              !AuthSession().isValid(
-                                                _generation,
-                                              )) {
-                                            return;
-                                          }
-                                          if (MiniAppWindowSession.current
-                                              case final session?) {
-                                            await session.prime();
-                                          } else {
-                                            await WebViewCookiePriming.instance
-                                                .prime(_entry.toString());
-                                          }
-                                          if (!mounted ||
-                                              viewEpoch != _viewEpoch ||
-                                              !AuthSession().isValid(
-                                                _generation,
-                                              )) {
-                                            return;
-                                          }
-                                          _cookiesReadyMs =
-                                              _launchClock.elapsedMilliseconds;
-                                          await _loadEntry(
-                                            controller,
-                                            viewEpoch,
-                                          );
-                                          if (_tab != null) {
-                                            _tab!.initialLoadRequested = true;
-                                          }
-                                          if (!widget.visible) {
-                                            _syncVisibility();
-                                          }
-                                        } catch (e) {
-                                          if (mounted &&
-                                              viewEpoch == _viewEpoch) {
-                                            _bootTimer?.cancel();
-                                            _reportNativeFailure(
-                                              'document_load',
-                                              e,
-                                            );
-                                            setState(() => _error = e);
-                                          }
-                                        }
-                                      },
-                                      onReceivedServerTrustAuthRequest: (_, challenge) async {
-                                        final session =
-                                            MiniAppWindowSession.current;
-                                        if (session == null) {
-                                          return WebViewSettings.handleServerTrustAuthRequest(
-                                            challenge,
-                                          );
-                                        }
-                                        final der = challenge
-                                            .protectionSpace
-                                            .sslCertificate
-                                            ?.x509Certificate
-                                            ?.encoded;
-                                        if (der == null) return null;
-                                        final valid = await session.request(
-                                          'verifyCertificate',
-                                          {
-                                            'der': der,
-                                            'host':
-                                                challenge.protectionSpace.host,
-                                          },
-                                        );
-                                        return valid == true
-                                            ? ServerTrustAuthResponse(
-                                                action:
-                                                    ServerTrustAuthResponseAction
-                                                        .PROCEED,
-                                              )
-                                            : null;
-                                      },
-                                      onScrollChanged: (_, x, y) {
-                                        _pointerActive = true;
-                                        _syncSurfaceSampling();
-                                        _resumeSurfaceSampling();
-                                      },
-                                      onLoadStart: (_, _) {
-                                        if (mounted &&
-                                            viewEpoch == _viewEpoch) {
-                                          _traceWindowsLaunch('document-start');
-                                          _documentEpoch++;
-                                          _resetHostEvents();
-                                          _invalidatePermissionAnswer();
-                                          _modalBlur.refresh();
-                                          _reportedStart = null;
-                                          setState(() {
-                                            _loading = true;
-                                            _compatible = false;
-                                            _soundKnown = false;
-                                            _soundBusy = false;
-                                            _soundProbes = 0;
-                                            _hostLoading = false;
-                                            _hostReady = false;
-                                            _hostFailed = false;
-                                            _hostStage = '';
-                                            _hostDetail = '';
-                                            _hostProgress = null;
-                                            _permission = null;
-                                            _permissionBusy = false;
-                                            _webPermission = false;
-                                            _webOnlyPermission = null;
-                                          });
-                                          unawaited(_startPolling());
-                                        }
-                                      },
-                                      onLoadStop: (controller, url) async {
-                                        if (!mounted ||
-                                            viewEpoch != _viewEpoch) {
-                                          return;
-                                        }
-                                        _traceWindowsLaunch('document-stop');
-                                        final epoch = _documentEpoch;
-                                        final uri = url == null
-                                            ? null
-                                            : MiniAppUrl.parse(
-                                                url.toString(),
-                                                AppConstants.baseUrl,
-                                              );
-                                        if (uri == null ||
-                                            MiniAppUrl.appId(uri) !=
-                                                _details.app.id) {
-                                          return;
-                                        }
-                                        await controller.injectCSSCode(
-                                          source: MiniAppHostAdapter.css,
-                                        );
-                                        if (!mounted ||
-                                            epoch != _documentEpoch) {
-                                          return;
-                                        }
-                                        _syncMediaState(refreshHost: true);
-                                        await _startPolling();
-                                        if (mounted &&
-                                            epoch == _documentEpoch) {
-                                          setState(() => _loading = false);
-                                        }
-                                      },
-                                      onReceivedError: (_, request, error) {
-                                        if (mounted &&
-                                            viewEpoch == _viewEpoch &&
-                                            request.isForMainFrame == true) {
-                                          _bootTimer?.cancel();
-                                          _reportNativeFailure(
-                                            'document_load',
-                                            error,
-                                          );
-                                          setState(
-                                            () => _error = StateError(
-                                              error.description,
-                                            ),
-                                          );
-                                        }
-                                      },
-                                      onRenderProcessGone: (_, _) {
-                                        _traceWindowsLaunch('renderer-gone');
-                                        if (viewEpoch == _viewEpoch) _revoked();
-                                      },
-                                      onWebContentProcessDidTerminate: (_) {
-                                        if (viewEpoch == _viewEpoch) _revoked();
-                                      },
-                                      onEnterFullscreen: (_) {
-                                        if (!mounted ||
-                                            viewEpoch != _viewEpoch ||
-                                            !widget.visible) {
-                                          return;
-                                        }
-                                        _updateDisplay(
-                                          () => _platformFullscreen = true,
-                                        );
-                                      },
-                                      onExitFullscreen: (_) {
-                                        if (!mounted ||
-                                            viewEpoch != _viewEpoch) {
-                                          return;
-                                        }
-                                        _updateDisplay(() {
-                                          _platformFullscreen = false;
-                                          _documentFullscreen = false;
-                                        });
-                                        // 平台退出网页全屏会还原原生系统栏和方向。
-                                        // 用户仍处于客户端全屏时，重新应用当前选择。
-                                        if (_fullscreen) _applySystemUi(true);
-                                        if (_orientationMode
-                                            case final orientation?) {
-                                          unawaited(_orientation(orientation));
-                                        }
-                                      },
-                                      // 保留平台提供有效 URL 的用户点击回调。
-                                      // 官方异步 window.open 由主宿主适配接管，
-                                      // 不依赖 Android 弹窗回调的 URL/手势信息。
-                                      onCreateWindow: (_, request) async {
-                                        if (mounted &&
-                                            viewEpoch == _viewEpoch &&
-                                            request.hasGesture != false &&
-                                            request.request.url != null) {
-                                          unawaited(
-                                            _openLink(
-                                              request.request.url.toString(),
-                                            ),
-                                          );
-                                        }
-                                        return false;
-                                      },
-                                      shouldOverrideUrlLoading:
-                                          (_, action) async {
-                                            if (!mounted ||
-                                                viewEpoch != _viewEpoch) {
-                                              return NavigationActionPolicy
-                                                  .CANCEL;
-                                            }
-                                            // WPE 的 navigation action 只提供 target 名称，
-                                            // 无法区分无名 iframe 与主页面。Linux 在响应
-                                            // 阶段检查主页面跳转，避免把官方 frame-host 外开。
-                                            return _navigationPolicy(
-                                              action.request.url,
-                                              isForMainFrame:
-                                                  !Platform.isLinux &&
-                                                  action.isForMainFrame,
-                                            );
-                                          },
-                                      onNavigationResponse: Platform.isLinux
-                                          ? (_, response) async {
-                                              if (!mounted ||
-                                                  viewEpoch != _viewEpoch) {
-                                                return NavigationResponseAction
-                                                    .CANCEL;
-                                              }
-                                              return _navigationPolicy(
-                                                        response.response?.url,
-                                                        isForMainFrame:
-                                                            response
-                                                                .isForMainFrame ==
-                                                            true,
-                                                      ) ==
-                                                      NavigationActionPolicy
-                                                          .ALLOW
-                                                  ? NavigationResponseAction
-                                                        .ALLOW
-                                                  : NavigationResponseAction
-                                                        .CANCEL;
-                                            }
-                                          : null,
-                                    ),
-                                  ),
-                                ),
-                              if (_minimizePreview != null)
-                                Positioned.fill(
-                                  child: Image.memory(
-                                    _minimizePreview!,
-                                    fit: BoxFit.fill,
-                                    gaplessPlayback: true,
-                                    excludeFromSemantics: true,
-                                  ),
-                                ),
-                              if (_error != null)
-                                Positioned.fill(
-                                  child: ColoredBox(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .surface,
-                                    child:
-                                        _engine == MiniAppEngine.lightweight &&
-                                            AuthSession().isValid(_generation)
-                                        ? MiniAppLaunchSurface(
-                                            app: _details.app,
-                                            failed: true,
-                                            detail: _bootErrorDetail(),
-                                            onRetry: () =>
-                                                _restartEngine(_engine),
-                                            onUseWebEngine: () =>
-                                                _restartEngine(
-                                                  MiniAppEngine.web,
-                                                ),
-                                          )
-                                        : ErrorView(
-                                            error: _error!,
-                                            onRetry: () {
-                                              if (!AuthSession().isValid(
-                                                _generation,
-                                              )) {
-                                                if (widget.onMinimize != null) {
-                                                  widget.onMinimize!();
-                                                } else {
-                                                  Navigator.pop(context);
-                                                }
-                                              } else if (!_active) {
-                                                _activate();
-                                              } else {
-                                                setState(() => _error = null);
-                                                _controller?.reload();
-                                              }
-                                            },
-                                          ),
-                                  ),
-                                ),
-                              if (_active &&
-                                  _error == null &&
-                                  (_loading || _hostLoading) &&
-                                  (!_webPermission || _permission != null))
-                                MiniAppLaunchSurface(
-                                  app: _details.app,
-                                  stage: _hostStage,
-                                  detail: _hostDetail,
-                                  progress: _hostProgress,
-                                  failed: _hostFailed,
-                                  onRetry: _retryHost,
-                                  onUseWebEngine:
-                                      _engine == MiniAppEngine.lightweight
-                                      ? () => _restartEngine(MiniAppEngine.web)
-                                      : null,
-                                ),
-                              if (_active && _permission != null)
-                                MiniAppPermissionSurface(
-                                  app: _details.app,
-                                  request: _permission!,
-                                  busy: _permissionBusy,
-                                  onAnswer: _answerPermission,
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (_fullscreen)
-                        Positioned.fill(
-                          child: MiniAppFullscreenDock(
-                            samplingEnabled:
-                                !_covered &&
-                                _nativeOverlays == 0 &&
-                                !_pointerActive &&
-                                widget.visible,
-                            captureBackdrop: _canSampleSurface
-                                ? _captureDockBackdrop
-                                : null,
-                            onExit: _leaveFullscreen,
-                            onMenu: (anchor) => _menu(loggedIn, anchor),
-                            onRotate: PlatformUtils.isMobile ? _rotate : null,
-                            landscape: landscape,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+          body: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [topColor, bottomColor],
               ),
             ),
-            Positioned.fill(child: MiniAppModalFrame(blur: _modalBlur)),
-          ],
+            child: SafeArea(
+              // 全屏仍避让刘海/挖孔；系统栏隐藏后这些 inset 只保留物理遮挡。
+              top: _fullscreen,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: _trackSurfacePointers(
+                      Stack(
+                        key: _viewportKey,
+                        fit: StackFit.expand,
+                        children: [
+                          if (_active)
+                            TextureCaptureBoundary(
+                              key: _textureCaptureKey,
+                              child: IgnorePointer(
+                                ignoring: _covered || _permission != null,
+                                child: _webView ??= buildAppWebView(
+                                  key: ValueKey((_generation, viewEpoch)),
+                                  // 内容区从按下开始直接接收触摸，不让外层返回/弹层手势
+                                  // 将原生事件拖到抬手才派发；覆盖在上方的按钮仍独立命中。
+                                  gestureRecognizers: {
+                                    Factory<OneSequenceGestureRecognizer>(
+                                      EagerGestureRecognizer.new,
+                                    ),
+                                  },
+                                  tab: _tab,
+                                  initialSettings: WebViewSettings.visible
+                                    ..userAgent =
+                                        MiniAppWindowSession
+                                            .current
+                                            ?.userAgent ??
+                                        WebViewSettings.visible.userAgent
+                                    ..useShouldInterceptRequest =
+                                        _engine == MiniAppEngine.lightweight &&
+                                        (Platform.isAndroid ||
+                                            Platform.isWindows)
+                                    ..javaScriptBridgeForMainFrameOnly = true
+                                    ..javaScriptHandlersForMainFrameOnly = true
+                                    ..automaticInsets = false
+                                    ..disallowOverScroll = true
+                                    ..iframeAllowFullscreen = true,
+                                  initialUserScripts: _userScripts,
+                                  shouldInterceptRequest: (_, request) async {
+                                    if (!mounted ||
+                                        viewEpoch != _viewEpoch ||
+                                        !AuthSession().isValid(_generation) ||
+                                        _engine != MiniAppEngine.lightweight ||
+                                        _lightweightHtml == null ||
+                                        !MiniAppLightweightHost.intercepts(
+                                          entry: _entry!,
+                                          request: Uri.parse(
+                                            request.url.toString(),
+                                          ),
+                                          method: request.method,
+                                          mainFrame: request.isForMainFrame,
+                                          headers: request.headers,
+                                        )) {
+                                      return null;
+                                    }
+                                    return WebResourceResponse(
+                                      data: Uint8List.fromList(
+                                        utf8.encode(_lightweightHtml!),
+                                      ),
+                                      contentType: 'text/html',
+                                      contentEncoding: 'utf-8',
+                                      statusCode: 200,
+                                      reasonPhrase: 'OK',
+                                      headers: {
+                                        'Cache-Control': 'no-store',
+                                        'X-Content-Type-Options': 'nosniff',
+                                      },
+                                    );
+                                  },
+                                  onWebViewCreated: (controller) async {
+                                    if (!mounted || viewEpoch != _viewEpoch) {
+                                      return;
+                                    }
+                                    _controller = controller;
+                                    _registerHostHandlers(
+                                      controller,
+                                      viewEpoch,
+                                    );
+                                    _bindMediaLifecycle(controller);
+                                    _traceWindowsLaunch('webview-created');
+                                    if (_tab case final tab?) {
+                                      if (tab.initialLoadRequested) {
+                                        if (_engine ==
+                                            MiniAppEngine.lightweight) {
+                                          _armBootTimeout(viewEpoch);
+                                        }
+                                        _syncVisibility();
+                                        await _startPolling();
+                                        return;
+                                      }
+                                    }
+                                    _createdMs =
+                                        _launchClock.elapsedMilliseconds;
+                                    try {
+                                      if (!mounted ||
+                                          viewEpoch != _viewEpoch ||
+                                          !AuthSession().isValid(_generation)) {
+                                        return;
+                                      }
+                                      if (MiniAppWindowSession.current
+                                          case final session?) {
+                                        await session.prime();
+                                      } else {
+                                        await WebViewCookiePriming.instance
+                                            .prime(_entry.toString());
+                                      }
+                                      if (!mounted ||
+                                          viewEpoch != _viewEpoch ||
+                                          !AuthSession().isValid(_generation)) {
+                                        return;
+                                      }
+                                      _cookiesReadyMs =
+                                          _launchClock.elapsedMilliseconds;
+                                      await _loadEntry(controller, viewEpoch);
+                                      if (_tab != null) {
+                                        _tab!.initialLoadRequested = true;
+                                      }
+                                      if (!widget.visible) {
+                                        _syncVisibility();
+                                      }
+                                    } catch (e) {
+                                      if (mounted && viewEpoch == _viewEpoch) {
+                                        _bootTimer?.cancel();
+                                        _reportNativeFailure(
+                                          'document_load',
+                                          e,
+                                        );
+                                        setState(() => _error = e);
+                                      }
+                                    }
+                                  },
+                                  onReceivedServerTrustAuthRequest: (_, challenge) async {
+                                    final session =
+                                        MiniAppWindowSession.current;
+                                    if (session == null) {
+                                      return WebViewSettings.handleServerTrustAuthRequest(
+                                        challenge,
+                                      );
+                                    }
+                                    final der = challenge.certificate;
+                                    if (der == null) return null;
+                                    final valid = await session.request(
+                                      'verifyCertificate',
+                                      {'der': der, 'host': challenge.host},
+                                    );
+                                    return valid == true
+                                        ? ServerTrustAuthResponse.proceed
+                                        : null;
+                                  },
+                                  onScrollChanged: (_, x, y) {
+                                    _pointerActive = true;
+                                    _syncSurfaceSampling();
+                                    _resumeSurfaceSampling();
+                                  },
+                                  onLoadStart: (_, _) {
+                                    if (mounted && viewEpoch == _viewEpoch) {
+                                      _traceWindowsLaunch('document-start');
+                                      _documentEpoch++;
+                                      _frameHostError = null;
+                                      _resetHostEvents();
+                                      _invalidatePermissionAnswer();
+                                      _reportedStart = null;
+                                      setState(() {
+                                        _loading = true;
+                                        _compatible = false;
+                                        _soundKnown = false;
+                                        _soundBusy = false;
+                                        _soundProbes = 0;
+                                        _hostLoading = false;
+                                        _hostReady = false;
+                                        _hostFailed = false;
+                                        _hostStage = '';
+                                        _hostDetail = '';
+                                        _hostProgress = null;
+                                        _permission = null;
+                                        _permissionBusy = false;
+                                        _webPermission = false;
+                                        _webOnlyPermission = null;
+                                      });
+                                      unawaited(_startPolling());
+                                    }
+                                  },
+                                  onLoadStop: (controller, url) async {
+                                    if (!mounted || viewEpoch != _viewEpoch) {
+                                      return;
+                                    }
+                                    _traceWindowsLaunch('document-stop');
+                                    final epoch = _documentEpoch;
+                                    final uri = url == null
+                                        ? null
+                                        : MiniAppUrl.parse(
+                                            url.toString(),
+                                            AppConstants.baseUrl,
+                                          );
+                                    if (uri == null ||
+                                        MiniAppUrl.appId(uri) !=
+                                            _details.app.id) {
+                                      return;
+                                    }
+                                    await controller.injectCSSCode(
+                                      source: MiniAppHostAdapter.css,
+                                    );
+                                    if (!mounted || epoch != _documentEpoch) {
+                                      return;
+                                    }
+                                    _syncMediaState(refreshHost: true);
+                                    await _startPolling();
+                                    if (mounted && epoch == _documentEpoch) {
+                                      setState(() => _loading = false);
+                                    }
+                                  },
+                                  onReceivedHttpError:
+                                      _engine == MiniAppEngine.lightweight
+                                      ? _onHostHttpError
+                                      : null,
+                                  onReceivedError: (_, request, error) {
+                                    if (mounted &&
+                                        viewEpoch == _viewEpoch &&
+                                        request.isForMainFrame == true) {
+                                      _bootTimer?.cancel();
+                                      _reportNativeFailure(
+                                        'document_load',
+                                        error,
+                                      );
+                                      setState(
+                                        () => _error = StateError(
+                                          error.description,
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  onProcessTerminated: (_) {
+                                    _traceWindowsLaunch('renderer-gone');
+                                    if (viewEpoch == _viewEpoch) _revoked();
+                                  },
+                                  onEnterFullscreen: (_) {
+                                    if (!mounted ||
+                                        viewEpoch != _viewEpoch ||
+                                        !widget.visible) {
+                                      return;
+                                    }
+                                    _updateDisplay(
+                                      () => _platformFullscreen = true,
+                                    );
+                                  },
+                                  onExitFullscreen: (_) {
+                                    if (!mounted || viewEpoch != _viewEpoch) {
+                                      return;
+                                    }
+                                    _updateDisplay(() {
+                                      _platformFullscreen = false;
+                                      _documentFullscreen = false;
+                                    });
+                                    // 平台退出网页全屏会还原原生系统栏和方向。
+                                    // 用户仍处于客户端全屏时，重新应用当前选择。
+                                    if (_fullscreen) _applySystemUi(true);
+                                    if (_orientationMode
+                                        case final orientation?) {
+                                      unawaited(_orientation(orientation));
+                                    }
+                                  },
+                                  // 保留平台提供有效 URL 的用户点击回调。
+                                  // 官方异步 window.open 由主宿主适配接管，
+                                  // 不依赖 Android 弹窗回调的 URL/手势信息。
+                                  onCreateWindow: (_, request) async {
+                                    if (mounted &&
+                                        viewEpoch == _viewEpoch &&
+                                        request.hasGesture != false &&
+                                        request.request.url != null) {
+                                      unawaited(
+                                        _openLink(
+                                          request.request.url.toString(),
+                                        ),
+                                      );
+                                    }
+                                    return false;
+                                  },
+                                  shouldOverrideUrlLoading: (_, action) async {
+                                    if (!mounted || viewEpoch != _viewEpoch) {
+                                      return NavigationActionPolicy.cancel;
+                                    }
+                                    // WPE 的 navigation action 只提供 target 名称，
+                                    // 无法区分无名 iframe 与主页面。Linux 在响应
+                                    // 阶段检查主页面跳转，避免把官方 frame-host 外开。
+                                    return _navigationPolicy(
+                                      action.request.url,
+                                      isForMainFrame:
+                                          !Platform.isLinux &&
+                                          action.isForMainFrame,
+                                    );
+                                  },
+                                  onNavigationResponse: Platform.isLinux
+                                      ? (_, response) async {
+                                          if (!mounted ||
+                                              viewEpoch != _viewEpoch) {
+                                            return NavigationResponseAction
+                                                .cancel;
+                                          }
+                                          return _navigationPolicy(
+                                                    response.response.url,
+                                                    isForMainFrame:
+                                                        response
+                                                            .isForMainFrame ==
+                                                        true,
+                                                  ) ==
+                                                  NavigationActionPolicy.allow
+                                              ? NavigationResponseAction.allow
+                                              : NavigationResponseAction.cancel;
+                                        }
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          if (_minimizePreview != null)
+                            Positioned.fill(
+                              child: Image.memory(
+                                _minimizePreview!,
+                                fit: BoxFit.fill,
+                                gaplessPlayback: true,
+                                excludeFromSemantics: true,
+                              ),
+                            ),
+                          if (_error != null)
+                            Positioned.fill(
+                              child: ColoredBox(
+                                color: FluxTheme.of(context)
+                                    .colorScheme
+                                    .surface,
+                                child:
+                                    _engine == MiniAppEngine.lightweight &&
+                                        AuthSession().isValid(_generation)
+                                    ? MiniAppLaunchSurface(
+                                        app: _details.app,
+                                        failed: true,
+                                        detail: _bootErrorDetail(),
+                                        onRetry: () => _restartEngine(_engine),
+                                        onUseWebEngine: () =>
+                                            _restartEngine(MiniAppEngine.web),
+                                      )
+                                    : ErrorView(
+                                        error: _error!,
+                                        onRetry: () {
+                                          if (!AuthSession().isValid(
+                                            _generation,
+                                          )) {
+                                            if (widget.onMinimize != null) {
+                                              widget.onMinimize!();
+                                            } else {
+                                              Navigator.pop(context);
+                                            }
+                                          } else if (!_active) {
+                                            _activate();
+                                          } else {
+                                            setState(() => _error = null);
+                                            _controller?.reload();
+                                          }
+                                        },
+                                      ),
+                              ),
+                            ),
+                          if (_active &&
+                              _error == null &&
+                              (_loading || _hostLoading) &&
+                              (!_webPermission || _permission != null))
+                            MiniAppLaunchSurface(
+                              app: _details.app,
+                              stage: _hostStage,
+                              detail: _hostDetail,
+                              progress: _hostProgress,
+                              failed: _hostFailed,
+                              onRetry: _retryHost,
+                              onUseWebEngine:
+                                  _engine == MiniAppEngine.lightweight
+                                  ? () => _restartEngine(MiniAppEngine.web)
+                                  : null,
+                            ),
+                          if (_active && _permission != null)
+                            MiniAppPermissionSurface(
+                              app: _details.app,
+                              request: _permission!,
+                              busy: _permissionBusy,
+                              onAnswer: _answerPermission,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_fullscreen)
+                    Positioned.fill(
+                      child: MiniAppFullscreenDock(
+                        samplingEnabled: _surfaceVisible,
+                        captureBackdrop: _captureDockBackdrop,
+                        textureBackdrop: WebView.usesTexture,
+                        revision: _controller?.getFrameRevision,
+                        onExit: _leaveFullscreen,
+                        onMenu: (anchor) => _menu(loggedIn, anchor),
+                        onRotate: PlatformUtils.isMobile ? _rotate : null,
+                        landscape: landscape,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
 
   /// 只有网页交互需要等待滚动空闲；原生圆弧自己管理按住/吸附期间停采，
-  /// 点击展开不能再被页面级的 500ms 等待挡住第一张玻璃背景。
+  /// 点击展开不能再被页面级的 500ms 等待挡住首次背景采样。
   Widget _trackSurfacePointers(Widget child) => Listener(
     onPointerDown: (event) {
       _surfacePointers.add(event.pointer);
@@ -2689,73 +2588,5 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       setState(() => _pointerActive = false);
       _syncSurfaceSampling();
     });
-  }
-
-  Future<ui.Image?> _composeModalFrame(ui.Image webImage) async {
-    // 只在弹层期间合成一张完整底图。平台视图与顶栏不再跨两个合成层取模糊。
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return null;
-    final page = _pageKey.currentContext?.findRenderObject();
-    final viewport = _viewportKey.currentContext?.findRenderObject();
-    if (page is! RenderBox ||
-        viewport is! RenderBox ||
-        !page.hasSize ||
-        !viewport.hasSize) {
-      return null;
-    }
-    final pageSize = page.size;
-    final origin = page.localToGlobal(Offset.zero);
-    final content =
-        (viewport.localToGlobal(Offset.zero) - origin) & viewport.size;
-    final scale = 360 / pageSize.width;
-    ui.Image? toolbar;
-    final bar = _toolbarKey.currentContext?.findRenderObject();
-    if (!_fullscreen) {
-      if (bar is! RenderRepaintBoundary || bar.debugNeedsPaint) return null;
-      toolbar = await bar.toImage(pixelRatio: scale);
-    }
-    if (!mounted || page.size != pageSize) {
-      toolbar?.dispose();
-      return null;
-    }
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder)..scale(scale);
-    final fallback = Theme.of(context).colorScheme.surface;
-    canvas.drawColor(_surfaceTheme.bottom ?? fallback, BlendMode.src);
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, pageSize.width, content.top),
-      Paint()..color = _surfaceTheme.top ?? fallback,
-    );
-    if (toolbar != null && bar is RenderBox) {
-      canvas.drawImageRect(
-        toolbar,
-        Rect.fromLTWH(
-          0,
-          0,
-          toolbar.width.toDouble(),
-          toolbar.height.toDouble(),
-        ),
-        (bar.localToGlobal(Offset.zero) - origin) & bar.size,
-        Paint()..filterQuality = FilterQuality.low,
-      );
-    }
-    canvas.drawImageRect(
-      webImage,
-      Rect.fromLTWH(
-        0,
-        0,
-        webImage.width.toDouble(),
-        webImage.height.toDouble(),
-      ),
-      content,
-      Paint()..filterQuality = FilterQuality.low,
-    );
-    final picture = recorder.endRecording();
-    try {
-      return await picture.toImage(360, (pageSize.height * scale).ceil());
-    } finally {
-      picture.dispose();
-      toolbar?.dispose();
-    }
   }
 }

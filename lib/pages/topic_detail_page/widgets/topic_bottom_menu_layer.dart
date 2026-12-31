@@ -2,8 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -18,7 +18,7 @@ import 'topic_filter_controls.dart';
 ///
 /// 与快捷回复会话同源：[activeNotifier] 反映展开意图（用于锁住底栏、淡出
 /// 悬浮按钮与拦截返回键），[presentedNotifier] 覆盖完整展开/收起动画周期
-/// （用于隐藏底层按钮，避免半透明玻璃下露出重影）。
+/// （用于隐藏底层按钮，避免半透明面板下露出重影）。
 class TopicBottomMenuSession {
   final ValueNotifier<bool> activeNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<bool> presentedNotifier = ValueNotifier<bool>(false);
@@ -252,7 +252,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final floating = TopicBottomBarMetrics.isFloating(context);
 
     final layer = AnimatedBuilder(
@@ -274,7 +274,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                 onTap: widget.session.close,
                 child: ColoredBox(
                   key: const ValueKey('bottom_menu_scrim'),
-                  color: Colors.black.withValues(alpha: scrim),
+                  color: FluxSwatches.black.withValues(alpha: scrim),
                 ),
               ),
             ),
@@ -308,7 +308,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
 
   Widget _buildMorphingPanel({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required double t,
     required double contentOpacity,
     required bool floating,
@@ -352,13 +352,12 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                     topRadius: panelRadius,
                     bottomRadius: floating ? panelRadius : 0,
                   ),
-                  child: GlassSurface(
-                    recipe: GlassRecipe.menu,
+                  child: FluxBlurSurface.shaped(
+                    recipe: FluxBlurRecipe.menu,
                     shape: panelShape,
-                    drawOpticalBorder: settled,
-                    drawFallbackBorder: settled,
-                    child: Material(
-                      type: MaterialType.transparency,
+                    drawBorder: settled,
+                    child: FluxSurface(
+                      kind: FluxSurfaceKind.clear,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -392,7 +391,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
     );
   }
 
-  Widget _buildTileGrid(BuildContext context, ThemeData theme) {
+  Widget _buildTileGrid(BuildContext context, FluxThemeData theme) {
     final l10n = context.l10n;
     final data = widget.data;
     final filter = data.filter;
@@ -404,7 +403,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
           filter.usernameFilter!.isNotEmpty)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_author'),
-          icon: Symbols.person_search_rounded,
+          icon: AppIcons.searchUser,
           label: l10n.topicDetail_userOnly(filter.usernameFilter!),
           checked: true,
           isToggle: true,
@@ -414,7 +413,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       else
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_author'),
-          icon: Symbols.person_rounded,
+          icon: AppIcons.profile,
           label: l10n.topicDetail_authorOnly,
           checked: filter.isAuthorOnlyMode,
           isToggle: true,
@@ -425,7 +424,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
         ),
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_top_level'),
-        icon: Symbols.account_tree_rounded,
+        icon: AppIcons.topLevelOnly,
         label: l10n.topicDetail_topLevelOnly,
         checked: filter.isTopLevelMode,
         isToggle: true,
@@ -436,7 +435,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       ),
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_nested'),
-        icon: Symbols.forum_rounded,
+        icon: AppIcons.nestedView,
         label: l10n.nested_title,
         checked: filter.isNestedMode,
         isToggle: true,
@@ -446,7 +445,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       if (filter.isPostVoting)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_activity'),
-          icon: Symbols.history_rounded,
+          icon: AppIcons.history,
           label: l10n.topicDetail_sortByActivity,
           checked: filter.isActivityMode,
           isToggle: true,
@@ -458,7 +457,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       if (filter.hasSummary)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_hot'),
-          icon: Symbols.local_fire_department_rounded,
+          icon: AppIcons.hot,
           label: l10n.topicDetail_hotOnly,
           checked: filter.isSummaryMode,
           isToggle: true,
@@ -474,7 +473,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
     final actionTiles = <_MenuTileSpec>[
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_read_later'),
-        icon: Symbols.book_ribbon_rounded,
+        icon: AppIcons.readLater,
         label: l10n.readLater_title,
         checked: data.isInReadLater,
         isToggle: true,
@@ -482,21 +481,21 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       ),
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_find'),
-        icon: Symbols.search_rounded,
+        icon: AppIcons.magnifier,
         label: l10n.topicDetail_searchTopic,
         onTap: () => _runAction(data.onOpenFind),
       ),
       if (data.isPrivateMessage && data.onShowMembers != null)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_members'),
-          icon: Symbols.group_rounded,
+          icon: AppIcons.people,
           label: l10n.pm_conversationMembers,
           onTap: () => _runAction(data.onShowMembers!),
         )
       else if (!data.isPrivateMessage)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_share'),
-          icon: Symbols.link_rounded,
+          icon: AppIcons.link,
           label: l10n.topicDetail_shareLink,
           onTap: () => _runAction(data.onShareTopic),
         ),
@@ -512,7 +511,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       else
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_browser'),
-          icon: Symbols.language_rounded,
+          icon: AppIcons.network,
           label: l10n.topicDetail_openInBrowser,
           onTap: () => _runAction(data.onOpenInBrowser),
         ),
@@ -540,7 +539,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
 
   Widget _buildTileRow(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     List<_MenuTileSpec> tiles,
   ) {
     return Row(
@@ -562,7 +561,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
 
   Widget _buildFooterRow({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required double t,
     required double contentOpacity,
     required bool floating,
@@ -592,25 +591,25 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                             key: const ValueKey(
                               'bottom_menu_footer_reader_mode',
                             ),
-                            icon: Symbols.menu_book_rounded,
+                            icon: AppIcons.readerMode,
                             label: l10n.topicDetail_readerMode,
                             onTap: () => _runAction(data.onOpenReaderMode!),
                           ),
                         ),
                         const SizedBox(width: 2),
-                        IconButton(
+                        FluxIconButton(
                           key: const ValueKey('bottom_menu_footer_reading'),
                           onPressed: () =>
                               _runAction(data.onOpenReadingSettings),
-                          visualDensity: VisualDensity.compact,
-                          tooltip: l10n.settings_reading,
-                          icon: const Icon(Symbols.tune_rounded, size: 20),
+                          density: FluxDensity.compact,
+                          label: l10n.settings_reading,
+                          icon: AppIcon(AppIcons.readingSettings, size: 20),
                         ),
                       ] else
                         Flexible(
                           child: _FooterActionButton(
                             key: const ValueKey('bottom_menu_footer_reading'),
-                            icon: Symbols.auto_stories_rounded,
+                            icon: AppIcons.readingSettings,
                             label: l10n.settings_reading,
                             onTap: () => _runAction(data.onOpenReadingSettings),
                           ),
@@ -622,7 +621,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                             key: const ValueKey(
                               'bottom_menu_footer_cancel_filter',
                             ),
-                            icon: Symbols.filter_list_off_rounded,
+                            icon: AppIcons.filterOff,
                             label: l10n.common_cancel,
                             enabled: !filter.isLoading,
                             onTap: filter.onCancelFilter,
@@ -630,12 +629,12 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                         ),
                       ] else if (data.isLoggedIn) ...[
                         const SizedBox(width: 2),
-                        IconButton(
+                        FluxIconButton(
                           key: const ValueKey('bottom_menu_footer_browser'),
                           onPressed: () => _runAction(data.onOpenInBrowser),
-                          visualDensity: VisualDensity.compact,
-                          tooltip: l10n.topicDetail_openInBrowser,
-                          icon: const Icon(Symbols.language_rounded, size: 20),
+                          density: FluxDensity.compact,
+                          label: l10n.topicDetail_openInBrowser,
+                          icon: AppIcon(AppIcons.network, size: 20),
                         ),
                       ],
                     ],
@@ -643,7 +642,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                 ),
               ),
               if (data.showBookmark)
-                IconButton(
+                FluxIconButton(
                   key: const ValueKey('bottom_menu_footer_bookmark'),
                   onPressed: () {
                     if (data.bookmarked) {
@@ -652,21 +651,21 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                       data.onBookmark();
                     }
                   },
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Symbols.bookmark_rounded,
+                  density: FluxDensity.compact,
+                  icon: AppIcon(
+                    AppIcons.bookmark,
                     fill: data.bookmarked ? 1 : 0,
                     color: data.bookmarked ? context.emphasis.selected : null,
                   ),
-                  tooltip: data.bookmarked
+                  label: data.bookmarked
                       ? l10n.topicDetail_editBookmark
                       : l10n.common_addBookmark,
                 ),
-              IconButton(
+              FluxIconButton(
                 key: const ValueKey('bottom_menu_footer_close'),
                 onPressed: widget.session.close,
-                visualDensity: VisualDensity.compact,
-                tooltip: l10n.common_close,
+                density: FluxDensity.compact,
+                label: l10n.common_close,
                 icon: _RotatingCloseIcon(
                   progress: t,
                   restIcon: restIcon,
@@ -697,7 +696,7 @@ class _MenuTileSpec {
   });
 
   final Key? key;
-  final IconData icon;
+  final Object icon;
   final String label;
   final String? detail;
   final bool checked;
@@ -720,7 +719,7 @@ class _BottomMenuTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final enabled = spec.enabled && spec.onTap != null;
     final shape = RoundedSuperellipseBorder(
@@ -740,7 +739,7 @@ class _BottomMenuTile extends StatelessWidget {
       label: spec.detail != null ? '${spec.label} ${spec.detail}' : spec.label,
       child: Opacity(
         opacity: enabled ? 1.0 : 0.45,
-        child: M3eElasticPress(
+        child: FluxElasticPress(
           enabled: enabled,
           selectionFeedback: spec.isToggle,
           child: AnimatedContainer(
@@ -748,15 +747,15 @@ class _BottomMenuTile extends StatelessWidget {
             curve: Curves.easeOut,
             height: height,
             decoration: ShapeDecoration(color: background, shape: shape),
-            child: InkWell(
-              customBorder: shape,
+            child: FluxPressable(
+              shape: shape,
               onTap: enabled ? spec.onTap : null,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
+                    AppIcon(
                       spec.icon,
                       size: 22,
                       fill: spec.checked ? 1 : 0,
@@ -804,14 +803,14 @@ class _FooterActionButton extends StatelessWidget {
     this.enabled = true,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback? onTap;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final shape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(12),
     );
@@ -820,15 +819,15 @@ class _FooterActionButton extends StatelessWidget {
 
     return Opacity(
       opacity: active ? 1.0 : 0.45,
-      child: InkWell(
-        customBorder: shape,
+      child: FluxPressable(
+        shape: shape,
         onTap: active ? onTap : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 18, color: color),
+              AppIcon(icon, size: 18, color: color),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
@@ -854,7 +853,7 @@ class _RotatingCloseIcon extends StatelessWidget {
   });
 
   final double progress;
-  final IconData restIcon;
+  final AppIconSpec restIcon;
   final Color? restColor;
 
   @override
@@ -867,14 +866,14 @@ class _RotatingCloseIcon extends StatelessWidget {
           opacity: 1 - p,
           child: Transform.rotate(
             angle: (math.pi / 2) * p,
-            child: Icon(restIcon, color: restColor),
+            child: AppIcon(restIcon, color: restColor),
           ),
         ),
         Opacity(
           opacity: p,
           child: Transform.rotate(
             angle: -(math.pi / 2) * (1 - p),
-            child: const Icon(Symbols.close_rounded),
+            child: AppIcon(AppIcons.close),
           ),
         ),
       ],

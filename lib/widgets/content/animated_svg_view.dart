@@ -15,12 +15,13 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:full_svg_flutter/full_svg_flutter.dart';
 import 'package:full_svg_flutter/src/animation/animated_svg_painter.dart';
 import 'package:full_svg_flutter/src/animation/smil/smil_animation.dart';
 import 'package:full_svg_flutter/src/animation/svg_dom.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
@@ -183,8 +184,7 @@ class AnimatedSvgView extends StatefulWidget {
   /// 根 `<svg>` 标签几何:供管线记入尺寸备忘,
   /// 让占位在加载前就能预留精确高度。
   static ({double aspect, double? naturalW, double? naturalH, bool stretch})
-  rootGeometryOf(String svgSource) =>
-      _AnimatedSvgViewState._rootGeometryOf(svgSource);
+  rootGeometryOf(String svgSource) => SvgUtils.rootGeometryOf(svgSource);
 
   @visibleForTesting
   static void debugClearFirstFrameCache() => _SvgFirstFrameCache.clear();
@@ -1105,7 +1105,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
   void _initSource() {
     final src = widget.svgSource;
     _cacheKey = Object.hash(src.length, src.hashCode);
-    final geo = _rootGeometryOf(src);
+    final geo = SvgUtils.rootGeometryOf(src);
     _aspect = geo.aspect;
     _naturalWidth =
         geo.naturalW ??
@@ -2874,9 +2874,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
   void _showInlineMenu(BuildContext context, {Offset? pointer}) {
     if (!_hasAnimations) return;
     final playing = _isPlaying || _pendingPlay;
-    final icon = playing
-        ? Symbols.pause_circle_rounded
-        : Symbols.play_circle_rounded;
+    final icon = playing ? AppIcons.pauseCircle : AppIcons.playCircle;
     final label = playing
         ? S.current.image_pauseAnimation
         : S.current.image_playAnimation;
@@ -2885,18 +2883,18 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
       if (overlay is RenderBox && overlay.hasSize) {
         final anchor = overlay.globalToLocal(pointer);
-        showSwipeDismissibleMenu<bool>(
+        showFluxMenu<bool>(
           context: context,
           position: RelativeRect.fromRect(
             anchor & Size.zero,
             Offset.zero & overlay.size,
           ),
           items: [
-            PopupMenuItem<bool>(
+            FluxMenuItem<bool>(
               value: true,
               child: Row(
                 children: [
-                  Icon(icon, size: 20),
+                  AppIcon(icon, size: 20),
                   const SizedBox(width: 12),
                   Text(label),
                 ],
@@ -2916,8 +2914,8 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       builder: (ctx) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ListTile(
-            leading: Icon(icon),
+          FluxListRow(
+            leading: AppIcon(icon),
             title: Text(label),
             onTap: () {
               Navigator.pop(ctx);
@@ -2966,7 +2964,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     Widget body;
 
@@ -3169,51 +3167,6 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         }
       },
       child: framed,
-    );
-  }
-
-  // ---- 根标签几何提取(只看根 <svg> 的属性,内层 viewBox 不参与) ----
-
-  static final RegExp _rootSvgTagRe = RegExp(r'<svg\b[^>]*>');
-  static final RegExp _attrViewBoxRe = RegExp(
-    r'viewBox\s*=\s*"[\d.eE+-]+[\s,]+[\d.eE+-]+[\s,]+([\d.eE+-]+)[\s,]+([\d.eE+-]+)"',
-  );
-  static final RegExp _attrWidthRe = RegExp(
-    r'\swidth\s*=\s*"([\d.]+)(?:px)?\s*"',
-  );
-  static final RegExp _attrHeightRe = RegExp(
-    r'\sheight\s*=\s*"([\d.]+)(?:px)?\s*"',
-  );
-  static final RegExp _parNoneRe = RegExp(
-    r'preserveAspectRatio\s*=\s*"\s*none\s*"',
-  );
-
-  static ({double aspect, double? naturalW, double? naturalH, bool stretch})
-  _rootGeometryOf(String src) {
-    final tag = _rootSvgTagRe.firstMatch(src)?.group(0);
-    if (tag == null) {
-      return (aspect: 16 / 9, naturalW: null, naturalH: null, stretch: false);
-    }
-
-    final w = double.tryParse(_attrWidthRe.firstMatch(tag)?.group(1) ?? '');
-    final h = double.tryParse(_attrHeightRe.firstMatch(tag)?.group(1) ?? '');
-    final naturalW = (w != null && w > 0) ? w : null;
-    final naturalH = (h != null && h > 0) ? h : null;
-
-    double aspect = 16 / 9;
-    final vb = _attrViewBoxRe.firstMatch(tag);
-    if (vb != null) {
-      final vw = double.tryParse(vb.group(1)!);
-      final vh = double.tryParse(vb.group(2)!);
-      if (vw != null && vh != null && vw > 0 && vh > 0) aspect = vw / vh;
-    } else if (naturalW != null && naturalH != null) {
-      aspect = naturalW / naturalH;
-    }
-    return (
-      aspect: aspect,
-      naturalW: naturalW,
-      naturalH: naturalH,
-      stretch: _parNoneRe.hasMatch(tag),
     );
   }
 }

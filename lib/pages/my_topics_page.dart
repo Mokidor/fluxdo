@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/search_filter.dart';
@@ -21,7 +22,6 @@ import '../widgets/common/error_view.dart';
 import '../l10n/s.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import 'topic_detail_page/topic_detail_page.dart';
-import '../theme/app_colors.dart';
 
 /// 我的话题页面
 class MyTopicsPage extends ConsumerStatefulWidget {
@@ -111,6 +111,12 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
     final searchState = ref.watch(
       userContentSearchProvider(SearchInType.created),
     );
+    final selectedTopicId = ref.watch(
+      selectedMyTopicsPaneProvider.select((s) => s.topicId),
+    );
+    final enableLongPress = ref.watch(
+      preferencesProvider.select((p) => p.longPressPreview),
+    );
     // 话题卡自定义样式:改设置触发 rebuild(自绘排版直读全局快照)
     ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
     _canShowBothPanes = MasterDetailLayout.canShowBothPanesFor(context);
@@ -125,34 +131,39 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
               .exitSearchMode();
         }
       },
-      child: Scaffold(
+      child: FluxScaffold(
         appBar: SearchableAppBar(
           title: context.l10n.myTopics_title,
           isSearchMode: searchState.isSearchMode,
+          scrollResults: searchState.results.isNotEmpty,
           onSearchPressed: () => ref
               .read(userContentSearchProvider(SearchInType.created).notifier)
               .enterSearchMode(),
           onCloseSearch: () => ref
               .read(userContentSearchProvider(SearchInType.created).notifier)
               .exitSearchMode(),
-          onSearch: (query) => ref
-              .read(userContentSearchProvider(SearchInType.created).notifier)
-              .search(query),
-          showFilterButton: searchState.isSearchMode,
+          onSearch: _searchNotifier.search,
+          onSearchChanged: _searchNotifier.updateQuery,
           filterActive: searchState.filter.isNotEmpty,
           onFilterPressed: () =>
               showSearchFilterPanel(context, ref, SearchInType.created),
           searchHint: context.l10n.myTopics_searchHint,
         ),
-        body: Stack(
+        scrollBody: (topInset) => Stack(
           children: [
             // 使用 Offstage 保持列表存在但在搜索模式下隐藏，保留滚动位置
             Offstage(
               offstage: searchState.isSearchMode,
-              child: _buildTopicList(myTopicsAsync),
+              child: _buildTopicList(
+                myTopicsAsync,
+                topInset: topInset,
+                selectedTopicId: selectedTopicId,
+                enableLongPress: enableLongPress,
+              ),
             ),
             if (searchState.isSearchMode)
               UserContentSearchView(
+                topInset: topInset,
                 inType: SearchInType.created,
                 emptySearchHint: context.l10n.myTopics_emptySearchHint,
               ),
@@ -167,30 +178,24 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
     );
   }
 
-  Widget _buildTopicList(AsyncValue<List<Topic>> myTopicsAsync) {
-    final selectedTopicId = ref.watch(
-      selectedMyTopicsPaneProvider.select((s) => s.topicId),
-    );
+  Widget _buildTopicList(
+    AsyncValue<List<Topic>> myTopicsAsync, {
+    required double topInset,
+    required int? selectedTopicId,
+    required bool enableLongPress,
+  }) {
+    final listPadding = EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12);
     return DesktopRefreshIndicator(
       onRefresh: _onRefresh,
+      edgeOffset: topInset,
       child: myTopicsAsync.when(
         data: (topics) {
           if (topics.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Symbols.article_rounded,
-                    size: 64,
-                    color: context.appColors.grey,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    context.l10n.myTopics_empty,
-                    style: TextStyle(color: context.appColors.grey),
-                  ),
-                ],
+            return Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.article),
+                title: context.l10n.myTopics_empty,
               ),
             );
           }
@@ -198,38 +203,41 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
           return TopicCardPrewarmScope(
             topics: topics,
             child: ListView.builder(
-            controller: _scrollController,
-            padding: const EdgeInsets.all(12),
-            itemCount: topics.length + 1,
-            itemBuilder: (context, index) {
-              if (index == topics.length) {
-                final notifier = ref.watch(myTopicsProvider.notifier);
-                return PagedListFooter(
-                  hasMore: notifier.hasMore,
-                  isLoadingMore: notifier.isLoadingMore,
-                  isLoadMoreFailed: notifier.isLoadMoreFailed,
-                  onRetry: notifier.retryLoadMore,
-                );
-              }
+              controller: _scrollController,
+              padding: listPadding,
+              itemCount: topics.length + 1,
+              itemBuilder: (context, index) {
+                if (index == topics.length) {
+                  final notifier = ref.read(myTopicsProvider.notifier);
+                  return PagedListFooter(
+                    hasMore: notifier.hasMore,
+                    isLoadingMore: notifier.isLoadingMore,
+                    isLoadMoreFailed: notifier.isLoadMoreFailed,
+                    onRetry: notifier.retryLoadMore,
+                  );
+                }
 
-              final topic = topics[index];
-              final enableLongPress = ref
-                  .watch(preferencesProvider)
-                  .longPressPreview;
-              return buildTopicItem(
-                context: context,
-                topic: topic,
-                isSelected: _canShowBothPanes && topic.id == selectedTopicId,
-                onTap: () => _onItemTap(topic),
-                enableLongPress: enableLongPress,
-              );
-            },
+                final topic = topics[index];
+                return buildTopicItem(
+                  context: context,
+                  topic: topic,
+                  isSelected: _canShowBothPanes && topic.id == selectedTopicId,
+                  onTap: () => _onItemTap(topic),
+                  enableLongPress: enableLongPress,
+                );
+              },
             ),
           );
         },
-        loading: () => const TopicListSkeleton(),
-        error: (error, stack) =>
-            ErrorView(error: error, stackTrace: stack, onRetry: _onRefresh),
+        loading: () => TopicListSkeleton(padding: listPadding),
+        error: (error, stack) => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: ErrorView(
+            error: error,
+            stackTrace: stack,
+            onRetry: _onRefresh,
+          ),
+        ),
       ),
     );
   }

@@ -1,15 +1,17 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/mini_apps/home_mini_apps_layer.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 void main() {
-  for (final expressive in [true, false]) {
-    for (final bouncing in [true, false]) {
-      testWidgets('关闭途中接回刷新、取消、再深拉 ($expressive/$bouncing)', (tester) async {
+  for (final bouncing in [true, false]) {
+    testWidgets(
+      '关闭途中接回刷新、取消、再深拉 (bouncing=$bouncing)',
+      (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(390, 844);
         tester.view.padding = const FakeViewPadding(top: 52, bottom: 24);
@@ -19,7 +21,7 @@ void main() {
         addTearDown(tester.view.resetPadding);
         addTearDown(tester.view.resetViewPadding);
         final layer = GlobalKey<HomeMiniAppsLayerState>();
-        final refresh = GlobalKey<M3eRefreshIndicatorState>();
+        final refresh = GlobalKey<FluxRefreshIndicatorState>();
         final home = GlobalKey();
         final scroll = ScrollController();
         addTearDown(scroll.dispose);
@@ -28,13 +30,12 @@ void main() {
         var refreshes = 0;
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
-              theme: ThemeData(extensions: [M3eFlags(enabled: expressive)]),
+            child: AppWindow(
               home: HomeMiniAppsLayer(
                 key: layer,
-                gallery: ColoredBox(key: gallery, color: Colors.blue),
-                child: Scaffold(
-                  body: M3eRefreshIndicator(
+                gallery: ColoredBox(key: gallery, color: FluxSwatches.blue),
+                child: FluxScaffold(
+                  body: FluxRefreshIndicator(
                     key: refresh,
                     externalReveal: true,
                     revealOffset: () => layer.currentState!.offset,
@@ -165,7 +166,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(refreshes, 1);
         expect(tester.takeException(), isNull);
-      });
-    }
+      },
+    );
   }
 }

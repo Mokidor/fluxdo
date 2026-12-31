@@ -1,5 +1,6 @@
-import 'package:common_ui/common_ui.dart' show InteractionPageRoute, UiShapesContext;
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
@@ -10,7 +11,6 @@ import '../../services/cf_challenge_service.dart';
 import '../../services/network/exceptions/api_exception.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
-import 'app_bottom_sheet.dart';
 import '../../utils/error_utils.dart';
 
 /// 通用错误页面组件
@@ -42,7 +42,7 @@ class ErrorView extends StatelessWidget {
   final VoidCallback? onManualCfVerify;
 
   /// 自定义图标
-  final IconData? icon;
+  final Object? icon;
 
   /// 图标大小
   final double iconSize;
@@ -58,7 +58,7 @@ class ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final errorInfo = ErrorUtils.getErrorInfo(error);
     final isCfChallengeError = _isCfChallengeError(error);
 
@@ -70,8 +70,11 @@ class ErrorView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _ErrorIconBadge(icon: icon ?? errorInfo.icon),
-              const SizedBox(height: 24),
+              if (icon == null && errorInfo.isNetworkError)
+                AppStateIllustration.network(iconSize: iconSize)
+              else
+                AppStateIllustration(icon ?? errorInfo.icon, iconSize: iconSize),
+              const SizedBox(height: FluxSpacing.medium),
               Text(
                 title ?? errorInfo.title,
                 textAlign: TextAlign.center,
@@ -105,7 +108,7 @@ class ErrorView extends StatelessWidget {
 
   List<Widget> _buildActions(
     BuildContext context, {
-    required ThemeData theme,
+    required FluxThemeData theme,
     required ErrorInfo errorInfo,
     required bool isCfChallengeError,
   }) {
@@ -134,19 +137,19 @@ class ErrorView extends StatelessWidget {
     final helperActions = <Widget>[
       if (isCfChallengeError && onRetry != null)
         _HelperAction(
-          icon: Symbols.refresh_rounded,
+          icon: AppIcons.reload,
           label: context.l10n.common_retry,
           onPressed: onRetry!,
         ),
       if (errorInfo.isNetworkError)
         _HelperAction(
-          icon: Symbols.tune_rounded,
+          icon: AppIcons.tune,
           label: context.l10n.error_openNetworkSettings,
           onPressed: () => _openNetworkSettings(context),
         ),
       if (showDetails)
         _HelperAction(
-          icon: Symbols.info_rounded,
+          icon: AppIcons.about,
           label: context.l10n.common_viewDetails,
           onPressed: () => _showErrorDetails(context),
         ),
@@ -213,7 +216,7 @@ class ErrorView extends StatelessWidget {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => ErrorDetailsSheet(details: details),
     );
   }
@@ -230,18 +233,14 @@ class ErrorDetailsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       contentPadding: EdgeInsets.zero,
       showTitleDivider: true,
       titleWidget: Row(
         children: [
-          Icon(
-            Symbols.bug_report_rounded,
-            size: 20,
-            color: theme.colorScheme.error,
-          ),
+          AppIcon(AppIcons.debug, size: 20, color: theme.colorScheme.error),
           const SizedBox(width: 8),
           Text(
             context.l10n.common_errorDetails,
@@ -252,9 +251,9 @@ class ErrorDetailsSheet extends StatelessWidget {
         ],
       ),
       actions: [
-        IconButton(
-          icon: const Icon(Symbols.content_copy_rounded, size: 20),
-          tooltip: context.l10n.common_copy,
+        FluxIconButton(
+          icon: AppIcon(AppIcons.copy, size: 20),
+          label: context.l10n.common_copy,
           onPressed: () {
             Clipboard.setData(ClipboardData(text: details));
             ToastService.showSuccess(S.current.common_copiedToClipboard);
@@ -263,7 +262,7 @@ class ErrorDetailsSheet extends StatelessWidget {
       ],
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-        child: SelectableText(
+        child: FluxSelectableText(
           details,
           style: theme.textTheme.bodySmall?.copyWith(
             fontFamily: 'monospace',
@@ -292,7 +291,7 @@ class SliverErrorView extends StatelessWidget {
   final Object error;
   final StackTrace? stackTrace;
   final VoidCallback? onRetry;
-  final IconData? icon;
+  final Object? icon;
   final double iconSize;
   final String? title;
   final String? retryLabel;
@@ -344,7 +343,7 @@ class InlineErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final errorInfo = ErrorUtils.getErrorInfo(error);
     final padding = compact
         ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
@@ -364,7 +363,11 @@ class InlineErrorView extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(errorInfo.icon, size: iconSize, color: theme.colorScheme.error),
+          AppIcon(
+            errorInfo.icon,
+            size: iconSize,
+            color: theme.colorScheme.error,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -383,16 +386,17 @@ class InlineErrorView extends StatelessWidget {
           ),
           if (onRetry != null) ...[
             const SizedBox(width: 8),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: onRetry,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
+              style: FluxButtonStyle.fixed(
+                density: FluxDensity.compact,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 6,
                 ),
                 minimumSize: const Size(0, 32),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                target: FluxDensity.compact,
                 foregroundColor: theme.colorScheme.primary,
                 textStyle: theme.textTheme.bodySmall?.copyWith(
                   fontWeight: FontWeight.w600,
@@ -407,39 +411,6 @@ class InlineErrorView extends StatelessWidget {
   }
 }
 
-/// 错误图标徽章：圆角方形容器 + 淡色背景 + 主色图标。
-/// 给图标一个"家"，是整页的视觉焦点。
-class _ErrorIconBadge extends StatelessWidget {
-  const _ErrorIconBadge({required this.icon});
-
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    // 暗色模式下用更高对比的容器色，浅色用 errorContainer
-    final bgColor = isDark
-        ? theme.colorScheme.error.withValues(alpha: 0.12)
-        : theme.colorScheme.errorContainer.withValues(alpha: 0.6);
-    final fgColor = isDark
-        ? theme.colorScheme.error
-        : theme.colorScheme.onErrorContainer;
-
-    return Container(
-      width: 72,
-      height: 72,
-      decoration: ShapeDecoration(
-        color: bgColor,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(22),
-        ),
-      ),
-      child: Icon(icon, size: 36, color: fgColor),
-    );
-  }
-}
-
 /// 主操作按钮：内嵌胶囊（自适应宽度），48 高，加粗文字。
 /// 不强求全宽，让按钮回归"自然尺寸"，更精致。
 class _PrimaryButton extends StatelessWidget {
@@ -450,12 +421,12 @@ class _PrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return SizedBox(
       height: 48,
-      child: FilledButton(
+      child: FluxButton(
         onPressed: onPressed,
-        style: FilledButton.styleFrom(
+        style: FluxButtonStyle.fixed(
           shape: RoundedSuperellipseBorder(
             borderRadius: BorderRadius.all(context.shapes.radius(9999)),
           ),
@@ -481,17 +452,17 @@ class _HelperAction extends StatelessWidget {
     required this.onPressed,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
-    return InkWell(
+    return FluxPressable(
       onTap: onPressed,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(12),
       ),
       child: Padding(
@@ -499,7 +470,7 @@ class _HelperAction extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 20, color: color),
+            AppIcon(icon, size: 20, color: color),
             const SizedBox(height: 6),
             Text(
               label,

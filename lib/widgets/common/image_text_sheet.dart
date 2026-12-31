@@ -4,9 +4,9 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../providers/image_ocr_provider.dart';
@@ -261,7 +261,7 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
   }
 
   Widget _buildDownloadPrompt(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final totalMiB = (OcrModelStore.downloadBytes / 1048576).toStringAsFixed(1);
 
@@ -291,8 +291,8 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
                         borderRadius: context.shapes.borderRadius(12),
                       ),
                     ),
-                    child: Icon(
-                      Symbols.document_scanner_rounded,
+                    child: AppIcon(
+                      AppIcons.scanText,
                       color: theme.colorScheme.onPrimaryContainer,
                       size: 22,
                     ),
@@ -309,8 +309,8 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Icon(
-                    Symbols.shield_lock_rounded,
+                  AppIcon(
+                    AppIcons.privacy,
                     size: 16,
                     color: context.emphasis.accent,
                   ),
@@ -337,10 +337,10 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
           ),
         ],
         const SizedBox(height: 16),
-        FilledButton.icon(
+        FluxButton(
           onPressed: () => _recognize(download: true),
-          icon: const Icon(Symbols.download_rounded),
-          label: Text(l10n.imageViewer_downloadOcr),
+          icon: AppIcon(AppIcons.download),
+          child: Text(l10n.imageViewer_downloadOcr),
         ),
       ],
     );
@@ -387,16 +387,16 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
     required String title,
     String? subtitle,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (progress == null)
-            const LoadingSpinner()
+            const FluxSpinner()
           else
-            M3eCircularProgress(value: progress),
+            FluxCircularProgress(value: progress),
           const SizedBox(height: 16),
           Text(title, style: theme.textTheme.titleSmall),
           if (subtitle != null) ...[
@@ -518,7 +518,7 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
     required T selected,
     required ValueChanged<T> onSelected,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final bgColor = highlighted
         ? scheme.secondaryContainer.withValues(alpha: 0.55)
@@ -530,13 +530,13 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
         ? scheme.onSecondaryContainer
         : scheme.onSurface;
 
-    return SwipeDismissiblePopupMenuButton<T>(
+    return FluxMenuButton<T>(
       tooltip: label,
       initialValue: selected,
       onSelected: onSelected,
       itemBuilder: (_) => [
         for (final item in items)
-          CheckedPopupMenuItem<T>(
+          FluxCheckedMenuItem<T>(
             value: item.value,
             checked: item.value == selected,
             child: Text(item.label),
@@ -567,7 +567,7 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
               ),
             ),
             const SizedBox(width: 2),
-            Icon(Symbols.expand_more_rounded, size: 16, color: labelColor),
+            AppIcon(AppIcons.unfold, size: 16, color: labelColor),
           ],
         ),
       ),
@@ -575,16 +575,16 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
   }
 
   Widget _buildResultView(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final text = _text?.trim() ?? '';
     if (text.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
-        child: AppEmptyState(
+        child: FluxEmptyState(
           animate: false,
-          icon: Icon(
-            Symbols.text_fields_rounded,
+          icon: AppIcon(
+            AppIcons.scanText,
             size: 40,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -679,7 +679,7 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
             clipBehavior: Clip.antiAlias,
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(14),
-              child: SelectableText(
+              child: FluxSelectableText(
                 _text!,
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
                 onSelectionChanged: (selection, _) {
@@ -701,10 +701,11 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.outlined,
                 onPressed: _copyActiveText,
-                icon: const Icon(Symbols.content_copy_rounded, size: 18),
-                label: Text(
+                icon: AppIcon(AppIcons.copy, size: 18),
+                child: Text(
                   _hasSelection
                       ? l10n.imageViewer_copySelected
                       : l10n.common_copy,
@@ -713,10 +714,11 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: FilledButton.tonalIcon(
+              child: FluxButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: _translateActiveText,
-                icon: const Icon(Symbols.translate_rounded, size: 18),
-                label: Text(
+                icon: AppIcon(AppIcons.translate, size: 18),
+                child: Text(
                   _hasSelection
                       ? l10n.imageViewer_translateSelected
                       : l10n.ai_translationMenuLabel,

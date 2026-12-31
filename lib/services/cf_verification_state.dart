@@ -1,6 +1,6 @@
 import '../l10n/app_localizations.dart';
 
-/// 同一轮 /challenge 主页面的状态。到达入口后，业务请求可以重试。
+/// 同一轮 /challenge 主页面的状态。到达源站或确认本轮新 Cookie 后可以重试。
 enum CfVerificationStage {
   opening,
   checking,
@@ -33,10 +33,17 @@ enum CfChallengeEvidence {
   responseHeader,
   pageContent,
   interactionSignal,
+  interactiveEnd,
   widgetError,
 }
 
-enum CfOriginEvidence { response, document }
+enum CfOriginEvidence {
+  response,
+  document,
+
+  /// 手动或自动勾选后，本轮新签发的 cf_clearance 已同步到 CookieJar。
+  clearance,
+}
 
 /// 每次变化产生一份快照，页面结束后仍保留本轮观察到的证据。
 class CfVerificationState {
@@ -66,6 +73,7 @@ class CfVerificationState {
   final String? lastWidgetErrorCode;
   final String? loadErrorDescription;
 
+  /// 验证已完成，包含尚未跳回源站就已确认本轮新 Cookie 的情况。
   bool get reachedOrigin => originEvidence != null;
   bool get challengeObserved => evidence.isNotEmpty;
   bool get interactionRequested =>

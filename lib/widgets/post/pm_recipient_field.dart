@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../constants.dart';
@@ -181,7 +183,7 @@ class _PmRecipientFieldState extends State<PmRecipientField> {
   }
 
   Widget _buildOverlay(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Positioned(
       width: _fieldWidth,
       child: CompositedTransformFollower(
@@ -193,7 +195,7 @@ class _PmRecipientFieldState extends State<PmRecipientField> {
         child: Focus(
           canRequestFocus: false,
           descendantsAreFocusable: false,
-          child: Material(
+          child: FluxSurface(
             elevation: 8,
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(8),
@@ -207,10 +209,10 @@ class _PmRecipientFieldState extends State<PmRecipientField> {
                 padding: EdgeInsets.zero,
                 children: [
                   for (final (i, u) in _users.indexed)
-                    ListTile(
+                    FluxListRow(
                       dense: true,
                       selected: i == _highlighted,
-                      selectedTileColor: theme.colorScheme.primary.withValues(
+                      selectedFill: theme.colorScheme.primary.withValues(
                         alpha: 0.10,
                       ),
                       leading: SmartAvatar(
@@ -231,15 +233,19 @@ class _PmRecipientFieldState extends State<PmRecipientField> {
                       onTap: () => _add(u.username, isGroup: false),
                     ),
                   for (final (gi, g) in _groups.indexed)
-                    ListTile(
+                    FluxListRow(
                       dense: true,
                       selected: _users.length + gi == _highlighted,
-                      selectedTileColor: theme.colorScheme.primary.withValues(
+                      selectedFill: theme.colorScheme.primary.withValues(
                         alpha: 0.10,
                       ),
-                      leading: const CircleAvatar(
+                      leading: FluxAvatar(
                         radius: 14,
-                        child: Icon(Icons.group_rounded, size: 16),
+                        child: AppIcon(
+                          AppIcons.people,
+                          size: 16,
+                          fill: _users.length + gi == _highlighted ? 1 : 0,
+                        ),
                       ),
                       title: Text(g.name),
                       subtitle: (g.fullName == null || g.fullName!.isEmpty)
@@ -301,36 +307,36 @@ class _PmRecipientFieldState extends State<PmRecipientField> {
               runSpacing: 6,
               children: [
                 for (final r in widget.recipients)
-                  InputChip(
+                  FluxInputChip(
                     label: Text(r),
                     onDeleted: () => _remove(r),
-                    visualDensity: VisualDensity.compact,
+                    density: FluxDensity.compact,
                   ),
               ],
             ),
           ),
         CompositedTransformTarget(
           link: _link,
-          child: TextField(
+          child: FluxTextField(
             key: _fieldKey,
             controller: _controller,
             focusNode: _focusNode,
             autofocus: widget.autofocus,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               isDense: true,
               hintText: S.current.pm_recipientHint,
-              prefixIcon: const Icon(Icons.person_add_alt_1_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.addUser, size: 20),
               suffixIcon: _loading
                   ? const Padding(
                       padding: EdgeInsets.all(12),
                       child: SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 2),
                       ),
                     )
                   : null,
-              border: OutlineInputBorder(
+              border: FluxOutlineBorder(
                 borderRadius: context.shapes.borderRadius(4),
               ),
             ),

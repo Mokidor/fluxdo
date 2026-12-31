@@ -1,4 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+
+import 'scene/theme_scene.dart' show ThemeScene;
+
+export 'scene/theme_scene.dart' show ThemeScene;
 
 /// 容器（卡片、设置分组、话题卡、楼层）的呈现方式。
 enum SurfaceStyle {
@@ -21,13 +26,13 @@ enum SurfaceStyle {
 /// 浮起风格的容器底色：浅色取最亮的一级（比页面底更白），深色在页面底
 /// 上抬亮一级。容器里的色块（标签、代码块、输入框）用更高的几级，
 /// 仍能与容器区分。
-Color raisedSurfaceColor(ColorScheme scheme) =>
+Color raisedSurfaceColor(FluxPalette scheme) =>
     scheme.brightness == Brightness.light
     ? scheme.surfaceContainerLowest
     : scheme.surfaceContainer;
 
 /// 浮起风格的浮层底色：浅色与容器同为最亮一级，深色比容器再高一级。
-Color raisedOverlayColor(ColorScheme scheme) =>
+Color raisedOverlayColor(FluxPalette scheme) =>
     scheme.brightness == Brightness.light
     ? scheme.surfaceContainerLowest
     : scheme.surfaceContainerHigh;
@@ -56,8 +61,20 @@ enum NavIndicatorStyle {
 /// 输入框外观。
 enum InputStyle { filled, outlined, underline }
 
-/// 页面底的质感。
-enum TextureStyle { none, paper }
+/// 卡片和控件的细节，与页面纹理、容器布局分开选择。
+enum DetailStyle { plain, glaze, dial, overprint, editorial }
+
+/// 页面底的质感。纸张和胶片颗粒平铺，天空只点缀顶栏。
+enum TextureStyle {
+  none,
+  paper,
+  grain,
+  galaxy(ThemeScene.galaxy),
+  cumulus(ThemeScene.cumulus);
+
+  const TextureStyle([this.scene]);
+  final ThemeScene? scene;
+}
 
 /// 帖子引用块的外观。
 enum QuoteStyle {
@@ -83,34 +100,24 @@ enum DataColorStyle {
   mono,
 }
 
-/// 玻璃材质在「自动」档位下的质感。用户在外观设置里明确选择的
-/// 基础磨砂 / 完整玻璃档位优先，关闭玻璃时一律实色。
-enum GlassStyle {
-  /// 完整玻璃：模糊、色罩之外还有光学折射与边缘光（后端支持时）
-  optical,
-
-  /// 基础磨砂：只有模糊与色罩，适合平直、印刷感的主题
-  frosted,
-}
-
 /// 主题的「界面风格」：配色之外，组件长什么样。
 ///
 /// 与配色同样由主题数据（JSON 的 `style` 字段）声明，所有主题共用同一套
 /// 组件开关。默认值即 Material 的现有外观。
 @immutable
-class ThemeStyle extends ThemeExtension<ThemeStyle> {
+class ThemeStyle extends FluxThemeExtension<ThemeStyle> {
   const ThemeStyle({
     this.surfaces = SurfaceStyle.filled,
     this.controls = ControlStyle.accent,
     this.navIndicator = NavIndicatorStyle.pill,
     this.inputs = InputStyle.filled,
+    this.detail = DetailStyle.plain,
     this.shadows = true,
     this.titleFont,
     this.bodyLineHeight,
     this.quote = QuoteStyle.card,
     this.texture = TextureStyle.none,
     this.dataColors = DataColorStyle.vivid,
-    this.glass = GlassStyle.optical,
   });
 
   static const ThemeStyle material = ThemeStyle();
@@ -119,6 +126,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
   final ControlStyle controls;
   final NavIndicatorStyle navIndicator;
   final InputStyle inputs;
+  final DetailStyle detail;
 
   /// 浮层与卡片是否带阴影；关闭时浮层改用细线描边分层。
   final bool shadows;
@@ -133,18 +141,12 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
   final QuoteStyle quote;
   final TextureStyle texture;
   final DataColorStyle dataColors;
-  final GlassStyle glass;
 
   bool get isMaterial => this == material;
 
-  /// 组件外观是否与 Material 一致（数据色只影响取色，玻璃质感由玻璃
-  /// 策略处理，都不改组件主题）。
+  /// 数据色只影响取色，不改变组件主题。
   bool get hasMaterialComponents =>
-      copyWith(
-        dataColors: DataColorStyle.vivid,
-        glass: GlassStyle.optical,
-      ) ==
-      material;
+      copyWith(dataColors: DataColorStyle.vivid) == material;
 
   factory ThemeStyle.fromJson(Map<String, dynamic> json) {
     T pick<T extends Enum>(List<T> values, String key, T fallback) {
@@ -164,6 +166,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
         NavIndicatorStyle.pill,
       ),
       inputs: pick(InputStyle.values, 'inputs', InputStyle.filled),
+      detail: pick(DetailStyle.values, 'detail', DetailStyle.plain),
       shadows: json['shadows'] as bool? ?? true,
       titleFont: json['titleFont'] as String?,
       bodyLineHeight: (json['bodyLineHeight'] as num?)?.toDouble(),
@@ -174,7 +177,6 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
         'dataColors',
         DataColorStyle.vivid,
       ),
-      glass: pick(GlassStyle.values, 'glass', GlassStyle.optical),
     );
   }
 
@@ -184,13 +186,13 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
     if (navIndicator != NavIndicatorStyle.pill)
       'navIndicator': navIndicator.name,
     if (inputs != InputStyle.filled) 'inputs': inputs.name,
+    if (detail != DetailStyle.plain) 'detail': detail.name,
     if (!shadows) 'shadows': false,
     'titleFont': ?titleFont,
     'bodyLineHeight': ?bodyLineHeight,
     if (quote != QuoteStyle.card) 'quote': quote.name,
     if (texture != TextureStyle.none) 'texture': texture.name,
     if (dataColors != DataColorStyle.vivid) 'dataColors': dataColors.name,
-    if (glass != GlassStyle.optical) 'glass': glass.name,
   };
 
   @override
@@ -199,25 +201,25 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
     ControlStyle? controls,
     NavIndicatorStyle? navIndicator,
     InputStyle? inputs,
+    DetailStyle? detail,
     bool? shadows,
     String? titleFont,
     double? bodyLineHeight,
     QuoteStyle? quote,
     TextureStyle? texture,
     DataColorStyle? dataColors,
-    GlassStyle? glass,
   }) => ThemeStyle(
     surfaces: surfaces ?? this.surfaces,
     controls: controls ?? this.controls,
     navIndicator: navIndicator ?? this.navIndicator,
     inputs: inputs ?? this.inputs,
+    detail: detail ?? this.detail,
     shadows: shadows ?? this.shadows,
     titleFont: titleFont ?? this.titleFont,
     bodyLineHeight: bodyLineHeight ?? this.bodyLineHeight,
     quote: quote ?? this.quote,
     texture: texture ?? this.texture,
     dataColors: dataColors ?? this.dataColors,
-    glass: glass ?? this.glass,
   );
 
   /// 风格是离散选择，主题切换时整体换档。
@@ -232,13 +234,13 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
       other.controls == controls &&
       other.navIndicator == navIndicator &&
       other.inputs == inputs &&
+      other.detail == detail &&
       other.shadows == shadows &&
       other.titleFont == titleFont &&
       other.bodyLineHeight == bodyLineHeight &&
       other.quote == quote &&
       other.texture == texture &&
-      other.dataColors == dataColors &&
-      other.glass == glass;
+      other.dataColors == dataColors;
 
   @override
   int get hashCode => Object.hash(
@@ -246,18 +248,18 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
     controls,
     navIndicator,
     inputs,
+    detail,
     shadows,
     titleFont,
     bodyLineHeight,
     quote,
     texture,
     dataColors,
-    glass,
   );
 }
 
 extension ThemeStyleContext on BuildContext {
   /// 当前主题的界面风格；未注入时为 Material 默认。
   ThemeStyle get themeStyle =>
-      Theme.of(this).extension<ThemeStyle>() ?? ThemeStyle.material;
+      FluxTheme.of(this).extension<ThemeStyle>() ?? ThemeStyle.material;
 }

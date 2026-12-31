@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:app_icons/app_icons.dart';
 
@@ -11,7 +12,7 @@ class SocialOneboxBuilder {
   /// 构建 Twitter 推文卡片
   static Widget buildTwitter({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -109,8 +110,8 @@ class SocialOneboxBuilder {
                 height: 24,
                 decoration: ShapeDecoration(
                   color: theme.brightness == Brightness.dark
-                      ? Colors.white
-                      : Colors.black,
+                      ? FluxSwatches.white
+                      : FluxSwatches.black,
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(12),
                   ),
@@ -122,8 +123,8 @@ class SocialOneboxBuilder {
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                       color: theme.brightness == Brightness.dark
-                          ? Colors.black
-                          : Colors.white,
+                          ? FluxSwatches.black
+                          : FluxSwatches.white,
                     ),
                   ),
                 ),
@@ -149,7 +150,7 @@ class SocialOneboxBuilder {
                 imageUrl: images.first,
                 size: 150,
                 borderRadius: 8,
-                fallbackIcon: Symbols.image_rounded,
+                fallbackIcon: AppIcons.photo,
               ),
             ),
           ],
@@ -171,14 +172,14 @@ class SocialOneboxBuilder {
               ],
               if (retweets != null && retweets.isNotEmpty)
                 OneboxStatItem(
-                  icon: Symbols.repeat_rounded,
+                  icon: AppIcons.repeat,
                   value: retweets,
                   iconColor: const Color(0xFF00ba7c),
                 ),
               if (retweets != null && likes != null) const SizedBox(width: 12),
               if (likes != null && likes.isNotEmpty)
                 OneboxStatItem(
-                  icon: Symbols.favorite_rounded,
+                  icon: AppIcons.heart,
                   value: likes,
                   iconColor: const Color(0xFFf91880),
                 ),
@@ -192,7 +193,7 @@ class SocialOneboxBuilder {
   /// 构建 Reddit 帖子卡片
   static Widget buildReddit({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -262,7 +263,7 @@ class SocialOneboxBuilder {
                 child: const FaIcon(
                   FontAwesomeIcons.redditAlien,
                   size: 16,
-                  color: Colors.white,
+                  color: FluxSwatches.white,
                 ),
               ),
               const SizedBox(width: 8),
@@ -314,7 +315,7 @@ class SocialOneboxBuilder {
                     imageUrl: thumbnailUrl,
                     size: 70,
                     borderRadius: 6,
-                    fallbackIcon: Symbols.image_rounded,
+                    fallbackIcon: AppIcons.photo,
                   ),
                 ),
               ],
@@ -338,14 +339,14 @@ class SocialOneboxBuilder {
             children: [
               if (score != null && score.isNotEmpty)
                 OneboxStatItem(
-                  icon: Symbols.arrow_upward_rounded,
+                  icon: AppIcons.up,
                   value: score,
                   iconColor: const Color(0xFFFF4500),
                 ),
               if (score != null && comments != null) const SizedBox(width: 16),
               if (comments != null && comments.isNotEmpty)
                 OneboxStatItem(
-                  icon: Symbols.chat_bubble_rounded,
+                  icon: AppIcons.comment,
                   value: comments,
                 ),
               const Spacer(),
@@ -361,7 +362,7 @@ class SocialOneboxBuilder {
   /// 构建 Instagram 卡片
   static Widget buildInstagram({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -413,10 +414,10 @@ class SocialOneboxBuilder {
                     borderRadius: context.shapes.borderRadius(8),
                   ),
                 ),
-                child: const Icon(
-                  Symbols.camera_alt_rounded,
+                child: AppIcon(
+                  AppIcons.camera,
                   size: 18,
-                  color: Colors.white,
+                  color: FluxSwatches.white,
                 ),
               ),
               const SizedBox(width: 10),
@@ -441,7 +442,7 @@ class SocialOneboxBuilder {
                   imageUrl: imageUrl,
                   size: double.infinity,
                   borderRadius: 8,
-                  fallbackIcon: Symbols.image_rounded,
+                  fallbackIcon: AppIcons.photo,
                 ),
               ),
             ),

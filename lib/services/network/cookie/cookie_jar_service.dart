@@ -4,7 +4,7 @@ import 'dart:io' as io;
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 
@@ -1011,7 +1011,7 @@ class CookieJarService {
           );
         }
       }
-      final webUri = WebUri(url);
+      final webUri = Uri.parse(url);
       for (final domain in domainCandidates) {
         for (final candidatePath in effectivePaths) {
           try {
@@ -1037,6 +1037,53 @@ class CookieJarService {
 
   /// 获取 _t token
   Future<String?> getTToken() => getCookieValue('_t');
+
+  /// 已确认的登录凭证缺少过期时间时的本地保存期限，服务端仍可随时撤销。
+  static const Duration sessionTokenFallbackLifetime = Duration(days: 60);
+
+  /// 为可信写入的 `_t` 决定过期时间：候选值自带的 → jar 里原值的 →
+  /// 兜底 [sessionTokenFallbackLifetime]。明确过期的候选保留原时间，不能续期。
+  static DateTime resolveSessionTokenExpiry({
+    DateTime? candidate,
+    DateTime? existing,
+    DateTime? now,
+  }) {
+    final base = now ?? DateTime.now();
+    if (candidate != null) return candidate;
+    if (existing != null && existing.isAfter(base)) return existing;
+    return base.add(sessionTokenFallbackLifetime);
+  }
+
+  /// 读出 jar 里当前 `_t` 的过期时间后调用 [resolveSessionTokenExpiry]。
+  Future<DateTime> resolveSessionTokenExpiryFor(DateTime? candidate) async {
+    if (candidate != null) return candidate;
+    DateTime? existing;
+    try {
+      existing = (await getCanonicalCookie('_t'))?.effectiveExpiresAt;
+    } catch (e) {
+      debugPrint('[CookieJar] 读取 _t 过期时间失败: $e');
+    }
+    return resolveSessionTokenExpiry(candidate: candidate, existing: existing);
+  }
+
+  /// 可信写入 `_t`，并保证它带过期时间（能落盘）。
+  ///
+  /// 「采纳 / 恢复」路径写 `_t` 都应走这里，不要直接 [setCookie]：后者不带
+  /// [expires] 时写出的是会话 cookie，不会落盘。
+  Future<void> setSessionTokenTrusted(
+    String value, {
+    required int requestGeneration,
+  }) async {
+    final resolved = await resolveSessionTokenExpiryFor(null);
+    if (!AuthSession().isValid(requestGeneration)) return;
+    await setCookie(
+      '_t',
+      value,
+      httpOnly: true,
+      trusted: true,
+      expires: resolved,
+    );
+  }
 
   /// 获取 _t 的诊断信息
   Future<Map<String, dynamic>> getTTokenDiagnostics() async {
@@ -1235,7 +1282,7 @@ class CookieJarService {
     return trimmed.startsWith('.') ? trimmed.substring(1) : trimmed;
   }
 
-  /// flutter_inappwebview 的 expires 兼容处理
+  /// 原生 Cookie 时间使用毫秒，兼容旧数据中的秒级时间戳。
   static DateTime? parseWebViewCookieExpires(int? rawExpiresDate) {
     if (rawExpiresDate == null || rawExpiresDate <= 0) return null;
     final normalizedMillis = rawExpiresDate < 100000000000
@@ -1263,7 +1310,7 @@ class CookieJarService {
 
   /// Windows：通过页面级 controller 的 CDP 读取实时 cookie 值。
   Future<Set<String>> readCookieValuesFromController(
-    InAppWebViewController controller,
+    WebViewController controller,
     String name, {
     String? currentUrl,
   }) async {
@@ -1281,7 +1328,7 @@ class CookieJarService {
 
   /// Windows：读取单个候选值，失败时由调用方决定回退行为。
   Future<String?> readCookieValueFromController(
-    InAppWebViewController controller,
+    WebViewController controller,
     String name, {
     String? currentUrl,
   }) async {
@@ -1315,7 +1362,7 @@ class CookieJarService {
   /// 若传入 [verifiedAuthNames]，仅在对应认证 Cookie 实际落库完成后才记入其名称，
   /// 供调用方区分“仅同步了非认证 Cookie”与“已核实并同步认证 Cookie”。
   Future<int> syncCriticalCookiesFromController(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     String? currentUrl,
     Set<String>? cookieNames,
     Set<String>? excludeCookieNames,
@@ -1542,7 +1589,7 @@ class CookieJarService {
   }
 
   Future<List<Map<String, dynamic>>> _readWindowsCookiesFromController(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     String? currentUrl,
   }) async {
     final baseUri = Uri.parse(AppConstants.baseUrl);

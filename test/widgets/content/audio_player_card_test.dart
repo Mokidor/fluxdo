@@ -1,43 +1,39 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/widgets/content/audio/audio_progress_bar.dart';
 import 'package:fluxdo/widgets/content/audio/discourse_audio_player.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/app_icon_finder.dart';
 
 Widget _wrap(
   Widget child, {
-  bool m3e = true,
   Brightness brightness = Brightness.dark,
   ThemeStyle style = ThemeStyle.material,
   double width = 360,
 }) {
-  final scheme = ColorScheme.fromSeed(
+  final scheme = buildSeedPalette(
     seedColor: const Color(0xFF4C8DFF),
     brightness: brightness,
   );
   final ink = style.controls == ControlStyle.ink;
-  final emphasis = UiEmphasis(
+  final emphasis = FluxEmphasis(
     accent: ink ? scheme.onSurface : scheme.primary,
     selected: ink ? scheme.onSurface : scheme.primary,
   );
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       navigatorKey: navigatorKey,
-      theme: ThemeData(
-        useMaterial3: true,
+      theme: FluxThemeData.standard(
         colorScheme: scheme,
-        extensions: [
-          M3eFlags(enabled: m3e),
-          UiShapes.standard,
-          emphasis,
-          style,
-        ],
+        extensions: [UiShapes.standard, emphasis, style],
       ),
-      home: Scaffold(
+      home: FluxScaffold(
         body: Center(
           child: SizedBox(width: width, child: child),
         ),
@@ -47,7 +43,7 @@ Widget _wrap(
 }
 
 void main() {
-  testWidgets('加载中显示 LoadingSpinner 且禁用播放与拖动', (tester) async {
+  testWidgets('加载中显示 FluxSpinner 且禁用播放与拖动', (tester) async {
     var toggled = 0;
     Duration? seeked;
 
@@ -70,11 +66,11 @@ void main() {
       ),
     );
 
-    expect(find.byType(LoadingSpinner), findsOneWidget);
+    expect(find.byType(FluxSpinner), findsOneWidget);
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text('--:--'), findsOneWidget);
 
-    await tester.tap(find.byType(LoadingSpinner));
+    await tester.tap(find.byType(FluxSpinner));
     await tester.tap(find.byType(AudioProgressBar));
     await tester.pump();
 
@@ -105,7 +101,7 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.play), findsOneWidget);
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text('11:52'), findsOneWidget);
     expect(find.text('1x'), findsOneWidget);
@@ -116,7 +112,7 @@ void main() {
       contains(const FontFeature.tabularFigures()),
     );
 
-    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await tester.tap(findAppIcon(AppIcons.play));
     await tester.pump();
     expect(toggled, 1);
 
@@ -168,8 +164,8 @@ void main() {
     expect(seeks.single.inSeconds, closeTo(300, 15));
   });
 
-  testWidgets('播放中 M3E 波浪与经典态在窄屏下均正常渲染且无溢出', (tester) async {
-    for (final m3e in [true, false]) {
+  testWidgets('窄屏播放切换明暗主题仍正常渲染且无溢出', (tester) async {
+    for (final brightness in Brightness.values) {
       await tester.pumpWidget(
         _wrap(
           AudioPlayerCard(
@@ -186,13 +182,13 @@ void main() {
             onSeek: (_) {},
             onSpeedChanged: (_) {},
           ),
-          m3e: m3e,
+          brightness: brightness,
           width: 260,
         ),
       );
       await tester.pump(const Duration(milliseconds: 120));
 
-      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      expect(findAppIcon(AppIcons.pause), findsOneWidget);
       expect(find.text('1:02:03'), findsOneWidget);
       expect(find.text('1:12:34'), findsOneWidget);
       expect(find.text('1.25x'), findsOneWidget);
@@ -221,8 +217,8 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.replay_rounded), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.replay_rounded));
+    expect(findAppIcon(AppIcons.replay), findsOneWidget);
+    await tester.tap(findAppIcon(AppIcons.replay));
     await tester.pump();
     expect(replayed, 1);
 
@@ -252,7 +248,7 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.error), findsOneWidget);
     await tester.tap(find.text(S.current.mediaPlayer_tapToRetry));
     await tester.pump();
     expect(retried, 1);

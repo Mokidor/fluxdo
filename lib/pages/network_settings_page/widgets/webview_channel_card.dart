@@ -1,9 +1,6 @@
 import 'dart:io';
 
-import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/cf_challenge_service.dart';
@@ -11,133 +8,115 @@ import '../../../services/network/cf_channel_trace_probe.dart';
 import '../../../services/network/doh/network_settings_service.dart';
 import '../../../services/network/webview/webview_adapter_settings_service.dart';
 import '../../../services/toast_service.dart';
+import '../../../widgets/settings/settings_tiles.dart';
 import 'doh_settings_card.dart';
 
-/// 构造 WebView 通道与兼容模式开关列表，供主设置页与拓扑节点弹窗共用。
-List<Widget> buildWebViewChannelSwitchTiles(
-  BuildContext context, {
-  required WebViewAdapterSettingsService webview,
-}) {
-  final l10n = context.l10n;
-  final enabled = webview.enabled;
-  final autoFallback = webview.autoFallbackEnabled;
-  final siteTunnel =
-      NetworkSettingsService.instance.current.webViewSiteTunnelEnabled;
-  final supportsSiteTunnel = NetworkSettingsService.supportsWebViewSiteTunnel;
-  final mutedColor = Theme.of(context).colorScheme.onSurfaceVariant;
-
-  return [
-    if (supportsSiteTunnel)
-      M3eSwitchListTile(
-        secondary: Icon(
-          Symbols.sync_alt_rounded,
-          color: siteTunnel ? context.emphasis.selected : mutedColor,
-        ),
-        title: Text(l10n.webviewAdapter_siteTunnelTitle),
-        subtitle: Text(l10n.webviewAdapter_siteTunnelDesc),
-        value: siteTunnel,
-        onChanged: (value) async {
-          final settings = NetworkSettingsService.instance;
-          final hadForceH3 = settings.current.allowUncalibratedHttp3;
-          final ok = await settings.setWebViewSiteTunnelEnabled(value);
-          if (value && !ok) {
-            ToastService.showError(
-              S.current.webviewAdapter_siteTunnelUnsupported,
-            );
-            return;
-          }
-          if (value) {
-            CfChannelTraceProbe.instance.clearProtocolMismatch();
-            CfChannelTraceProbe.instance.clearExitIpMismatch();
-            CfChallengeService().resetCooldown();
-            CfChallengeService().resetRapidRechallengeState();
-            if (hadForceH3) {
-              ToastService.showInfo(
-                S.current.webviewAdapter_siteTunnelMutualExclusiveTip,
-              );
-            }
-          }
-        },
-      ),
-    M3eSwitchListTile(
-      secondary: Icon(
-        Symbols.language_rounded,
-        fill: enabled ? 1 : 0,
-        color: enabled ? context.emphasis.selected : mutedColor,
-      ),
-      title: Text(l10n.webviewAdapter_title),
-      subtitle: Text(
-        enabled
-            ? l10n.webviewAdapter_enabledDesc
-            : l10n.webviewAdapter_disabledDesc,
-      ),
-      value: enabled,
-      onChanged: (value) async {
-        // Windows 下 DoH 开着时 WebView 经核心 MITM，需要先装好受信任 CA
-        if (value &&
-            Platform.isWindows &&
-            NetworkSettingsService.instance.current.dohEnabled &&
-            !await ensureWindowsCertTrusted(context)) {
-          return;
-        }
-        await webview.setEnabled(value);
-        if (value) {
-          CfChannelTraceProbe.instance.clearExitIpMismatch();
-        }
-      },
-    ),
-    M3eSwitchListTile(
-      secondary: Icon(
-        Symbols.call_split_rounded,
-        color: autoFallback ? context.emphasis.selected : mutedColor,
-      ),
-      title: Text(l10n.webviewAdapter_autoFallbackTitle),
-      subtitle: Text(l10n.webviewAdapter_autoFallbackDesc),
-      value: autoFallback,
-      onChanged: (value) async {
-        if (value &&
-            Platform.isWindows &&
-            NetworkSettingsService.instance.current.dohEnabled &&
-            !await ensureWindowsCertTrusted(context)) {
-          return;
-        }
-        await webview.setAutoFallbackEnabled(value);
-      },
-    ),
-  ];
+Future<void> _setSiteTunnel(bool value) async {
+  final settings = NetworkSettingsService.instance;
+  final hadForceH3 = settings.current.allowUncalibratedHttp3;
+  final ok = await settings.setWebViewSiteTunnelEnabled(value);
+  if (value && !ok) {
+    ToastService.showError(S.current.webviewAdapter_siteTunnelUnsupported);
+    return;
+  }
+  if (value) {
+    CfChannelTraceProbe.instance.clearProtocolMismatch();
+    CfChannelTraceProbe.instance.clearExitIpMismatch();
+    CfChallengeService().resetCooldown();
+    CfChallengeService().resetRapidRechallengeState();
+    if (hadForceH3) {
+      ToastService.showInfo(
+        S.current.webviewAdapter_siteTunnelMutualExclusiveTip,
+      );
+    }
+  }
 }
 
-/// 拓扑节点弹窗内的开关容器。
-class WebViewChannelSwitches extends StatelessWidget {
-  const WebViewChannelSwitches({super.key, required this.webview});
+/// 主站网页借用应用出口。保留用户的开关选择，并说明当前由谁处理连接。
+class WebViewSiteTunnelTile extends StatelessWidget {
+  const WebViewSiteTunnelTile({super.key});
 
-  final WebViewAdapterSettingsService webview;
+  static const settingId = 'webviewChannel';
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: buildWebViewChannelSwitchTiles(context, webview: webview),
+    final settings = NetworkSettingsService.instance;
+    final webview = WebViewAdapterSettingsService.instance;
+    final l = context.l10n;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        settings.notifier,
+        settings.isApplying,
+        settings.coreService.statusNotifier,
+        webview.effectiveNotifier,
+      ]),
+      builder: (context, _) {
+        final enabled = settings.current.webViewSiteTunnelEnabled;
+        final busy = settings.isApplying.value || settings.pendingStart;
+        final status = !enabled || busy
+            ? null
+            : settings.webViewUsesCoreMitm
+            ? l.webviewAdapter_siteTunnelManaged
+            : webview.effectiveEnabled
+            ? l.webviewAdapter_siteTunnelPaused
+            : null;
+        return SettingsSwitchTile(
+          title: l.webviewAdapter_siteTunnelTitle,
+          status: status == null ? null : SettingsNote(status),
+          value: enabled,
+          onChanged: busy ? null : _setSiteTunnel,
+        );
+      },
     );
   }
 }
 
-/// 设置页内嵌的 WebView 通道与兼容模式卡片（即拨即生效）。
-class WebViewChannelCard extends StatelessWidget {
-  const WebViewChannelCard({super.key});
+/// 手动启用和验证受阻时的自动切换分别保存。临时切换只在状态栏提示。
+class WebViewCompatibilityTile extends StatelessWidget {
+  const WebViewCompatibilityTile({super.key, this.automatic = false});
+
+  static const settingId = 'webviewCompatibility';
+  static const automaticId = 'webviewAutoFallback';
+
+  final bool automatic;
 
   @override
   Widget build(BuildContext context) {
+    final settings = NetworkSettingsService.instance;
     final webview = WebViewAdapterSettingsService.instance;
-    return AnimatedBuilder(
-      animation: Listenable.merge([
-        webview.notifier,
-        webview.autoFallbackNotifier,
-        NetworkSettingsService.instance.notifier,
+    final l = context.l10n;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        settings.notifier,
+        settings.isApplying,
+        automatic ? webview.autoFallbackNotifier : webview.notifier,
       ]),
       builder: (context, _) {
-        return SegmentedCardGroup(
-          children: buildWebViewChannelSwitchTiles(context, webview: webview),
+        final busy = settings.isApplying.value || settings.pendingStart;
+        return SettingsSwitchTile(
+          title: automatic
+              ? l.webviewAdapter_autoFallbackTitle
+              : l.webviewAdapter_title,
+          value: automatic ? webview.autoFallbackEnabled : webview.enabled,
+          onChanged: busy
+              ? null
+              : (value) async {
+                  // Windows 开启加密 DNS 时，两种兼容策略都需要受信任的证书。
+                  if (value &&
+                      Platform.isWindows &&
+                      settings.current.dohEnabled &&
+                      !await ensureWindowsCertTrusted(context)) {
+                    return;
+                  }
+                  if (automatic) {
+                    await webview.setAutoFallbackEnabled(value);
+                  } else {
+                    await webview.setEnabled(value);
+                    if (value) {
+                      CfChannelTraceProbe.instance.clearExitIpMismatch();
+                    }
+                  }
+                },
         );
       },
     );

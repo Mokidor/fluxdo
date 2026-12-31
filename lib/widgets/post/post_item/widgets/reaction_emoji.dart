@@ -1,10 +1,11 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../../services/avif_image_provider.dart';
 import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/dio_http_client.dart' show HttpStatusException;
 import '../../../../services/emoji_handler.dart';
+import '../../../common/scroll_image_loader.dart';
 
 /// 本次运行内确认没有动态版(动态表情集 404)的表情,不再请求。
 final Set<String> _staticOnlyReactions = {};
@@ -70,7 +71,7 @@ class ReactionEmoji extends StatefulWidget {
     required this.size,
     this.loop = false,
     this.playToken = 0,
-    this.fallbackIcon = Symbols.emoji_emotions_rounded,
+    this.fallbackIcon,
   });
 
   final String reactionId;
@@ -79,7 +80,7 @@ class ReactionEmoji extends StatefulWidget {
   final int playToken;
 
   /// 静态图加载失败时的占位图标
-  final IconData fallbackIcon;
+  final AppIconSpec? fallbackIcon;
 
   @override
   State<ReactionEmoji> createState() => _ReactionEmojiState();
@@ -328,7 +329,7 @@ class _ReactionEmojiState extends State<ReactionEmoji>
       key: _staticKey,
       reactionId: widget.reactionId,
       size: widget.size,
-      fallbackIcon: widget.fallbackIcon,
+      fallbackIcon: widget.fallbackIcon ?? AppIcons.smile,
     );
     if (_stream == null) return staticImage;
 
@@ -377,16 +378,17 @@ class _StaticReactionEmoji extends StatelessWidget {
 
   final String reactionId;
   final double size;
-  final IconData fallbackIcon;
+  final AppIconSpec fallbackIcon;
 
   @override
   Widget build(BuildContext context) {
     return Image(
       image: emojiImageProvider(EmojiHandler().getEmojiUrl(reactionId)),
+      frameBuilder: ScrollImageLoader.frame,
       width: size,
       height: size,
       gaplessPlayback: true,
-      errorBuilder: (_, _, _) => Icon(fallbackIcon, size: size * 0.9),
+      errorBuilder: (_, _, _) => AppIcon(fallbackIcon, size: size * 0.9),
     );
   }
 }

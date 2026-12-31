@@ -1,8 +1,11 @@
 import 'dart:convert';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/stored_account.dart';
 import 'package:fluxdo/navigation/nav_action_bus.dart';
@@ -15,8 +18,9 @@ import 'package:fluxdo/services/storage/secret_store.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/account/account_switcher_sheet.dart';
 import 'package:fluxdo/widgets/layout/adaptive_navigation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../helpers/app_icon_finder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -71,12 +75,11 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: const Scaffold(
+            home: const FluxScaffold(
               body: AccountSwitcherPanel(inSheet: true),
             ),
           ),
@@ -88,7 +91,7 @@ void main() {
     expect(find.text('切换账号'), findsOneWidget);
     expect(find.text('Alice'), findsOneWidget);
     expect(find.text('@alice'), findsOneWidget);
-    expect(find.byIcon(Symbols.check_circle_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.checkCircle), findsOneWidget);
 
     expect(find.text('Charlie'), findsOneWidget);
     expect(find.text('@charlie'), findsOneWidget);
@@ -111,35 +114,34 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     List<AdaptiveDestination> buildDestinations(BuildContext context) => [
-      const AdaptiveDestination(
+      AdaptiveDestination(
         id: NavEntryIds.home,
-        icon: Icon(Symbols.home_rounded),
-        selectedIcon: Icon(Symbols.home_rounded, fill: 1),
+        icon: AppIcon(AppIcons.home),
+        selectedIcon: AppIcon(AppIcons.home, fill: 1),
         label: '首页',
       ),
       AdaptiveDestination(
         id: NavEntryIds.profile,
-        icon: const Icon(Symbols.person_rounded),
-        selectedIcon: const Icon(Symbols.person_rounded, fill: 1),
+        icon: AppIcon(AppIcons.profile),
+        selectedIcon: AppIcon(AppIcons.profile, fill: 1),
         label: '我的',
         onLongPress: () => AccountSwitcherSheet.show(context),
       ),
     ];
 
-    // 1. 标准 M3 NavigationBar 模式长按「我的」
+    // 1. 标准底栏模式长按「我的」
     final standardPrefs = await seedTwoAccounts(floatingNav: false);
     await tester.pumpWidget(
       ProviderScope(
         key: const ValueKey('standard-nav-scope'),
         overrides: [sharedPreferencesProvider.overrideWithValue(standardPrefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: Builder(
-              builder: (context) => Scaffold(
+              builder: (context) => FluxScaffold(
                 body: const SizedBox.expand(),
                 bottomNavigationBar: AdaptiveBottomNavigation(
                   selectedIndex: 0,
@@ -170,13 +172,12 @@ void main() {
         key: const ValueKey('floating-nav-scope'),
         overrides: [sharedPreferencesProvider.overrideWithValue(floatingPrefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: Builder(
-              builder: (context) => Scaffold(
+              builder: (context) => FluxScaffold(
                 body: const SizedBox.expand(),
                 bottomNavigationBar: AdaptiveBottomNavigation(
                   selectedIndex: 0,
@@ -205,13 +206,12 @@ void main() {
         key: const ValueKey('rail-nav-scope'),
         overrides: [sharedPreferencesProvider.overrideWithValue(standardPrefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: Builder(
-              builder: (context) => Scaffold(
+              builder: (context) => FluxScaffold(
                 body: Row(
                   children: [
                     AdaptiveNavigationRail(

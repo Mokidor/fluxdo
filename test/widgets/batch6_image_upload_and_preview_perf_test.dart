@@ -2,9 +2,13 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/forum_preferences/preference_actions.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -12,8 +16,9 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/settings/definitions/appearance_defs.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_upload_dialog.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 const _testPng1x1 = <int>[
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -29,7 +34,7 @@ const _testPng1x1 = <int>[
 
 Widget _wrapApp(Widget child, {TextScaler? textScaler}) {
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       navigatorKey: navigatorKey,
       builder: textScaler == null
           ? null
@@ -37,7 +42,7 @@ Widget _wrapApp(Widget child, {TextScaler? textScaler}) {
               data: MediaQuery.of(context).copyWith(textScaler: textScaler),
               child: inner!,
             ),
-      home: Scaffold(body: child),
+      home: FluxScaffold(body: child),
     ),
   );
 }
@@ -298,8 +303,8 @@ void main() {
       final scrollView = tester.widget<CustomScrollView>(scrollViewFinder);
       expect(scrollView.shrinkWrap, isFalse);
       expect(find.byType(Image), findsNWidgets(2));
-      expect(find.byIcon(Symbols.close_rounded), findsNWidgets(2));
-      expect(find.byType(Slider), findsOneWidget);
+      expect(findAppIcon(AppIcons.close), findsNWidgets(2));
+      expect(find.byType(FluxSlider), findsOneWidget);
 
       final viewportSize = tester.getSize(scrollViewFinder);
       final tileSize = tester.getSize(find.byType(Image).first);
@@ -542,10 +547,10 @@ void main() {
         await tester.pumpWidget(
           _wrapApp(
             Builder(
-              builder: (ctx) => ElevatedButton(
+              builder: (ctx) => FluxButton(
                 onPressed: () {
                   unawaited(
-                    showDialog<ImageUploadResult>(
+                    showInteractionDialog<ImageUploadResult>(
                       context: ctx,
                       builder: (_) => ImageUploadDialog(
                         imagePath: photoFile.path,
@@ -568,7 +573,7 @@ void main() {
         await _waitForDecodedImage(tester, find.byType(Image));
 
         await tester.tap(
-          find.widgetWithText(FilledButton, S.current.common_upload),
+          findFluxButton(FluxButtonVariant.filled, S.current.common_upload),
         );
         await _pumpUntilCondition(
           tester,
@@ -623,10 +628,10 @@ void main() {
           await tester.pumpWidget(
             _wrapApp(
               Builder(
-                builder: (ctx) => ElevatedButton(
+                builder: (ctx) => FluxButton(
                   onPressed: () {
                     unawaited(
-                      showDialog<List<ImageUploadResult>>(
+                      showInteractionDialog<List<ImageUploadResult>>(
                         context: ctx,
                         builder: (_) => MultiImageUploadDialog(
                           imagePaths: paths,
@@ -682,29 +687,29 @@ void main() {
                 sawLastImage = true;
               }
             }
-            if (find.byType(Slider).evaluate().isNotEmpty && sawLastImage) {
+            if (find.byType(FluxSlider).evaluate().isNotEmpty && sawLastImage) {
               break;
             }
             await tester.drag(scrollableFinder, const Offset(0, -80));
             await tester.pump();
           }
-          await tester.ensureVisible(find.byType(Slider));
+          await tester.ensureVisible(find.byType(FluxSlider));
           await tester.pumpAndSettle();
 
           expect(sawLastImage, isTrue, reason: '低高度横屏应能顺滑滚动看到最后一张图片');
-          expect(find.byType(Slider), findsOneWidget);
+          expect(find.byType(FluxSlider), findsOneWidget);
           expect(
             tester
                 .getRect(scrollViewFinder)
-                .overlaps(tester.getRect(find.byType(Slider))),
+                .overlaps(tester.getRect(find.byType(FluxSlider))),
             isTrue,
           );
           await tester.ensureVisible(
-            find.byIcon(Symbols.photo_size_select_large_rounded),
+            findAppIcon(AppIcons.imageSize),
           );
           await tester.pumpAndSettle();
           expect(
-            find.byIcon(Symbols.photo_size_select_large_rounded),
+            findAppIcon(AppIcons.imageSize),
             findsOneWidget,
           );
           expect(flutterErrors, isEmpty);
@@ -712,8 +717,8 @@ void main() {
           // 点击提交并验证全部 9 张图按原 sourceIndex 完整返回。
           await tester.tap(
             find.descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(FilledButton),
+              of: find.byType(FluxAlertDialog),
+              matching: findFluxButton(FluxButtonVariant.filled),
             ),
           );
           await _pumpUntilCondition(
@@ -765,10 +770,10 @@ void main() {
           await tester.pumpWidget(
             _wrapApp(
               Builder(
-                builder: (ctx) => ElevatedButton(
+                builder: (ctx) => FluxButton(
                   onPressed: () {
                     unawaited(
-                      showDialog<List<ImageUploadResult>>(
+                      showInteractionDialog<List<ImageUploadResult>>(
                         context: ctx,
                         builder: (_) => MultiImageUploadDialog(
                           imagePaths: paths,
@@ -820,7 +825,7 @@ void main() {
                 sawLastImage = true;
               }
             }
-            if (find.byType(Slider).evaluate().isNotEmpty &&
+            if (find.byType(FluxSlider).evaluate().isNotEmpty &&
                 find
                     .byIcon(Symbols.photo_size_select_large_rounded)
                     .evaluate()
@@ -831,14 +836,14 @@ void main() {
             await tester.drag(scrollableFinder, const Offset(0, -100));
             await tester.pump();
           }
-          await tester.ensureVisible(find.byType(Slider));
+          await tester.ensureVisible(find.byType(FluxSlider));
           await tester.pumpAndSettle();
 
           expect(sawLastImage, isTrue);
-          final sliderFinder = find.byType(Slider);
+          final sliderFinder = find.byType(FluxSlider);
           expect(sliderFinder, findsOneWidget);
           expect(
-            find.byIcon(Symbols.photo_size_select_large_rounded),
+            findAppIcon(AppIcons.imageSize),
             findsOneWidget,
           );
           expect(flutterErrors, isEmpty);
@@ -850,8 +855,8 @@ void main() {
 
           await tester.tap(
             find.descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(FilledButton),
+              of: find.byType(FluxAlertDialog),
+              matching: findFluxButton(FluxButtonVariant.filled),
             ),
           );
           await _pumpUntilCondition(
@@ -1007,7 +1012,7 @@ void main() {
             ),
           );
           expect(rawImage.image, isNotNull);
-          expect(find.byIcon(Symbols.broken_image_rounded), findsNothing);
+          expect(findAppIcon(AppIcons.imageBroken), findsNothing);
           expect(find.text(S.current.appearance_bgImage), findsOneWidget);
           await tester.pump(const Duration(milliseconds: 16));
         }
@@ -1032,7 +1037,7 @@ void main() {
             isNotNull,
             reason: '经 gaplessPlayback 切换 B 解码期间每一帧都不得闪白',
           );
-          expect(find.byIcon(Symbols.broken_image_rounded), findsNothing);
+          expect(findAppIcon(AppIcons.imageBroken), findsNothing);
           final provider = imageWidget.image as AdaptiveFileImage;
           if (provider.file.path == fileB.path && rawImage.image != null) {
             final pixel = await _samplePixel(tester, rawImage.image!, 56, 56);
@@ -1086,7 +1091,7 @@ void main() {
         );
         expect(requestedPaths, [existingFile.path]);
         expect(find.byType(Image), findsNothing);
-        expect(find.byIcon(Symbols.broken_image_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.imageBroken), findsNothing);
         expect(find.text(S.current.appearance_bgImage), findsOneWidget);
 
         // 2. 返回 true 后展示 AdaptiveFileImage(112×112, cover)。
@@ -1138,14 +1143,14 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(find.byType(Image), findsNothing);
-        expect(find.byIcon(Symbols.broken_image_rounded), findsOneWidget);
+        expect(findAppIcon(AppIcons.imageBroken), findsOneWidget);
         expect(find.text(S.current.appearance_bgMissing), findsOneWidget);
 
         pending[pathB]!.single.complete(true);
         await tester.pump();
         await tester.pump();
         expect(find.byType(Image), findsNothing);
-        expect(find.byIcon(Symbols.broken_image_rounded), findsOneWidget);
+        expect(findAppIcon(AppIcons.imageBroken), findsOneWidget);
         expect(find.text(S.current.appearance_bgMissing), findsOneWidget);
 
         // 5. 反向代次隔离：快速切换 D -> existingFile，后返回的过期 D=false 不得覆盖有效预览。
@@ -1189,7 +1194,7 @@ void main() {
           ),
         );
         expect(requestedPaths.length, countBeforeNull);
-        expect(find.byIcon(Symbols.broken_image_rounded), findsOneWidget);
+        expect(findAppIcon(AppIcons.imageBroken), findsOneWidget);
 
         // 7. 默认真实 File.exists() 路径准确识别存在与缺失。
         await tester.pumpWidget(
@@ -1218,7 +1223,7 @@ void main() {
         );
         await _pumpUntilCondition(
           tester,
-          () => find.byIcon(Symbols.broken_image_rounded).evaluate().isNotEmpty,
+          () => findAppIcon(AppIcons.imageBroken).evaluate().isNotEmpty,
           timeoutMessage: '默认真实 File.exists() 未在缺失文件上回退缺失态',
         );
       },
@@ -1245,10 +1250,10 @@ void main() {
         await tester.pumpWidget(
           _wrapApp(
             Builder(
-              builder: (ctx) => ElevatedButton(
+              builder: (ctx) => FluxButton(
                 onPressed: () {
                   unawaited(
-                    showDialog<ImageUploadResult>(
+                    showInteractionDialog<ImageUploadResult>(
                       context: ctx,
                       builder: (_) => ImageUploadDialog(
                         imagePath: posterFile.path,
@@ -1274,7 +1279,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
 
         await tester.tap(
-          find.widgetWithText(FilledButton, S.current.common_upload),
+          findFluxButton(FluxButtonVariant.filled, S.current.common_upload),
         );
         await _pumpUntilCondition(
           tester,

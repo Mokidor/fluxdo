@@ -1,6 +1,7 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
@@ -21,7 +22,7 @@ class PostNoticeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
     final isCustom = notice.type == 'custom';
@@ -55,12 +56,12 @@ class PostNoticeWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildContent(ThemeData theme, Color iconColor) {
+  Widget _buildContent(FluxThemeData theme, Color iconColor) {
     switch (notice.type) {
       case 'new_user':
         return _buildTextNotice(
           theme,
-          icon: FontAwesomeIcons.handsClapping,
+          icon: AppIcons.applause,
           iconColor: iconColor,
           text: S.current.post_firstPostNotice(username),
         );
@@ -71,7 +72,7 @@ class PostNoticeWidget extends StatelessWidget {
             : S.current.post_longTimeAgo;
         return _buildTextNotice(
           theme,
-          icon: FontAwesomeIcons.solidHandPointRight,
+          icon: AppIcons.pointRight,
           iconColor: iconColor,
           text: S.current.post_returningUserNotice(username, timeText),
         );
@@ -82,8 +83,8 @@ class PostNoticeWidget extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: FaIcon(
-                  FontAwesomeIcons.triangleExclamation,
+                child: AppIcon(
+                  AppIcons.warning,
                   size: 14,
                   color: iconColor,
                 ),
@@ -114,8 +115,8 @@ class PostNoticeWidget extends StatelessWidget {
   }
 
   Widget _buildTextNotice(
-    ThemeData theme, {
-    required FaIconData icon,
+    FluxThemeData theme, {
+    required AppIconSpec icon,
     required Color iconColor,
     required String text,
   }) {
@@ -124,7 +125,7 @@ class PostNoticeWidget extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.only(top: 2),
-          child: FaIcon(icon, size: 14, color: iconColor),
+          child: AppIcon(icon, size: 14, color: iconColor),
         ),
         const SizedBox(width: 8),
         Expanded(

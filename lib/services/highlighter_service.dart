@@ -3,7 +3,8 @@ import 'dart:collection';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../theme/app_colors.dart';
 import 'highlight/highlight_native_bindings.dart';
@@ -13,7 +14,6 @@ export 'highlight/highlight_native_bindings.dart'
 
 /// 持久化后台高亮 Worker（每个 Worker 持有独立 Isolate，共享进程内 Rust 语法集）。
 class _HighlightWorker {
-  Isolate? _isolate;
   SendPort? _sendPort;
   Completer<void>? _readyCompleter;
   final bool warmUpOnStart;
@@ -29,17 +29,19 @@ class _HighlightWorker {
 
     final receivePort = ReceivePort();
     try {
-      _isolate = await Isolate.spawn(_isolateMain, (
-        receivePort.sendPort,
-        warmUpOnStart,
-      ));
-      _sendPort = await receivePort.first as SendPort;
+      await Isolate.spawn(_isolateMain, (receivePort.sendPort, warmUpOnStart));
+      final port = await receivePort.first as SendPort;
+      if (identical(_readyCompleter, completer)) {
+        _sendPort = port;
+      } else {
+        // 启动过程中已关闭，不能用迟到的端口覆盖新 Worker。
+        port.send(null);
+      }
       completer.complete();
     } catch (e, st) {
-      _readyCompleter = null;
-      receivePort.close();
+      if (identical(_readyCompleter, completer)) _readyCompleter = null;
       completer.completeError(e, st);
-      rethrow;
+      return completer.future;
     } finally {
       receivePort.close();
     }
@@ -97,9 +99,8 @@ class _HighlightWorker {
   }
 
   void shutdown() {
+    // 已提交的任务先复制结果并归还 Rust 内存，再按消息顺序退出。
     _sendPort?.send(null);
-    _isolate?.kill(priority: Isolate.immediate);
-    _isolate = null;
     _sendPort = null;
     _readyCompleter = null;
   }
@@ -264,12 +265,15 @@ class HighlighterService {
     final existing = _inFlight[key];
     if (existing != null) return existing;
 
-    final future = _pool.highlight(code, language).then((result) {
-      _addToCache(key, result);
-      return result;
-    }).whenComplete(() {
-      _inFlight.remove(key);
-    });
+    final future = _pool
+        .highlight(code, language)
+        .then((result) {
+          _addToCache(key, result);
+          return result;
+        })
+        .whenComplete(() {
+          _inFlight.remove(key);
+        });
     _inFlight[key] = future;
     return future;
   }
@@ -290,7 +294,8 @@ class HighlighterService {
     table[HighlightSlot.keyword] = syntax['keyword'];
     table[HighlightSlot.type] = syntax['title.class_'] ?? syntax['type'];
     table[HighlightSlot.builtin] = syntax['built_in'] ?? syntax['type'];
-    table[HighlightSlot.function] = syntax['title.function_'] ?? syntax['title'];
+    table[HighlightSlot.function] =
+        syntax['title.function_'] ?? syntax['title'];
     table[HighlightSlot.string] = syntax['string'];
     table[HighlightSlot.number] = syntax['number'] ?? syntax['literal'];
     table[HighlightSlot.comment] = syntax['comment'];
@@ -408,7 +413,8 @@ class _HighlightCodeBlockState extends State<HighlightCodeBlock> {
   @override
   void didUpdateWidget(HighlightCodeBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.code != widget.code || oldWidget.language != widget.language) {
+    if (oldWidget.code != widget.code ||
+        oldWidget.language != widget.language) {
       _cachedTextSpan = null;
       _initOrLoad();
     }
@@ -448,7 +454,8 @@ class _HighlightCodeBlockState extends State<HighlightCodeBlock> {
 
   @override
   Widget build(BuildContext context) {
-    final baseStyle = widget.textStyle ?? HighlighterService.instance.firaCodeStyle;
+    final baseStyle =
+        widget.textStyle ?? HighlighterService.instance.firaCodeStyle;
     final syntax = context.appColors.syntax;
 
     final spans = _spans;
@@ -474,7 +481,7 @@ class _HighlightCodeBlockState extends State<HighlightCodeBlock> {
     return Container(
       color: widget.backgroundColor,
       padding: widget.padding,
-      child: SelectableText.rich(textSpan),
+      child: FluxSelectableText.rich(textSpan),
     );
   }
 }

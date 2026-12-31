@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show BlockNode;
@@ -24,6 +25,7 @@ import '../../utils/time_utils.dart';
 import '../post/post_item/quote_selection_helper.dart';
 import '../post/post_item/render_parse_cache.dart';
 import '../post/post_interaction_scope.dart';
+import '../post/post_reply.dart';
 import '../crypto/crypto_decrypt_sheet.dart';
 import '../../services/crypto/crypto_cipher_format.dart';
 import '../post/post_item/widgets/post_footer_section/post_footer_section.dart';
@@ -33,6 +35,7 @@ import '../post/post_typography.dart';
 import '../post/small_action_item.dart';
 import '../common/radial_long_press_menu.dart';
 import '../common/smart_avatar.dart';
+import '../share/share_post_selection.dart';
 import '../user/avatar_action_menu.dart';
 import 'nested_collapsed_bar.dart';
 import 'nested_post_gutter.dart';
@@ -161,7 +164,7 @@ class NestedPostCard extends ConsumerStatefulWidget {
   final bool isLastChild;
   final bool isLoggedIn;
   final Set<String> blockedUsernames;
-  final void Function(Post? replyToPost, {String? initialContent}) onReply;
+  final TopicPostReply onReply;
   final void Function(Post post) onEdit;
   final void Function(int postId) onRefreshPost;
   final void Function(int postNumber) onJumpToPost;
@@ -514,7 +517,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
   }
 
   Color _resolveLineColor(
-    ThemeData theme,
+    FluxThemeData theme,
     _ResolvedNestedStyle style, {
     required bool highlighted,
   }) {
@@ -535,7 +538,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final post = widget.node.post;
     final isRoot = widget.depth == 0;
     final lineStyle = ref.watch(
@@ -635,8 +638,8 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
           if (isDeletedPlaceholder)
             SizedBox(
               width: metrics.gutterWidth,
-              child: Icon(
-                Symbols.delete_rounded,
+              child: AppIcon(
+                AppIcons.trash,
                 size: 14,
                 color: theme.colorScheme.onSurfaceVariant.withValues(
                   alpha: 0.4,
@@ -657,8 +660,8 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
           width: metrics.gutterWidth,
           height: metrics.avatarSize,
           child: Center(
-            child: Icon(
-              Symbols.delete_rounded,
+            child: AppIcon(
+              AppIcons.trash,
               size: 18,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
             ),
@@ -972,7 +975,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
   /// 帖子文章区
   Widget _buildArticle(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     Post post, {
     required _ResolvedNestedStyle style,
     required _NestedLayoutMetrics metrics,
@@ -1068,15 +1071,16 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                 showFloorNumber: showInlineFloorNumber,
               ),
               onReply: widget.isLoggedIn
-                  ? ({initialContent}) => widget.onReply(
-                      post.postNumber == 1 ? null : post,
-                      initialContent: initialContent,
-                    )
+                  ? widget.onReply.forPost(post.postNumber == 1 ? null : post)
                   : null,
               onEdit: widget.isLoggedIn && post.canEdit
                   ? () => widget.onEdit(post)
                   : null,
-              onShareAsImage: null,
+              onShareAsImage: ShareSelectionScope.entry(
+                context,
+                widget.topicId,
+                post,
+              ),
               onRefreshPost: widget.onRefreshPost,
               onJumpToPost: widget.onJumpToPost,
               onSolutionChanged: widget.onSolutionChanged,
@@ -1095,7 +1099,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
   }
 
   /// 已删除帖子标签（图标已在头像位置，这里只显示文字）
-  Widget _buildDeletedLabel(ThemeData theme) {
+  Widget _buildDeletedLabel(FluxThemeData theme) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Text(
@@ -1109,7 +1113,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
   }
 
   Widget _buildHeader(
-    ThemeData theme,
+    FluxThemeData theme,
     Post post,
     bool isOp, {
     required bool showInlineAvatar,
@@ -1121,38 +1125,44 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         if (showInlineAvatar) ...[
-          RadialLongPressMenu(
-            onTap: () => EmbeddedStackScope.openProfile(context, post.username),
-            itemsBuilder: () => buildAvatarMenuItems(
-              context,
-              username: post.username,
-              topicId: widget.topicId,
-              postNumber: post.postNumber,
-              onMentionUser: widget.isLoggedIn
-                  ? (u) => widget.onReply(null, initialContent: '@$u ')
-                  : null,
-            ),
-            pressAreaIndicatorBuilder: (ctx, rect, opacity) => Opacity(
-              opacity: opacity,
+          ShareSelectableAvatar(
+            topicId: widget.topicId,
+            post: post,
+            size: metrics.avatarSize,
+            child: RadialLongPressMenu(
+              onTap: () =>
+                  EmbeddedStackScope.openProfile(context, post.username),
+              itemsBuilder: () => buildAvatarMenuItems(
+                context,
+                username: post.username,
+                topicId: widget.topicId,
+                postNumber: post.postNumber,
+                onMentionUser: widget.isLoggedIn
+                    ? (u) => widget.onReply(null, initialContent: '@$u ')
+                    : null,
+              ),
+              pressAreaIndicatorBuilder: (ctx, rect, opacity) => Opacity(
+                opacity: opacity,
+                child: SmartAvatar(
+                  imageUrl: post.avatarTemplate.isNotEmpty
+                      ? NestedPostAvatar.resolveUrl(post.avatarTemplate)
+                      : null,
+                  radius: rect.shortestSide / 2,
+                  fallbackText: post.username,
+                  border: Border.all(
+                    color: FluxTheme.of(ctx).colorScheme.primary,
+                    width: 2,
+                  ),
+                ),
+              ),
               child: SmartAvatar(
                 imageUrl: post.avatarTemplate.isNotEmpty
                     ? NestedPostAvatar.resolveUrl(post.avatarTemplate)
                     : null,
-                radius: rect.shortestSide / 2,
+                radius: metrics.avatarSize / 2,
+                backgroundColor: theme.colorScheme.surfaceContainerHighest,
                 fallbackText: post.username,
-                border: Border.all(
-                  color: Theme.of(ctx).colorScheme.primary,
-                  width: 2,
-                ),
               ),
-            ),
-            child: SmartAvatar(
-              imageUrl: post.avatarTemplate.isNotEmpty
-                  ? NestedPostAvatar.resolveUrl(post.avatarTemplate)
-                  : null,
-              radius: metrics.avatarSize / 2,
-              backgroundColor: theme.colorScheme.surfaceContainerHighest,
-              fallbackText: post.username,
             ),
           ),
           const SizedBox(width: 6),
@@ -1194,8 +1204,8 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
         ],
         if (post.replyToPostNumber > 0 && post.replyToUser != null) ...[
           const SizedBox(width: 4),
-          Icon(
-            Symbols.subdirectory_arrow_right_rounded,
+          AppIcon(
+            AppIcons.nestedReply,
             size: 13,
             color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
           ),
@@ -1228,7 +1238,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
 
   /// 紧凑操作栏左侧的元信息：时间 + 可选楼层号 + 未读圆点
   Widget _buildMetaInfo(
-    ThemeData theme,
+    FluxThemeData theme,
     Post post, {
     required bool showFloorNumber,
   }) {
@@ -1282,7 +1292,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
   }
 
   Widget _buildChildren(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required _NestedLayoutMetrics metrics,
   }) {
     final allChildren = _visibleChildren;
@@ -1354,7 +1364,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
 
   /// 子回复底部的轻量操作行：左侧「展开其余 N 条 / 加载更多」，右侧「收起」。
   Widget _buildChildrenFooter(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required int remainingLocal,
     required bool canLoadMoreRemote,
     required bool canCollapse,
@@ -1377,7 +1387,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
               child: SizedBox(
                 width: 14,
                 height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
+                child: FluxCircularProgress(size: 36, strokeWidth: 2),
               ),
             )
           : _InlineTextAction(
@@ -1408,7 +1418,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
     );
   }
 
-  Widget _buildPendingChildrenButton(ThemeData theme) {
+  Widget _buildPendingChildrenButton(FluxThemeData theme) {
     return _InlineTextAction(
       label: context.l10n.nested_newReplies(_pendingChildren.length),
       color: context.emphasis.accent,
@@ -1436,16 +1446,16 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
     );
   }
 
-  Widget _buildContinueThread(ThemeData theme) {
+  Widget _buildContinueThread(FluxThemeData theme) {
     final pillShape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(9999),
     );
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
       shape: pillShape,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        customBorder: pillShape,
+      child: FluxPressable(
+        shape: pillShape,
         onTap: () => showNestedThreadSheet(
           context: context,
           node: widget.node,
@@ -1467,8 +1477,8 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.subdirectory_arrow_right_rounded,
+              AppIcon(
+                AppIcons.nestedReply,
                 size: 14,
                 color: context.emphasis.accent,
               ),
@@ -1507,16 +1517,16 @@ class _InlineTextAction extends StatelessWidget {
     final shape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(6),
     );
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
+    return FluxSurface(
+      kind: FluxSurfaceKind.clear,
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: shape,
+        shape: shape,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
           child: Text(
             label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            style: FluxTheme.of(context).textTheme.labelSmall?.copyWith(
               color: color,
               fontWeight: fontWeight,
             ),

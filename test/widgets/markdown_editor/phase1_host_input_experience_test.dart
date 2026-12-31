@@ -1,10 +1,12 @@
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -26,6 +28,8 @@ import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_c
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show LinkRun;
 import 'package:fluxdo_render/semantic_editor.dart';
+
+import 'rich_tool_test_host.dart';
 
 class _StubSemanticCodec extends SemanticComposerCodec {
   _StubSemanticCodec();
@@ -103,12 +107,11 @@ Future<void> _pumpComposer(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: locale,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(resizeToAvoidBottomInset: false, body: child),
+          home: FluxScaffold(resizeToAvoidBottomInset: false, body: child),
         ),
       ),
     ),
@@ -127,7 +130,7 @@ void main() {
       expect(kDefaultRichVisibleTools, isNot(contains('clearFormatting')));
 
       final tool = richEditorTools.firstWhere((t) => t.id == 'clearFormatting');
-      expect(tool.icon, FontAwesomeIcons.eraser);
+      expect(tool.icon, AppIcons.clearFormat);
       expect(tool.hasMenu, isFalse);
     });
 
@@ -193,15 +196,7 @@ void main() {
       state.applyLink('https://example.com');
 
       final tool = richEditorTools.firstWhere((t) => t.id == 'clearFormatting');
-      tool.run(
-        RichToolContext(
-          state: state,
-          onInsertLink: () {},
-          onPickImage: () {},
-          onToggleInlineSpoiler: () {},
-          onSetHeading: (_) {},
-        ),
-      );
+      tool.run(richToolTestHost(state));
 
       final block = state.blocks.first as TextBlock;
       expect(block.content.isRangeFullyMarked(0, 5, MarkKind.strong), isFalse);
@@ -229,10 +224,9 @@ void main() {
     testWidgets('clearFormatting 工具在本地化上下文中解析正确标签', (tester) async {
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const SizedBox.shrink(),
           ),

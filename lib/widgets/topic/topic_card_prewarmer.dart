@@ -1,7 +1,8 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show GlyphPrebaker;
-import 'package:material_ui/material_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/topic.dart';
@@ -242,15 +243,6 @@ class _CardPrewarmScopeState<T> extends State<CardPrewarmScope<T>> {
       ]) {
         if (p != null) paragraphs.add(p);
       }
-      for (final (_, p) in l.titleIcons) {
-        paragraphs.add(p);
-      }
-      for (final (_, p) in l.bandIcons) {
-        paragraphs.add(p);
-      }
-      for (final (_, p) in l.statsIcons) {
-        paragraphs.add(p);
-      }
       for (final (_, p) in l.extraTexts) {
         paragraphs.add(p);
       }
@@ -297,7 +289,7 @@ class TopicCardPrewarmScope extends StatelessWidget {
       items: topics,
       signature: (
         identityHashCode(topics),
-        TopicCardLayout.themeSignature(Theme.of(context)),
+        TopicCardLayout.themeSignature(FluxTheme.of(context)),
         topicCardWidthFor(context),
         statsAvailableWidth,
         messageStyle,

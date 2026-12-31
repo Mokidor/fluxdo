@@ -2,43 +2,88 @@
 """同一核心版本复用一个 GitHub Release，上传完整产物后公开。"""
 
 import argparse
-from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
-
-TAG_PATTERN = re.compile(
-    r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-)
+from generate_distribution_manifests import DEFAULT_REPO, checksum, validate_manifests
+from release import MACOS, MANAGERS, Version, release_assets
 
 
-@dataclass(frozen=True)
-class Version:
-    core: tuple[int, int, int]
-    prerelease: tuple[str, ...]
+APPCAST_FILES = {f"appcast-macos-{arch}.xml" for arch in MACOS}
 
-    @property
-    def precedence(self):
-        identifiers = tuple(
-            (0, int(part)) if part.isdigit() else (1, part)
-            for part in self.prerelease
+
+def validate_assets(
+    version,
+    directory,
+    *,
+    repository=None,
+    allow_partial=False,
+    allow_missing_appcast=False,
+    force_prerelease=False,
+):
+    # 任何远程写入前完成整套检查，避免残缺的重跑把已公开的版本改回草稿。
+    effective_prerelease = bool(version.prerelease) or bool(force_prerelease)
+    allowed_names = set(release_assets(version))
+    if effective_prerelease:
+        allowed_names.discard(MANAGERS)
+    allowed_expected = allowed_names | {f"{name}.sha256" for name in allowed_names}
+
+    files = {path.name: path for path in directory.iterdir()}
+    if not files:
+        raise ValueError("发布目录中没有产物")
+
+    if allow_partial:
+        payload_names = {name for name in files if not name.endswith(".sha256")}
+        unknown = payload_names - allowed_names
+        if unknown or not payload_names:
+            raise ValueError(
+                f"发布产物不匹配，多出 {sorted(unknown)}"
+                if unknown
+                else "发布目录中没有可发布产物"
+            )
+        expected = payload_names | {f"{name}.sha256" for name in payload_names}
+        if files.keys() != expected:
+            raise ValueError(
+                f"发布产物不匹配，缺少 {sorted(expected - files.keys())}，"
+                f"多出 {sorted(files.keys() - expected)}"
+            )
+        names_to_verify = payload_names
+    else:
+        required_names = set(allowed_names)
+        if allow_missing_appcast:
+            required_names -= APPCAST_FILES
+        required_expected = required_names | {f"{name}.sha256" for name in required_names}
+        missing = required_expected - files.keys()
+        extra = files.keys() - allowed_expected
+        if missing or extra:
+            raise ValueError(
+                f"发布产物不匹配，缺少 {sorted(missing)}，"
+                f"多出 {sorted(extra)}"
+            )
+        names_to_verify = {name for name in files if not name.endswith(".sha256")}
+        missing_checksums = {f"{name}.sha256" for name in names_to_verify} - files.keys()
+        if missing_checksums:
+            raise ValueError(f"发布产物不匹配，缺少 {sorted(missing_checksums)}，多出 []")
+
+    for path in files.values():
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"无效或空的发布文件 {path.name}")
+    hashes = {name: checksum(path) for name, path in files.items()}
+    for name in sorted(names_to_verify):
+        content = files[f"{name}.sha256"].read_text(encoding="utf-8")
+        if content != f"{hashes[name]}  ./{name}\n":
+            raise ValueError(f"SHA-256 不匹配 {name}")
+    if not effective_prerelease and MANAGERS in files:
+        validate_manifests(
+            files[MANAGERS],
+            version.core_version,
+            hashes,
+            repo=repository or DEFAULT_REPO,
         )
-        return (*self.core, not self.prerelease, identifiers)
-
-    @classmethod
-    def from_tag(cls, tag):
-        match = TAG_PATTERN.fullmatch(tag)
-        if match is None:
-            return None
-        prerelease = tuple(match[4].split(".")) if match[4] else ()
-        if any(part.isdigit() and len(part) > 1 and part[0] == "0" for part in prerelease):
-            return None
-        return cls(tuple(int(match[index]) for index in (1, 2, 3)), prerelease)
+    return hashes
 
 
 def api(endpoint, *, method="GET", payload=None):
@@ -95,14 +140,24 @@ def publish_release(
     target_commitish=None,
     keep_existing_assets=False,
     force_prerelease=False,
+    allow_partial=False,
+    allow_missing_appcast=False,
 ):
     version = Version.from_tag(tag)
     if version is None:
         raise ValueError(f"无法识别应用版本标签 {tag}")
-    assets = sorted(path for path in assets_directory.iterdir() if path.is_file())
-    if not assets:
-        raise ValueError("发布目录中没有产物")
+    hashes = validate_assets(
+        version,
+        assets_directory,
+        repository=repository,
+        allow_partial=allow_partial or keep_existing_assets,
+        allow_missing_appcast=allow_missing_appcast,
+        force_prerelease=force_prerelease,
+    )
+    assets = [assets_directory / name for name in sorted(hashes)]
     notes = notes_path.read_text(encoding="utf-8")
+    if not notes.strip():
+        raise ValueError("发布说明不能为空")
     endpoint = f"repos/{repository}/releases"
     is_prerelease = bool(version.prerelease) or bool(force_prerelease)
 
@@ -163,13 +218,28 @@ def publish_release(
         check=True,
     )
     uploaded = list_all(f"{release_endpoint}/assets")
-    uploaded_sizes = {asset["name"]: asset["size"] for asset in uploaded}
-    assets_match = (
-        all(uploaded_sizes.get(name) == size for name, size in expected.items())
-        if preserve_unlisted
-        else uploaded_sizes == expected
+    uploaded_by_name = {asset["name"]: asset for asset in uploaded}
+    if preserve_unlisted:
+        assets_match = all(
+            name in uploaded_by_name and uploaded_by_name[name]["size"] == size
+            for name, size in expected.items()
+        )
+    else:
+        assets_match = (
+            len(uploaded) == len(expected)
+            and {asset["name"]: asset["size"] for asset in uploaded} == expected
+        )
+    digest_mismatch = any(
+        asset["name"] in hashes
+        and asset.get("digest")
+        and asset["digest"] != f"sha256:{hashes[asset['name']]}"
+        for asset in uploaded
     )
-    if not assets_match or any(asset["state"] != "uploaded" for asset in uploaded):
+    if (
+        not assets_match
+        or any(asset["state"] != "uploaded" for asset in uploaded)
+        or digest_mismatch
+    ):
         raise RuntimeError("Release 产物尚未完整上传，保留草稿供重跑")
 
     api(
@@ -200,12 +270,14 @@ def main():
     parser.add_argument("--target-commitish", default=os.environ.get("GITHUB_SHA"))
     parser.add_argument("--keep-existing-assets", action="store_true")
     parser.add_argument("--force-prerelease", action="store_true")
+    parser.add_argument("--allow-partial", action="store_true")
+    parser.add_argument("--allow-missing-appcast", action="store_true")
     args = parser.parse_args()
     version = Version.from_tag(args.tag)
     if version is None:
         parser.error(f"无法识别应用版本标签 {args.tag}")
     if args.print_core:
-        print(".".join(map(str, version.core)))
+        print(version.core_version)
         return
     if not args.repo:
         parser.error("需要 --repo 或 GITHUB_REPOSITORY")
@@ -218,10 +290,15 @@ def main():
         target_commitish=args.target_commitish,
         keep_existing_assets=args.keep_existing_assets,
         force_prerelease=args.force_prerelease,
+        allow_partial=args.allow_partial,
+        allow_missing_appcast=args.allow_missing_appcast,
     )
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as destination:
             destination.write(f"published={str(published).lower()}\n")
+            ipa_path = args.assets / "fluxdo-unsigned.ipa"
+            if published and ipa_path.is_file():
+                destination.write(f"ipa_size={ipa_path.stat().st_size}\n")
 
 
 if __name__ == "__main__":

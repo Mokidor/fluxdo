@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/search_result.dart';
@@ -165,7 +166,7 @@ class _TopicStatisticsState extends State<TopicStatistics> {
                   users: participants.take(_maxStackedAvatars),
                 )
               : null,
-          icon: Symbols.group_rounded,
+          icon: AppIcons.people,
           value: NumberUtils.formatCount(count),
           label: l10n.topicDetail_participantsLabel,
           semanticLabel: l10n.topicDetail_participantCount(count),
@@ -173,7 +174,7 @@ class _TopicStatisticsState extends State<TopicStatistics> {
         ),
       if (detail.likeCount > 0)
         _StatItem(
-          icon: Symbols.favorite_rounded,
+          icon: AppIcons.heart,
           value: NumberUtils.formatCount(detail.likeCount),
           label: l10n.topicDetail_likesLabel,
           semanticLabel: l10n.topicDetail_totalLikes(detail.likeCount),
@@ -182,7 +183,7 @@ class _TopicStatisticsState extends State<TopicStatistics> {
         ),
       if (detail.links.isNotEmpty)
         _StatItem(
-          icon: Symbols.link_rounded,
+          icon: AppIcons.link,
           value: NumberUtils.formatCount(detail.links.length),
           label: l10n.topicDetail_linksLabel,
           semanticLabel: l10n.topicDetail_linkCount(detail.links.length),
@@ -190,7 +191,7 @@ class _TopicStatisticsState extends State<TopicStatistics> {
         ),
       if (minutes > 3)
         _StatItem(
-          icon: Symbols.menu_book_rounded,
+          icon: AppIcons.openBook,
           value: '$minutes',
           label: l10n.topicDetail_readMinutesLabel,
           semanticLabel: l10n.topicDetail_readMinutes(minutes),
@@ -222,7 +223,7 @@ class _StatItem extends StatelessWidget {
 
   /// 替代图标显示的前导组件（参与者头像堆叠）
   final Widget? leading;
-  final IconData icon;
+  final AppIconSpec icon;
   final String value;
   final String label;
   final String semanticLabel;
@@ -230,7 +231,7 @@ class _StatItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
     final textStyle = theme.textTheme.bodySmall ?? const TextStyle();
     final content = Padding(
@@ -265,7 +266,7 @@ class _StatItem extends StatelessWidget {
             ),
             if (onTap != null)
               inlineIconSpan(
-                Symbols.chevron_right_rounded,
+                AppIcons.chevronRight,
                 size: 14,
                 color: color.withValues(alpha: 0.5),
                 textStyle: textStyle,
@@ -281,8 +282,8 @@ class _StatItem extends StatelessWidget {
       excludeSemantics: true,
       child: onTap == null
           ? content
-          : InkWell(
-              customBorder: RoundedSuperellipseBorder(
+          : FluxPressable(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
               onTap: onTap,

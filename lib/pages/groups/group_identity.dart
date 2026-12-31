@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/user_group.dart';
@@ -15,7 +16,7 @@ class GroupAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final name = group.displayName.trim();
     return ExcludeSemantics(
       child: Container(
@@ -56,32 +57,32 @@ class GroupMembershipLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final (icon, label) = switch (group) {
       UserGroupDetail(isOwner: true) => (
-        Symbols.shield_person_rounded,
+        AppIcons.verifiedUser,
         context.l10n.group_owner,
       ),
       UserGroupDetail(isMember: true) => (
-        Symbols.check_circle_rounded,
+        AppIcons.checkCircle,
         context.l10n.group_joined,
       ),
       UserGroupDetail(automatic: true) => (
-        Symbols.manage_accounts_rounded,
+        AppIcons.manageAccount,
         context.l10n.group_automaticGroups,
       ),
       UserGroupDetail(publicAdmission: true) => (
-        Symbols.group_add_rounded,
+        AppIcons.groupAdd,
         context.l10n.group_openAdmission,
       ),
       UserGroupDetail(allowMembershipRequests: true) => (
-        Symbols.person_add_rounded,
+        AppIcons.addUser,
         context.l10n.group_request,
       ),
-      _ => (Symbols.lock_outline_rounded, context.l10n.group_invitationOnly),
+      _ => (AppIcons.topicClosed, context.l10n.group_invitationOnly),
     };
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
+        AppIcon(
           icon,
           size: 16,
           color: group.isMember || group.isOwner

@@ -1,7 +1,7 @@
 name: fluxdo
 description: "A new Flutter project."
 publish_to: 'none'
-version: 0.2.33+2026121422
+version: 0.2.34-beta.0+2026121518
 
 environment:
   sdk: ^3.14.0
@@ -22,17 +22,16 @@ workspace:
   - packages/common_ui
   - packages/enhanced_cookie_jar
   - packages/extended_image_lite
+  - packages/flux_ui
+  - packages/fluxdo_webview
   - packages/fluxdo_js_runtime
   - packages/fluxdo_ocr
   - packages/fluxdo_render
   - packages/fluxdo_plugin_runtime
-  - packages/m3e_ui
   - packages/pangutext
   - packages/paper_shaders
 
 dependencies:
-  cupertino_ui: ^1.1.7
-  material_ui: ^1.11.1
   desktop_multi_window: ^0.3.1
   flutter:
     sdk: flutter
@@ -60,7 +59,8 @@ dependencies:
   cookie_jar: ^4.0.9
   # Android 旧版曾用 9.x 保存凭据；保留 10.x 的迁移能力，支持跨版本升级。
   flutter_secure_storage: ^10.3.4
-  flutter_inappwebview: ^6.2.0-beta.3
+  fluxdo_webview:
+    path: packages/fluxdo_webview
   fluxdo_js_runtime:
     path: packages/fluxdo_js_runtime
   # 自研:native Rust 解码动图(GIF/APNG/动画 WebP),绕开 Flutter Skia
@@ -83,7 +83,7 @@ dependencies:
   intl: ^0.20.3
   url_launcher: ^6.3.3
   font_awesome_flutter: ^11.0.0
-  # 全局统一图标库。详见 packages/app_icons/README 与 lib/src/app_icons.dart。
+  # 界面图标的使用与绘制规范见 docs/icon-guidelines.md。
   app_icons:
     path: packages/app_icons
   # NOTE: If updating font_awesome_flutter, run:
@@ -91,6 +91,8 @@ dependencies:
   shared_preferences: ^2.5.6
   flutter_displaymode: ^0.7.0  # Android 高刷新率支持
   dynamic_color: ^2.1.0
+  # 与 Flutter SDK 锁定的配色算法版本一致。
+  material_color_utilities: ^0.13.0
   scroll_to_index: ^3.0.1
   positioned_sliver_list: 0.2.5
   visibility_detector: ^0.4.0+2
@@ -108,10 +110,10 @@ dependencies:
     path: packages/pangutext
   ai_model_manager:
     path: packages/ai_model_manager
+  flux_ui:
+    path: packages/flux_ui
   common_ui:
     path: packages/common_ui
-  m3e_ui:
-    path: packages/m3e_ui
   paper_shaders:
     path: packages/paper_shaders
   fluxdo_render:
@@ -121,8 +123,8 @@ dependencies:
   sqlite3: ^3.9.1 # 插件任务与数据跨引擎事务
   flutter_local_notifications: ^23.0.2
   jovial_svg: ^1.1.31
-  # kroki.io mermaid 出图的 zlib+base64url 编码(纯 Dart,web 可用;
-  # 本已是 image 等包的传递依赖,显式声明)
+  mermaid_core: ^0.8.0
+  mermaid_flutter: ^0.8.0
   archive: ^4.7.1
   html: ^0.15.7
   extended_nested_scroll_view: ^6.2.1
@@ -141,12 +143,10 @@ dependencies:
   # MediaCompatService 本地副本文件名(sha1(url),确定性、重启可复用)
   crypto: ^3.0.8
   hive_ce: ^2.23.3
-  hive_ce_flutter: ^2.5.0
   dns_client: ^1.3.1
   # 安卓读取 Java 系统属性（系统代理），随配置下发给网络核心
   jni: ^1.1.2
   package_info_plus: ^10.2.2
-  pro_image_editor: ^14.29.0
   fluxdo_ocr:
     path: packages/fluxdo_ocr
   yaml: ^3.1.4
@@ -155,6 +155,8 @@ dependencies:
   flutter_math_fork: ^0.7.4
   device_info_plus: 13.3.0
   connectivity_plus: ^7.3.2
+  # 使用平台原始通知，保留网络类型不变时的出口切换。
+  connectivity_plus_platform_interface: ^2.1.0
   ota_update: ^7.1.0
   app_links: ^7.2.2
   chat_bottom_container: ^0.5.4
@@ -215,6 +217,8 @@ dependencies:
   audioplayers_linux: ^4.3.0
   audioplayers_platform_interface: ^7.2.0
   ffi: any
+  # 与统一原生核心和桥接生成器保持同一版本。
+  flutter_rust_bridge: 2.13.0
   # 性能诊断:掉帧时 app 内连接自身 VM Service 抓取当帧 timeline,
   # 自动归并出耗时 widget(debug/profile 有效,release 无 VM Service)
   vm_service: ^15.4.0
@@ -230,12 +234,6 @@ dependency_overrides:
     path: third_party/dio
   # super_native_extensions 仅读取 Android SDK 版本，但约束仍停留在 <12。
   device_info_plus: 13.3.0
-  flutter_inappwebview_linux:
-    path: packages/flutter_inappwebview_linux
-  # Windows 插件析构存在悬垂 this 回调 UAF(CF 验证 WebView 销毁时闪退),
-  # vendored 版本带 aliveGuard 修复
-  flutter_inappwebview_windows:
-    path: packages/flutter_inappwebview_windows
   # Android ImageReader 纹理路径补齐 GLES 裁切与旋转过桥，避免走 SurfaceView 穿透模糊层与截断弹框。
   # 详见 third_party/video_player_android/FLUXDO_PATCH.md 与 docs/android-video-crop.md。
   video_player_android:
@@ -247,6 +245,14 @@ dependency_overrides:
   # 若直接运行 `flutter pub get` 报以下路径不存在，请先执行 `dart tool/package_patch.dart`。
   # 原理、新增补丁与升级指南见 tool/package_patches/README.md。
   # ---------------------------------------------------------------------------
+  # 状态容器只需要 Flutter Widgets，远程组件由宿主提供。
+  flutter_riverpod:
+    path: .tooling/patched_packages/flutter_riverpod
+  rfw:
+    path: .tooling/patched_packages/rfw
+  # 系统动态色只调用平台通道，配色和缓存由主题层统一处理。
+  dynamic_color:
+    path: .tooling/patched_packages/dynamic_color
   # 为 AnimatedSvgPainter 开放通用渲染扩展钩子 SvgRenderExtension，
   # 具体性能优化与滤镜逻辑由本仓 lib/services/svg_render_hooks.dart 维护。
   full_svg_flutter:
@@ -254,10 +260,17 @@ dependency_overrides:
   # 静态 WebP 复用动图包的内容识别结果，按正文布局限制解码尺寸。
   native_animated_image:
     path: .tooling/patched_packages/native_animated_image
+  # Linux 内嵌网页复用合成器，保持 Flutter 纹理入口在关页时有效。
+  wayland_native_view:
+    path: .tooling/patched_packages/wayland_native_view
+  # Linux 子引擎关闭后不得终止主窗口正在使用的 EGL 连接。
+  desktop_multi_window:
+    path: .tooling/patched_packages/desktop_multi_window
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  path_provider_platform_interface: ^2.1.3 # 文件和语音面板测试使用独立临时目录
   analyzer: ^14.7.0 # 从实际组件实现生成插件参数契约
   jovial_svg_transformer: ^1.0.5
   melos: ^8.6.0
@@ -273,6 +286,8 @@ flutter:
   config:
     enable-swift-package-manager: false
   uses-material-design: true
+  shaders:
+    - shaders/about_sky.frag
   assets:
     - path: assets/icons/
       transformers: &svgToSi
@@ -292,8 +307,10 @@ flutter:
     - assets/certs/
     - assets/polyfill/
     - assets/cook/
+    - assets/licenses/
     - assets/themes/
     - assets/fonts/catalog.json
+    - CHANGELOG.md
     - assets/festivals/
 
 

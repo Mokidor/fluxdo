@@ -1,8 +1,10 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/app_localizations.dart';
 import 'package:fluxdo/providers/message_bus/models.dart';
 import 'package:fluxdo/providers/message_bus/notification_providers.dart';
@@ -12,20 +14,19 @@ import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/shape_presets.dart';
 import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/common/notification_icon_button.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
-ThemeData _theme(
-  ShapePreset preset,
-  Brightness brightness, {
-  bool m3e = true,
-}) => buildAppTheme(
-  ColorScheme.fromSeed(seedColor: Colors.teal, brightness: brightness),
-  AppColors.material(brightness),
-  preset.shapes,
-  ThemeState(mode: ThemeMode.light, seedColor: Colors.teal, m3eEnabled: m3e),
-  fullscreenSwipeBack: false,
-  pageBackground: false,
-);
+import '../helpers/app_icon_finder.dart';
+import '../helpers/button_group_finder.dart';
+
+FluxThemeData _theme(ShapePreset preset, Brightness brightness) =>
+    buildAppTheme(
+      buildSeedPalette(seedColor: FluxSwatches.teal, brightness: brightness),
+      AppColors.material(brightness),
+      preset.shapes,
+      ThemeState(mode: FluxThemeMode.light, seedColor: FluxSwatches.teal),
+      fullscreenSwipeBack: false,
+      pageBackground: false,
+    );
 
 BorderRadius _radius(ShapeBorder? shape) =>
     (shape! as RoundedSuperellipseBorder).borderRadius.resolve(
@@ -38,25 +39,112 @@ class _NotificationCounts extends NotificationCountNotifier {
 }
 
 void main() {
+  testWidgets('联排按钮在明暗主题切换选项时，文字与图标不淡入底色', (tester) async {
+    for (final brightness in Brightness.values) {
+      final selected = ValueNotifier<int>(0);
+      addTearDown(selected.dispose);
+      await tester.pumpWidget(
+        AppWindow(
+          key: ValueKey(brightness),
+          theme: _theme(ShapePreset.standard, brightness),
+          home: Center(
+            child: ValueListenableBuilder<int>(
+              valueListenable: selected,
+              builder: (_, value, _) => FluxButtonGroup<int>.connected(
+                minTargetHeight: 0,
+                selected: value,
+                onSelected: (next) => selected.value = next,
+                items: [
+                  for (var i = 0; i < 2; i++)
+                    FluxButtonGroupItem(
+                      value: i,
+                      label: Text('选项$i'),
+                      icon: SizedBox.square(
+                        key: ValueKey('icon-$i'),
+                        dimension: 18,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final surfaces = buttonGroupSurfaces(find.byType(FluxButtonGroup<int>));
+      await tester.tap(find.text('选项1'));
+      await tester.pump();
+      for (var frame = 0; frame <= 16; frame++) {
+        for (var i = 0; i < 2; i++) {
+          final label = tester.element(find.text('选项$i'));
+          final ink = DefaultTextStyle.of(label).style.color!;
+          final fill = buttonGroupDecoration(tester, surfaces.at(i)).color!;
+          final icon = tester.element(find.byKey(ValueKey('icon-$i')));
+          expect(IconTheme.of(icon).color, ink);
+          expect(
+            AdaptiveSurfaceColors.contrast(ink, fill),
+            greaterThanOrEqualTo(3),
+            reason: '$brightness 第 $frame 帧，选项 $i',
+          );
+        }
+        await tester.pump(const Duration(milliseconds: 15));
+      }
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('顶栏返回按钮使用自绘图标并保留返回操作', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      AppWindow(
+        theme: _theme(ShapePreset.standard, Brightness.light),
+        builder: (context, child) => AppThemeBridge(child: child!),
+        home: FluxScaffold(
+          appBar: FluxPageBar(leading: AppBackButton(onPressed: () => taps++)),
+          body: FluxAppBar(
+            leading: AppBackButton(onPressed: () => taps++),
+            title: const Text('设置'),
+          ),
+        ),
+      ),
+    );
+    final back = find.descendant(
+      of: find.byType(AppBackButton),
+      matching: findAppIcon(AppIcons.back),
+    );
+    expect(back, findsNWidgets(2));
+    await tester.tap(back.first);
+    await tester.tap(back.last);
+    expect(taps, 2);
+  });
+
   testWidgets('首页、AppBar 和侧栏的通知图标继承相同字形，保留区域颜色和徽标', (tester) async {
     const appBarButton = NotificationIconButton();
-    const homeButton = NotificationIconButton(compact: true);
+    const homeButton = NotificationIconButton(key: ValueKey('home'));
     const sidebarButton = NotificationIconButton(key: ValueKey('sidebar'));
     for (final brightness in Brightness.values) {
       final theme = _theme(ShapePreset.standard, brightness);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            notificationCountStateProvider.overrideWith(_NotificationCounts.new),
+            notificationCountStateProvider.overrideWith(
+              _NotificationCounts.new,
+            ),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               theme: theme,
               builder: (context, child) => AppThemeBridge(child: child!),
-              home: Scaffold(
-                appBar: AppBar(actions: const [appBarButton]),
+              home: FluxScaffold(
+                appBar: FluxPageBar(actions: const [appBarButton]),
                 body: const Column(
-                  children: [TopBarIconScope(child: homeButton), sidebarButton],
+                  children: [
+                    FluxPageBar(
+                      primary: false,
+                      centerTitle: false,
+                      actions: [homeButton],
+                    ),
+                    sidebarButton,
+                  ],
                 ),
               ),
             ),
@@ -64,35 +152,34 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final (button, color) in [
-        (appBarButton, theme.colorScheme.primary),
-        (homeButton, theme.colorScheme.primary),
-        (sidebarButton, theme.colorScheme.onSurfaceVariant),
+      for (final (button, color, size) in [
+        (appBarButton, theme.colorScheme.primary, 22.0),
+        (homeButton, theme.colorScheme.primary, 22.0),
+        (sidebarButton, theme.colorScheme.onSurfaceVariant, 24.0),
       ]) {
         final bell = find.descendant(
           of: find.byWidget(button),
-          matching: find.byIcon(Symbols.notifications_rounded),
+          matching: findAppIcon(AppIcons.notification),
         );
-        final glyph = tester.widget<RichText>(
-          find.descendant(of: bell, matching: find.byType(RichText)),
+        final icon = tester.widget<AppIcon>(bell);
+        final inherited = IconTheme.of(tester.element(bell));
+        expect(icon.color ?? inherited.color, color);
+        expect(icon.size ?? inherited.size, size);
+        expect(icon.fill ?? inherited.fill, 0);
+        expect(
+          tester.getSize(
+            find.descendant(of: bell, matching: find.byType(CustomPaint)),
+          ),
+          Size.square(size),
         );
-        final style = glyph.text.style!;
-        expect(style.color, color);
-        expect(style.fontSize, 24);
-        expect(style.fontVariations, const [
-          FontVariation('FILL', 0),
-          FontVariation('wght', 400),
-          FontVariation('GRAD', 0),
-          FontVariation('opsz', 24),
-        ]);
       }
       expect(find.text('3'), findsNWidgets(3));
     }
   });
   for (final preset in ShapePreset.values) {
     for (final brightness in Brightness.values) {
-      for (final glass in [true, false]) {
-        testWidgets('列表、玻璃、骨架、按钮组和导航跟随 $preset / $brightness / glass=$glass', (
+      for (final blur in [true, false]) {
+        testWidgets('列表、浮层、骨架、按钮组和导航跟随 $preset / $brightness / blur=$blur', (
           tester,
         ) async {
           final theme = _theme(preset, brightness);
@@ -101,37 +188,36 @@ void main() {
           UiShapes.current = UiShapes.standard;
           addTearDown(() => UiShapes.current = oldShapes);
           await tester.pumpWidget(
-            MaterialApp(
+            AppWindow(
               theme: theme,
-              home: GlassSettingsScope(
-                settings: GlassSettings(
-                  enabled: glass,
-                  level: GlassEffectLevel.basic,
-                ),
-                child: Scaffold(
-                  appBar: AppBar(
+              builder: (_, child) => AppThemeBridge(child: child!),
+              home: BlurSettingsScope(
+                settings: BlurSettings(enabled: blur),
+                child: FluxScaffold(
+                  appBar: FluxPageBar(
                     actions: [
-                      IconButton(
+                      FluxIconButton(
                         onPressed: () {},
-                        icon: const Icon(Icons.search),
+                        icon: const Icon(Symbols.search),
                       ),
                     ],
                   ),
                   body: Column(
                     children: [
-                      const SegmentedCardGroup(
+                      const FluxListGroup(
                         children: [
-                          ListTile(
-                            leading: Icon(Icons.folder),
+                          FluxListRow(
+                            leading: Icon(Symbols.folder),
                             title: Text('first'),
                           ),
-                          ListTile(title: Text('last')),
+                          FluxListRow(title: Text('last')),
                         ],
                       ),
                       const SizedBox(
                         width: 200,
                         height: 48,
-                        child: GlassSurfaceFrame(
+                        child: FluxBlurSurface(
+                          key: ValueKey('blur-surface'),
                           radius: 24,
                           child: SizedBox.expand(),
                         ),
@@ -141,26 +227,25 @@ void main() {
                         height: 32,
                         borderRadius: 12,
                       ),
-                      M3eButtonGroup<int>(
+                      FluxButtonGroup<int>.connected(
+                        minTargetHeight: 0,
                         selected: 0,
                         items: const [
-                          M3eButtonGroupItem(value: 0, label: Text('one')),
-                          M3eButtonGroupItem(value: 1, label: Text('two')),
+                          FluxButtonGroupItem(value: 0, label: Text('one')),
+                          FluxButtonGroupItem(value: 1, label: Text('two')),
                         ],
                         onSelected: (_) {},
                       ),
                     ],
                   ),
-                  bottomNavigationBar: M3eNavigationBar(
+                  bottomNavigationBar: FluxNavigationBar(
+                    floating: true,
                     selectedIndex: 0,
                     onDestinationSelected: (_) {},
                     destinations: const [
-                      NavigationDestination(
-                        icon: Icon(Icons.home),
-                        label: 'home',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.person),
+                      FluxDestination(icon: Icon(Symbols.home), label: 'home'),
+                      FluxDestination(
+                        icon: Icon(Symbols.person),
                         label: 'user',
                       ),
                     ],
@@ -171,31 +256,46 @@ void main() {
           );
           await tester.pumpAndSettle();
           final shapes = preset.shapes;
-          final rows = tester
-              .widgetList<Material>(
+          final rowClips = tester
+              .widgetList<ClipRSuperellipse>(
                 find.descendant(
-                  of: find.byType(SegmentedCardItem),
-                  matching: find.byType(Material),
+                  of: find.byType(FluxListItem),
+                  matching: find.byType(ClipRSuperellipse),
                 ),
               )
               .toList();
-          expect(_radius(rows.first.shape).topLeft, shapes.radius(20));
-          expect(_radius(rows.first.shape).bottomLeft, shapes.radius(5));
-          expect(_radius(rows.last.shape).bottomLeft, shapes.radius(20));
-          final surface = tester.widget<GlassSurface>(
-            find.byType(GlassSurface),
-          );
-          expect(_radius(surface.shape), shapes.borderRadius(24));
-          expect(surface.fallbackBorderRadius, shapes.resolve(24));
+          final rowSize = tester.getSize(find.byType(FluxListItem).first);
+          final first = rowClips.first.clipper!.getClip(rowSize);
+          final last = rowClips.last.clipper!.getClip(rowSize);
+          expect(first.tlRadius, shapes.radius(20));
+          expect(first.blRadius, shapes.radius(5));
+          expect(last.blRadius, shapes.radius(20));
+          final surface = find.byKey(const ValueKey('blur-surface'));
           final clip = tester.widget<ClipRSuperellipse>(
-            find
-                .descendant(
-                  of: find.byType(GlassSurfaceFrame),
-                  matching: find.byType(ClipRSuperellipse),
-                )
-                .first,
+            find.descendant(
+              of: surface,
+              matching: find.byType(ClipRSuperellipse),
+            ),
           );
           expect(clip.borderRadius, shapes.borderRadius(24));
+          final edge = tester.widget<DecoratedBox>(
+            find.descendant(
+              of: surface,
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is DecoratedBox &&
+                    w.position == DecorationPosition.foreground,
+              ),
+            ),
+          );
+          expect(
+            _radius((edge.decoration as ShapeDecoration).shape),
+            shapes.borderRadius(24),
+          );
+          expect(
+            find.descendant(of: surface, matching: find.byType(BackdropFilter)),
+            blur ? findsOneWidget : findsNothing,
+          );
           final skeleton = tester.widget<Container>(
             find.descendant(
               of: find.byType(SkeletonBox),
@@ -206,35 +306,34 @@ void main() {
             _radius((skeleton.decoration as ShapeDecoration).shape),
             shapes.borderRadius(12),
           );
-          final group = tester
-              .widgetList<Material>(
-                find.descendant(
-                  of: find.byType(M3eButtonGroup<int>),
-                  matching: find.byType(Material),
-                ),
-              )
-              .toList();
-          expect(_radius(group.first.shape).topLeft, shapes.radius(24));
-          expect(_radius(group.last.shape).topLeft, shapes.radius(8));
-          final indicator = tester
-              .widgetList<Container>(
-                find.descendant(
-                  of: find.byType(M3eNavigationBar),
-                  matching: find.byType(Container),
-                ),
-              )
-              .where((c) => c.decoration is ShapeDecoration)
-              .first;
+          final group = buttonGroupSurfaces(find.byType(FluxButtonGroup<int>));
+          expect(group, findsNWidgets(2));
           expect(
-            _radius((indicator.decoration as ShapeDecoration).shape),
-            shapes.borderRadius(9999),
+            _radius(buttonGroupDecoration(tester, group.first).shape).topLeft,
+            shapes.radius(24),
           );
           expect(
-            IconTheme.of(tester.element(find.byIcon(Icons.search))).color,
+            _radius(buttonGroupDecoration(tester, group.last).shape).topLeft,
+            shapes.radius(8),
+          );
+          final capsule = tester.widget<ClipRSuperellipse>(
+            find
+                .descendant(
+                  of: find.byType(FluxNavigationBar),
+                  matching: find.byType(ClipRSuperellipse),
+                )
+                .first,
+          );
+          expect(
+            capsule.borderRadius,
+            shapes.borderRadius(FluxShapes.fullThreshold),
+          );
+          expect(
+            IconTheme.of(tester.element(find.byIcon(Symbols.search))).color,
             theme.colorScheme.primary,
           );
           expect(
-            IconTheme.of(tester.element(find.byIcon(Icons.folder))).color,
+            IconTheme.of(tester.element(find.byIcon(Symbols.folder))).color,
             theme.colorScheme.primary,
           );
           expect(tester.takeException(), isNull);
@@ -243,28 +342,56 @@ void main() {
     }
   }
 
-  test('已构建主题的按钮状态不被其他主题的全局圆角污染', () {
-    for (final m3e in [true, false]) {
-      final standard = _theme(ShapePreset.standard, Brightness.light, m3e: m3e);
-      final sharp = _theme(ShapePreset.sharp, Brightness.dark, m3e: m3e);
-      for (final states in [
-        <WidgetState>{},
-        {WidgetState.pressed},
-        {WidgetState.selected},
-      ]) {
-        expect(
-          _radius(sharp.iconButtonTheme.style!.shape!.resolve(states))
-              .topLeft
-              .x,
-          lessThanOrEqualTo(3),
-        );
-        expect(
-          _radius(standard.iconButtonTheme.style!.shape!.resolve(states))
-              .topLeft
-              .x,
-          greaterThan(3),
-        );
+  testWidgets('独立主题的图标轮廓在默认、选中和按下时互不污染', (tester) async {
+    final standard = _theme(ShapePreset.standard, Brightness.light);
+    final sharp = _theme(ShapePreset.sharp, Brightness.dark);
+    for (final selected in [false, true]) {
+      await tester.pumpWidget(
+        AppWindow(
+          home: Row(
+            children: [
+              for (final theme in [standard, sharp])
+                FluxTheme(
+                  data: theme,
+                  child: FluxIconButton(
+                    selected: selected,
+                    onPressed: () {},
+                    icon: const Icon(Symbols.search),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final buttons = find.byType(FluxIconButton);
+      double corner(Finder button) {
+        final face = tester
+            .widgetList<DecoratedBox>(
+              find.descendant(of: button, matching: find.byType(DecoratedBox)),
+            )
+            .map((w) => w.decoration)
+            .whereType<ShapeDecoration>()
+            .first;
+        return _radius(face.shape).topLeft.x;
       }
+
+      expect(corner(buttons.first), selected ? 12 : 20);
+      expect(corner(buttons.last), lessThanOrEqualTo(3));
+      final left = await tester.startGesture(
+        tester.getCenter(buttons.first),
+        pointer: 1,
+      );
+      final right = await tester.startGesture(
+        tester.getCenter(buttons.last),
+        pointer: 2,
+      );
+      await tester.pumpAndSettle();
+      expect(corner(buttons.first), 8);
+      expect(corner(buttons.last), lessThanOrEqualTo(3));
+      await left.cancel();
+      await right.cancel();
+      await tester.pumpAndSettle();
     }
   });
 }

@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/web_bookmark.dart';
@@ -86,7 +87,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
   }
 
   Color _highlight(BuildContext context) =>
-      Theme.of(context).colorScheme.secondaryContainer;
+      FluxTheme.of(context).colorScheme.secondaryContainer;
 
   @override
   Widget build(BuildContext context) {
@@ -103,7 +104,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
       :onCopyCurrent,
     ) = widget;
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final text = query.trim();
     final showCurrent = currentUrl.isNotEmpty && text == currentUrl;
     final hasQuery = text.isNotEmpty && !showCurrent;
@@ -148,7 +149,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
         ? l10n.myBrowser_history
         : l10n.webview_browser;
 
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surface,
       child: Align(
         alignment: Alignment.topCenter,
@@ -157,7 +158,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
           constraints: BoxConstraints(
             maxWidth: compact ? double.infinity : browserAddressMaxWidth,
           ),
-          child: ListTileTheme(
+          child: FluxListStyle(
             dense: compact ? true : null,
             child: ListView(
               key: const ValueKey('browser-address-suggestions'),
@@ -197,17 +198,19 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                   ),
                 ),
                 if (hasQuery)
-                  Card.filled(
+                  FluxCard(
+                    color: FluxTheme.of(context).colors.panelHighest,
                     key: const ValueKey('browser-navigation-suggestion'),
                     margin: EdgeInsets.zero,
-                    child: ListTile(
+                    child: FluxListRow(
                       key: _selected == 'input' ? _selectedKey : null,
                       selected: _selected == 'input',
-                      selectedTileColor: _highlight(context),
-                      leading: Icon(
+                      selectedFill: _highlight(context),
+                      leading: AppIcon(
                         target?.isSearch == true
-                            ? Symbols.search_rounded
-                            : Symbols.language_rounded,
+                            ? AppIcons.magnifier
+                            : AppIcons.network,
+                        fill: _selected == 'input' ? 1 : 0,
                       ),
                       title: Text(
                         text,
@@ -221,24 +224,28 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                             ? l10n.webview_searchWith(engine.label)
                             : l10n.webview_go,
                       ),
-                      trailing: const Icon(Symbols.arrow_forward_rounded),
+                      trailing: AppIcon(AppIcons.forward),
                       onTap: target == null ? null : () => onNavigate(text),
                     ),
                   ),
                 if (showCurrent)
-                  Card.filled(
+                  FluxCard(
+                    color: FluxTheme.of(context).colors.panelHighest,
                     key: const ValueKey('browser-current-page'),
                     margin: EdgeInsets.zero,
-                    child: ListTile(
+                    child: FluxListRow(
                       key: _selected == 'current' ? _selectedKey : null,
                       selected: _selected == 'current',
-                      selectedTileColor: _highlight(context),
+                      selectedFill: _highlight(context),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 12,
                       ),
                       minLeadingWidth: 24,
-                      horizontalTitleGap: 12,
-                      leading: const Icon(Symbols.link_rounded),
+                      gap: 12,
+                      leading: AppIcon(
+                        AppIcons.link,
+                        fill: _selected == 'current' ? 1 : 0,
+                      ),
                       onTap: onReturnToPage,
                       title: Text(
                         currentTitle.isEmpty
@@ -252,10 +259,10 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      trailing: IconButton(
-                        tooltip: l10n.common_copyLink,
+                      trailing: FluxIconButton(
+                        label: l10n.common_copyLink,
                         onPressed: onCopyCurrent,
-                        icon: const Icon(Symbols.content_copy_rounded),
+                        icon: AppIcon(AppIcons.copy),
                       ),
                     ),
                   ),
@@ -267,7 +274,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                       context,
                       item.title,
                       item.url,
-                      Symbols.star_rounded,
+                      AppIcons.star,
                     ),
                 ],
                 if (recent.isNotEmpty) ...[
@@ -278,7 +285,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                       context,
                       item.title,
                       item.url,
-                      Symbols.history_rounded,
+                      AppIcons.history,
                     ),
                 ],
                 if (!compact &&
@@ -292,8 +299,8 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                     ),
                     child: Column(
                       children: [
-                        Icon(
-                          Symbols.travel_explore_rounded,
+                        AppIcon(
+                          AppIcons.compass,
                           size: 48,
                           color: context.emphasis.accent,
                         ),
@@ -323,15 +330,15 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
   }
 
   Widget _engineMenu(BuildContext context) {
-    final theme = Theme.of(context);
-    return SwipeDismissiblePopupMenuButton<BrowserSearchEngine>(
+    final theme = FluxTheme.of(context);
+    return FluxMenuButton<BrowserSearchEngine>(
       key: const ValueKey('browser-search-engine'),
       tooltip: context.l10n.webview_defaultSearchEngine,
       onSelected: widget.onEngineChanged,
-      position: PopupMenuPosition.under,
+      position: FluxMenuPosition.under,
       padding: EdgeInsets.zero,
       // 按钮在胶囊内绘制状态反馈，外层保留完整的触控热区。
-      style: IconButton.styleFrom(
+      style: FluxButtonStyle.fixed(
         backgroundColor: theme.colorScheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
           borderRadius: context.shapes.borderRadius(20),
@@ -339,11 +346,11 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         minimumSize: Size.zero,
         maximumSize: const Size(180, double.infinity),
-        visualDensity: VisualDensity.standard,
-        tapTargetSize: MaterialTapTargetSize.padded,
+        density: FluxDensity.touch,
+        target: FluxDensity.touch,
       ),
       itemBuilder: (context) => [
-        PopupMenuItem<BrowserSearchEngine>(
+        FluxMenuItem<BrowserSearchEngine>(
           enabled: false,
           child: Text(
             context.l10n.webview_defaultSearchEngine,
@@ -351,7 +358,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
           ),
         ),
         for (final item in BrowserSearchEngine.values)
-          CheckedPopupMenuItem(
+          FluxCheckedMenuItem(
             value: item,
             checked: item == widget.engine,
             child: Text(item.label),
@@ -360,7 +367,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
       icon: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Symbols.search_rounded, size: 16),
+          AppIcon(AppIcons.magnifier, size: 16),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
@@ -371,7 +378,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
             ),
           ),
           const SizedBox(width: 4),
-          const Icon(Symbols.expand_more_rounded, size: 16),
+          AppIcon(AppIcons.unfold, size: 16),
         ],
       ),
     );
@@ -381,8 +388,8 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
     padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
     child: Text(
       title,
-      style: Theme.of(context).textTheme.labelLarge
-          ?.copyWith(color: Theme.of(context).colorScheme.primary),
+      style: FluxTheme.of(context).textTheme.labelLarge
+          ?.copyWith(color: FluxTheme.of(context).colorScheme.primary),
     ),
   );
 
@@ -390,18 +397,18 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
     BuildContext context,
     String title,
     String url,
-    IconData icon,
-  ) => ListTile(
+    AppIconSpec icon,
+  ) => FluxListRow(
     key: _selected == url ? _selectedKey : null,
     selected: _selected == url,
-    selectedTileColor: _highlight(context),
+    selectedFill: _highlight(context),
     contentPadding: const EdgeInsets.symmetric(horizontal: 12),
     minLeadingWidth: 24,
-    horizontalTitleGap: 12,
+    gap: 12,
     shape: RoundedRectangleBorder(
       borderRadius: context.shapes.borderRadius(16),
     ),
-    leading: Icon(icon, size: 22),
+    leading: AppIcon(icon, size: 22, fill: _selected == url ? 1 : 0),
     title: Text(
       title.isEmpty ? browserDisplayHost(url) : title,
       maxLines: 1,
@@ -412,9 +419,9 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ),
-    trailing: IconButton(
-      tooltip: context.l10n.webview_editAddress,
-      icon: const Icon(Symbols.north_west_rounded, size: 20),
+    trailing: FluxIconButton(
+      label: context.l10n.webview_editAddress,
+      icon: AppIcon(AppIcons.useSearchTerm, size: 20),
       onPressed: () => widget.onEdit(url),
     ),
     onTap: () => widget.onNavigate(url),

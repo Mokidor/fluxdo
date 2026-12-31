@@ -1,11 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../widgets/settings/settings_presentation.dart';
+import '../../../widgets/settings/settings_section_header.dart';
 import '../../../l10n/s.dart';
 import '../../../providers/preferences_provider.dart';
 import 'progress_gesture_action_meta.dart';
@@ -77,7 +79,6 @@ class _ProgressGestureMenuSettingsPageState
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
     final longPressEnabled = ref.watch(
       preferencesProvider.select((p) => p.progressGestureLongPressEnabled),
     );
@@ -87,98 +88,75 @@ class _ProgressGestureMenuSettingsPageState
         .toList();
     final atLimit = _selected.length >= kProgressGestureMenuMax;
     final canEdit = longPressEnabled;
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final gap = SettingsPresentation.groupGapOf(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.progressGesture_longPressMenu),
-        actions: [
-          TextButton(
-            onPressed: canEdit ? _resetDefault : null,
-            child: Text(l10n.progressGesture_resetDefault),
-          ),
-        ],
-      ),
-      body: ListView(
+    return SettingsScaffold(
+      title: l10n.progressGesture_longPressMenu,
+      actions: [
+        SettingsPresentation.restoreAction(
+          context,
+          onPressed: canEdit ? _resetDefault : null,
+          label: l10n.progressGesture_resetDefault,
+        ),
+      ],
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(
+          inset,
+          topInset + 12,
+          inset,
+          MediaQuery.paddingOf(context).bottom + 12,
+        ),
         children: [
-          // 启用开关
-          M3eSwitchListTile(
-            value: longPressEnabled,
-            title: Text(l10n.progressGesture_longPressEnable),
-            subtitle: Text(l10n.progressGesture_longPressEnableDesc),
-            secondary: Icon(
-              Symbols.fingerprint_rounded,
-              color: context.emphasis.accent,
-            ),
-            onChanged: (v) => ref
-                .read(preferencesProvider.notifier)
-                .setProgressGestureLongPressEnabled(v),
+          FluxListGroup(
+            children: [
+              FluxSwitchRow(
+                value: longPressEnabled,
+                title: Text(l10n.progressGesture_longPressEnable),
+                onChanged: (v) => ref
+                    .read(preferencesProvider.notifier)
+                    .setProgressGestureLongPressEnabled(v),
+              ),
+            ],
           ),
-          const Divider(height: 1),
-          // 预览 + 操作区（禁用时整体置灰）
+          const SizedBox(height: 6),
+          SettingsSectionNote(l10n.progressGesture_longPressEnableDesc),
+          SizedBox(height: gap),
           Opacity(
             opacity: canEdit ? 1.0 : 0.4,
             child: IgnorePointer(
               ignoring: !canEdit,
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-                    child: _PreviewArea(
-                      items: _selected,
-                      onReorder: _reorder,
-                      onRemove: _remove,
-                    ),
+                  _PreviewArea(
+                    items: _selected,
+                    onReorder: _reorder,
+                    onRemove: _remove,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                    child: Text(
-                      _selected.isEmpty
-                          ? l10n.progressGesture_emptySelection
-                          : '${_selected.length}/$kProgressGestureMenuMax · '
-                                '${l10n.progressGesture_longPressReorderHint}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
+                  SettingsSectionNote(
+                    _selected.isEmpty
+                        ? l10n.progressGesture_emptySelection
+                        : l10n.progressGesture_longPressReorderHint,
                   ),
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        l10n.progressGesture_sectionAvailable,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
+                  SizedBox(height: gap),
+                  SettingsSectionHeader(
+                    title: l10n.progressGesture_sectionAvailable,
                   ),
+                  const SizedBox(height: 8),
                   if (available.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 24,
-                      ),
-                      child: Center(
-                        child: Text(
-                          l10n.progressGesture_menuCountFull,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    )
+                    SettingsSectionNote(l10n.progressGesture_menuCountFull)
                   else
-                    for (final action in available)
-                      _AvailableTile(
-                        action: action,
-                        enabled: canEdit && !atLimit,
-                        onTap: () => _add(action),
-                      ),
-                  const SizedBox(height: 24),
+                    FluxListGroup(
+                      children: [
+                        for (final action in available)
+                          _AvailableTile(
+                            action: action,
+                            enabled: canEdit && !atLimit,
+                            onTap: () => _add(action),
+                          ),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -300,7 +278,7 @@ class _PreviewAreaState extends State<_PreviewArea> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final n = widget.items.length;
     final radius = n == 0 ? 92.0 : _radiusForCount(n);
     final height = radius + 32 + 40 + 16; // radius + item 半径 + pill + 下边距
@@ -314,6 +292,10 @@ class _PreviewAreaState extends State<_PreviewArea> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;
+          final visibleRadius = math.min(
+            radius,
+            math.max(0.0, (width - FluxSpacing.touchTarget) / 2),
+          );
           final pillCenter = Offset(width / 2, height - 36);
           final pillRect = Rect.fromCenter(
             center: pillCenter,
@@ -356,7 +338,7 @@ class _PreviewAreaState extends State<_PreviewArea> {
                 children: [
                   // 半圆 items（每个用 AnimatedPositioned 让 preview 重排平滑）
                   for (int i = 0; i < n; i++)
-                    _buildSlotItem(i, n, pillCenter, radius, theme),
+                    _buildSlotItem(i, n, pillCenter, visibleRadius, theme),
                   // 中间：拖动时是删除区，闲置时是 pill 占位
                   Positioned.fromRect(
                     rect: pillRect,
@@ -382,7 +364,7 @@ class _PreviewAreaState extends State<_PreviewArea> {
     int n,
     Offset pillCenter,
     double radius,
-    ThemeData theme,
+    FluxThemeData theme,
   ) {
     final slot = _previewSlotFor(actualIndex, n);
     final pos = _itemPosition(slot, n, pillCenter, radius);
@@ -414,11 +396,11 @@ class _PreviewAreaState extends State<_PreviewArea> {
   Widget _buildItemChip(
     BuildContext context,
     ProgressGestureAction action,
-    ThemeData theme, {
+    FluxThemeData theme, {
     bool dragging = false,
   }) {
     final meta = progressGestureActionMeta(context, action);
-    return Material(
+    return FluxSurface(
       color: dragging
           ? theme.colorScheme.primary
           : theme.colorScheme.surfaceContainerHighest,
@@ -426,11 +408,11 @@ class _PreviewAreaState extends State<_PreviewArea> {
       elevation: dragging ? 10 : 2,
       shadowColor: dragging
           ? theme.colorScheme.primary.withValues(alpha: 0.5)
-          : Colors.black26,
+          : FluxSwatches.black26,
       child: SizedBox(
         width: 48,
         height: 48,
-        child: Icon(
+        child: AppIcon(
           meta.icon,
           size: 22,
           color: dragging
@@ -441,7 +423,7 @@ class _PreviewAreaState extends State<_PreviewArea> {
     );
   }
 
-  Widget _buildPlaceholder(ThemeData theme) {
+  Widget _buildPlaceholder(FluxThemeData theme) {
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
@@ -455,14 +437,14 @@ class _PreviewAreaState extends State<_PreviewArea> {
     );
   }
 
-  Widget _buildIdlePill(BuildContext context, ThemeData theme) {
-    return Material(
+  Widget _buildIdlePill(BuildContext context, FluxThemeData theme) {
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerHighest,
       shape: RoundedSuperellipseBorder(
         borderRadius: BorderRadius.all(context.shapes.radius(9999)),
       ),
       elevation: 2,
-      shadowColor: Colors.black26,
+      shadowColor: FluxSwatches.black26,
       child: Center(
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -504,14 +486,14 @@ class _PreviewAreaState extends State<_PreviewArea> {
 
   Widget _buildDeleteZone(
     BuildContext context,
-    ThemeData theme, {
+    FluxThemeData theme, {
     required bool active,
   }) {
     return AnimatedScale(
       duration: const Duration(milliseconds: 140),
       curve: Curves.easeOut,
       scale: active ? 1.06 : 1.0,
-      child: Material(
+      child: FluxSurface(
         color: active
             ? theme.colorScheme.error
             : theme.colorScheme.errorContainer,
@@ -523,8 +505,8 @@ class _PreviewAreaState extends State<_PreviewArea> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.delete_rounded,
+            AppIcon(
+              AppIcons.trash,
               size: 22,
               color: active
                   ? theme.colorScheme.onError
@@ -544,7 +526,7 @@ class _EmptyPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return SizedBox(
       height: height,
       child: Center(
@@ -559,8 +541,8 @@ class _EmptyPreview extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.touch_app_rounded,
+              AppIcon(
+                AppIcons.fingerTap,
                 size: 20,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -594,9 +576,9 @@ class _AvailableTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final meta = progressGestureActionMeta(context, action);
-    return ListTile(
+    return FluxListRow(
       enabled: enabled,
       leading: Container(
         width: 40,
@@ -606,7 +588,7 @@ class _AvailableTile extends StatelessWidget {
           shape: context.shapes.circle(),
         ),
         alignment: Alignment.center,
-        child: Icon(
+        child: AppIcon(
           meta.icon,
           size: 20,
           color: enabled
@@ -615,8 +597,8 @@ class _AvailableTile extends StatelessWidget {
         ),
       ),
       title: Text(meta.label),
-      trailing: Icon(
-        Symbols.add_circle_rounded,
+      trailing: AppIcon(
+        AppIcons.plusCircle,
         color: enabled ? context.emphasis.selected : theme.colorScheme.outline,
       ),
       onTap: enabled ? onTap : null,

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
@@ -55,7 +56,7 @@ class _PendingPostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final onContainer = theme.colorScheme.onTertiaryContainer;
 
     return Container(
@@ -76,7 +77,7 @@ class _PendingPostCard extends StatelessWidget {
           // 状态行:等待审核 + 提交时间
           Row(
             children: [
-              Icon(Symbols.hourglass_top_rounded, size: 16, color: onContainer),
+              AppIcon(AppIcons.hourglass, size: 16, color: onContainer),
               const SizedBox(width: 6),
               Text(
                 context.l10n.review_awaitingApproval,
@@ -104,11 +105,13 @@ class _PendingPostCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: onWithdraw,
                 child: Text(context.l10n.review_withdraw),
               ),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: onWithdrawAndEdit,
                 child: Text(context.l10n.review_withdrawAndEdit),
               ),

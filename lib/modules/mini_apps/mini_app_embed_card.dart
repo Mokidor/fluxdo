@@ -1,10 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../constants.dart';
 import '../../l10n/s.dart';
@@ -78,7 +77,7 @@ class MiniAppEmbedCard extends ConsumerWidget {
         : l.miniApp_contentLabel;
     final app = knownApp ?? MiniApp(id: id, name: fallbackTitle);
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final scaler = MediaQuery.textScalerOf(context);
     final reducedMotion = isReducedMotionEnabled(context);
@@ -136,13 +135,13 @@ class MiniAppEmbedCard extends ConsumerWidget {
       launchUri: uri,
       builder: (context, open, resumable) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: SegmentedCardItem(
+        child: FluxListItem(
           index: 0,
           count: 1,
           outerRadius: 24,
           child: MiniAppCardSurface(
             app: app,
-            child: InkWell(
+            child: FluxListAction(
               key: ValueKey('mini-app-content-open-$id'),
               onTap: open,
               child: Padding(
@@ -191,15 +190,15 @@ class MiniAppEmbedCard extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          IconButton(
-                            tooltip: l.miniApp_info,
+                          FluxIconButton(
+                            label: l.miniApp_info,
                             constraints: const BoxConstraints.tightFor(
                               width: 36,
                               height: 36,
                             ),
                             padding: EdgeInsets.zero,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            style: FluxButtonStyle.fixed(
+                              target: FluxDensity.compact,
                             ),
                             onPressed: details == null
                                 ? null
@@ -207,7 +206,7 @@ class MiniAppEmbedCard extends ConsumerWidget {
                                     context,
                                     details,
                                   ),
-                            icon: const Icon(Symbols.info_rounded, size: 20),
+                            icon: AppIcon(AppIcons.about, size: 20),
                           ),
                         ],
                       ),
@@ -265,27 +264,28 @@ class MiniAppEmbedCard extends ConsumerWidget {
                                 : const SizedBox.shrink(),
                           ),
                           const SizedBox(width: 12),
-                          FilledButton.tonalIcon(
-                            style: FilledButton.styleFrom(
+                          FluxButton(
+                            variant: FluxButtonVariant.tonal,
+                            style: FluxButtonStyle.fixed(
                               minimumSize: Size(0, footerHeight),
                               fixedSize: Size.fromHeight(footerHeight),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
                               ),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.standard,
+                              target: FluxDensity.compact,
+                              density: FluxDensity.touch,
                             ),
                             onPressed: isErrorWithoutDetails
                                 ? () =>
                                       ref.invalidate(miniAppDetailsProvider(id))
                                 : open,
-                            icon: Icon(
+                            icon: AppIcon(
                               isErrorWithoutDetails
-                                  ? Symbols.refresh_rounded
-                                  : Symbols.play_arrow_rounded,
+                                  ? AppIcons.reload
+                                  : AppIcons.play,
                               size: 18,
                             ),
-                            label: Text(
+                            child: Text(
                               isErrorWithoutDetails
                                   ? l.miniApp_retry
                                   : resumable
@@ -404,8 +404,8 @@ class _CompactMeta extends StatelessWidget {
           alignment: PlaceholderAlignment.middle,
           child: Padding(
             padding: const EdgeInsets.only(right: 2),
-            child: Icon(
-              Symbols.star_rounded,
+            child: AppIcon(
+              AppIcons.star,
               size: 13,
               fill: 1,
               color: context.emphasis.selected,

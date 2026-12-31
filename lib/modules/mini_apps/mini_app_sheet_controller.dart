@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/animation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../utils/motion_springs.dart';
 
@@ -17,7 +17,7 @@ class MiniAppSheetController extends ChangeNotifier {
   Completer<void>? _opened;
   double extent = 1;
   double refreshExtent = 116;
-  bool reduceMotion = false, expressive = true;
+  bool reduceMotion = false;
   bool visited = false,
       dragging = false,
       armed = false,
@@ -203,21 +203,13 @@ class MiniAppSheetController extends ChangeNotifier {
     try {
       if (reduceMotion || (target == 0 && offset == 0)) {
         _animation.value = target;
-      } else if (!expressive) {
-        final animation = _animation.animateTo(
-          target,
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-        );
-        notifyListeners();
-        await animation.orCancel;
       } else {
         final animation = _animation.animateWith(
           SpringSimulation(
             isOpen
                 ? SpringDescription.withDampingRatio(
                     mass: 1,
-                    stiffness: M3eMotion.defaultSpatial.stiffness,
+                    stiffness: FluxMotion.defaultSpatial.stiffness,
                     ratio: 1,
                   )
                 : kHeaderSpringDescription,

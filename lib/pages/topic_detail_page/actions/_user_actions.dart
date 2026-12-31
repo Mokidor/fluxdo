@@ -118,12 +118,12 @@ extension _UserActions on _TopicDetailPageState {
       morphFrom: morphFrom,
       morphFromRadius: morphFromRadius,
       morphFromColor: morphFromColor,
-      returnAnchor: _replyEntryMorphSource,
       onHandoffComplete: onHandoffComplete,
       morphFromSnapshot: morphFromSnapshot,
       onHandoffStart: onHandoffStart,
       topicTitle: detail?.title,
       draftReleased: handoff?.released,
+      composerMessage: handoff?.composerMessage,
       onDraftClosed: handoff == null ? null : _onReplyDraftClosed,
       isPrivateMessageTopic: detail?.isPrivateMessage ?? false,
       isPmWithNonHumanUser: detail?.pmWithNonHumanUser ?? false,
@@ -173,17 +173,18 @@ extension _UserActions on _TopicDetailPageState {
       builder: (dialogContext) {
         bool isDeleting = false;
         return StatefulBuilder(
-          builder: (dialogContext, setState) => AlertDialog(
+          builder: (dialogContext, setState) => FluxAlertDialog(
             title: Text(confirmTitle),
             content: Text(confirmContent),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: isDeleting
                     ? null
                     : () => Navigator.pop(dialogContext, false),
                 child: Text(dialogContext.l10n.common_cancel),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: isDeleting
                     ? null
                     : () async {
@@ -206,7 +207,7 @@ extension _UserActions on _TopicDetailPageState {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 2),
                       )
                     : Text(confirmLabel),
               ),
@@ -870,23 +871,105 @@ extension _UserActions on _TopicDetailPageState {
   }
 
   void _shareAsImage() {
-    final params = _params;
-    final detail = ref.read(topicDetailProvider(params)).value;
-    if (detail == null) return;
-
-    // 尝试获取已加载的主帖，如果没有则传 null，ShareImagePreview 会自动获取
-    final firstPost = detail.postStream.posts
-        .where((p) => p.postNumber == 1)
-        .firstOrNull;
-    ShareImagePreview.show(context, detail, post: firstPost);
+    if (_selectingForShare || !mounted) return;
+    SelectionCoordinator.instance.clearActive();
+    if (_isOverlayVisibleNotifier.value) _toggleExpandedHeader();
+    setState(() => _selectingForShare = true);
   }
 
   void _sharePostAsImage(Post post) {
+    if (!mounted) return;
+    if (!canSharePost(
+      post,
+      ref.read(preferencesProvider).normalizedBlockedUsernames,
+    )) {
+      ToastService.showInfo(context.l10n.share_postUnavailable);
+      return;
+    }
+    _shareAsImage();
+    if (!_shareSelection.contains(post)) _shareSelection.toggle(post);
+  }
+
+  void _cancelShareSelection() {
+    setState(() => _selectingForShare = false);
+    _shareSelection.clear();
+  }
+
+  Future<void> _shareFirstPostAsImage() async {
+    if (!_selectingForShare || _shareSelection.posts.isNotEmpty) return;
     final params = _params;
     final detail = ref.read(topicDetailProvider(params)).value;
-    if (detail == null) return;
+    if (detail == null || detail.isPrivateMessage) return;
 
-    ShareImagePreview.show(context, detail, post: post);
+    // 筛选后列表首项未必是主帖。只按真实楼号查找，不切换阅读窗口。
+    final nested = _isNestedView
+        ? ref.read(nestedTopicProvider(_activeNestedParams)).value
+        : null;
+    var post =
+        nested?.opPost ??
+        detail.postStream.posts.where((p) => p.postNumber == 1).firstOrNull;
+    if (post == null) {
+      try {
+        post = await _shareSelection.loadFirstPost(
+          () => ref
+              .read(discourseServiceProvider)
+              .getPostByNumber(params.topicId, 1),
+        );
+      } catch (_) {
+        if (mounted && _selectingForShare && _params == params) {
+          ToastService.showError(context.l10n.share_getPostFailed);
+        }
+        return;
+      }
+      if (!mounted ||
+          post == null ||
+          _params != params ||
+          !_selectingForShare ||
+          !_isParentActive ||
+          _route?.isCurrent == false) {
+        return;
+      }
+    }
+    if (post.postNumber != 1 ||
+        !canSharePost(
+          post,
+          ref.read(preferencesProvider).normalizedBlockedUsernames,
+        )) {
+      ToastService.showInfo(context.l10n.share_postUnavailable);
+      return;
+    }
+    _shareSelection.toggle(post);
+    await _generateShareImage();
+  }
+
+  Future<void> _generateShareImage() async {
+    final detail = ref.read(topicDetailProvider(_params)).value;
+    if (detail == null) return;
+    final blocked = ref.read(preferencesProvider).normalizedBlockedUsernames;
+    _shareSelection.refresh(detail.postStream.posts, blocked);
+    if (_isNestedView) {
+      final tree = ref.read(nestedTopicProvider(_activeNestedParams)).value;
+      if (tree != null) {
+        Iterable<Post> loadedPosts() sync* {
+          if (tree.opPost case final op?) yield op;
+          final pending = [...tree.roots, ?tree.contextChain];
+          while (pending.isNotEmpty) {
+            final node = pending.removeLast();
+            yield node.post;
+            pending.addAll(node.children);
+          }
+        }
+
+        _shareSelection.refresh(loadedPosts(), blocked);
+      }
+    }
+    final posts = _shareSelection.snapshot();
+    if (posts.isEmpty) {
+      ToastService.showInfo(context.l10n.share_postUnavailable);
+      return;
+    }
+    final done = await ShareImagePreview.show(context, detail, posts: posts);
+    if (mounted && done == true) _cancelShareSelection();
   }
 
   Post? _currentShortcutPost() {
@@ -1212,7 +1295,7 @@ extension _UserActions on _TopicDetailPageState {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       enableDrag: false, // 举报表单:禁止下滑误关丢失输入
       shortcutSurface: const ShortcutSurfaceConfig(
         id: ShortcutSurfaceIds.postFlag,
@@ -1234,7 +1317,7 @@ extension _UserActions on _TopicDetailPageState {
       isScrollControlled: true,
       useSafeArea: true,
       enableDrag: false,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (sheetContext) {
         _membersRoute = ModalRoute.of<bool>(sheetContext);
         return PrivateMessageMembersSheet(params: params);
@@ -1289,18 +1372,19 @@ extension _UserActions on _TopicDetailPageState {
         id: ShortcutSurfaceIds.postDeleteConfirm,
         triggerAction: ShortcutAction.deletePost,
       ),
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(context.l10n.post_deleteReplyTitle),
         content: Text(context.l10n.post_deleteReplyConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(context.l10n.common_delete),
           ),
@@ -1338,23 +1422,25 @@ extension _UserActions on _TopicDetailPageState {
         triggerAction: ShortcutAction.jumpToPost,
         repeatBehavior: ShortcutSurfaceRepeatBehavior.toggle,
       ),
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
+        scrollable: true,
         title: Text(context.l10n.topic_jump),
-        content: TextField(
+        content: FluxTextField(
           controller: controller,
           autofocus: true,
           keyboardType: TextInputType.number,
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             labelText: context.l10n.topic_currentFloor,
             hintText: '1 - ${detail.postsCount}',
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               final postNumber = int.tryParse(controller.text.trim());
               Navigator.pop(context);
@@ -1604,6 +1690,20 @@ extension _UserActions on _TopicDetailPageState {
   }
 
   void _applyPostUpdate(TopicDetailNotifier notifier, PostUpdate update) {
+    // 日程数据只随首帖返回。修改或删除回复里的最后一个日期时，
+    // 服务端会删除日程，但不会再发 calendar_change。
+    if (update.type == TopicMessageType.calendarChanged ||
+        update.type == TopicMessageType.revised ||
+        update.type == TopicMessageType.deleted ||
+        update.type == TopicMessageType.destroyed) {
+      final stream = ref.read(topicDetailProvider(_params)).value?.postStream;
+      final first = stream?.posts.firstOrNull;
+      if (first != null && first.postNumber == 1 &&
+          (update.type == TopicMessageType.calendarChanged ||
+           (first.id != update.postId && first.calendar?.entries.isNotEmpty == true))) {
+        notifier.refreshPost(first.id, preserveCooked: true);
+      }
+    }
     switch (update.type) {
       case TopicMessageType.created:
         notifier.onNewPostCreated(update.postId);

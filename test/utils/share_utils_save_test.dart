@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -179,9 +181,9 @@ void main() {
   testWidgets('原生通道缺失时携带真实文件内容进入备用面板，并持久化异常', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );
@@ -207,14 +209,37 @@ void main() {
     expect(warning['stackTrace'], isNotEmpty);
   });
 
+  testWidgets('关闭内存回退后，原生面板不可用时提示失败且不传整份文件', (tester) async {
+    nativeError = PlatformException(code: 'NO_PICKER');
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: AppWindow(
+          navigatorKey: navigatorKey,
+          home: const FluxScaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    final outcome = await tester.runAsync(
+      () => ShareUtils.saveFileAs(
+        XFile(source.path),
+        allowInMemoryFallback: false,
+      ),
+    );
+    expect(outcome!.shared, isFalse);
+    expect(nativeCalls, ['saveAs']);
+    expect(picker.calls, 0);
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.share_saveFailed), findsOneWidget);
+  });
+
   testWidgets('原生及备用面板都失败时显示错误，异常进入正式版日志', (tester) async {
     nativeError = PlatformException(code: 'NO_VIEW_CONTROLLER');
     picker.error = PlatformException(code: 'SAVE_FAILED');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );
@@ -282,9 +307,9 @@ void main() {
     nativeError = PlatformException(code: 'NO_PICKER', message: 'no saf picker');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );
@@ -333,9 +358,9 @@ void main() {
   testWidgets('桌面保存仍将文件复制到用户选择的位置', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );

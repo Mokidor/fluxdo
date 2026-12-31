@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,6 +15,7 @@ import '../../../utils/html_to_markdown.dart';
 import '../../../utils/quote_builder.dart';
 import '../../user/user_card.dart';
 import '../post_item/widgets/boost_flag_sheet.dart';
+import '../post_reply.dart';
 import 'boost_author_popover.dart';
 import '../../../theme/app_colors.dart';
 
@@ -77,7 +79,7 @@ class BoostActions {
     void Function(Boost boost)? onBoostChanged,
     void Function(Boost boost, {required bool restoreCanBoost})?
         onBoostDeleted,
-    void Function({String? initialContent})? onReply,
+    PostReplyCallback? onReply,
   }) async {
     void applyChanged(Boost updated) {
       onBoostChanged?.call(updated);
@@ -172,7 +174,7 @@ class BoostActions {
           postNumber: post.postNumber,
         );
       case BoostAuthorPopoverAction.reply:
-        onReply?.call(initialContent: _replyContent(resolvedBoost));
+        onReply?.replyToBoost(_replyContent(resolvedBoost));
       case BoostAuthorPopoverAction.profile:
         EmbeddedStackScope.openProfile(context, resolvedBoost.user.username);
       case BoostAuthorPopoverAction.flag:
@@ -252,7 +254,7 @@ class BoostActions {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       enableDrag: false, // 举报表单(card):禁止下滑误关
       builder: (context) => BoostFlagSheet(
         boost: boost,
@@ -291,14 +293,16 @@ class BoostActions {
   }) async {
     final confirmed = await showInteractionDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         content: Text(S.current.boost_deleteConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(S.current.common_cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(
               S.current.common_delete,

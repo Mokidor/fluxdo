@@ -6,8 +6,11 @@ import 'dart:ui' as ui;
 
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/ai_chat_input.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/ai_chat_message_item.dart';
@@ -16,8 +19,9 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:http/http.dart' as http;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 /// 合法的 1x1 透明 PNG Base64。
 const String _valid1x1PngBase64 =
@@ -197,9 +201,9 @@ class _FakePageAiChatService extends AiChatService {
 
 Widget _wrapTestApp(Widget child, {MediaQueryData? mediaQuery}) {
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       navigatorKey: navigatorKey,
-      home: Scaffold(
+      home: FluxScaffold(
         body: mediaQuery != null
             ? MediaQuery(data: mediaQuery, child: child)
             : child,
@@ -1225,7 +1229,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               home: const AiChatPage(topicId: 701, embedded: true),
             ),
@@ -1252,7 +1256,7 @@ void main() {
 
       // 手动点击展开思考块，确认思考文本可见
       expect(find.text('深度思考步骤XYZ'), findsNothing);
-      await tester.tap(find.byIcon(Symbols.psychology_alt_rounded));
+      await tester.tap(findAppIcon(AppIcons.thinking));
       await tester.pump();
       expect(find.text('深度思考步骤XYZ'), findsOneWidget);
 
@@ -1290,7 +1294,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('cinematic watercolor forest'), findsNothing);
-      await tester.tap(find.byIcon(Symbols.auto_fix_high_rounded));
+      await tester.tap(findAppIcon(AppIcons.magicWand));
       await tester.pump();
       expect(find.text('cinematic watercolor forest'), findsOneWidget);
 
@@ -1354,7 +1358,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               home: const MediaQuery(
                 data: MediaQueryData(size: Size(400, 600)),
@@ -1388,16 +1392,16 @@ void main() {
       // 2) Blocker #5 真实 UI 闭环：在 200ms 节流窗口尚未触发 flush 时多选导出，必须拿到完整 AB
       List<AiChatMessage>? exported;
       AiChatPage.debugOnExportMessages = (msgs) => exported = msgs;
-      await tester.tap(find.byIcon(Symbols.check_box_rounded));
+      await tester.tap(findAppIcon(AppIcons.solved));
       await tester.pump();
       await tester.tap(
         find.descendant(
           of: find.byKey(ValueKey(streamingId)),
-          matching: find.byType(Checkbox),
+          matching: find.byType(FluxCheckbox),
         ),
       );
       await tester.pump();
-      await tester.tap(find.byIcon(Symbols.image_rounded));
+      await tester.tap(findAppIcon(AppIcons.photo));
       await tester.pump();
 
       expect(exported, isNotNull);

@@ -15,6 +15,7 @@ import '../services/app_logger.dart';
 import '../services/download_service.dart';
 import '../services/public_file_channel.dart';
 import '../services/toast_service.dart';
+import 'image_format.dart';
 import 'platform_utils.dart';
 
 /// 文件分享/保存结果。
@@ -147,7 +148,7 @@ class ShareUtils {
 
   /// URL 末段(命名回退用):空串/无路径返回 null。
   static String? _urlLastSegment(String? url) {
-    if (url == null) return null;
+    if (url == null || ImageDataUri.hasScheme(url)) return null;
     final segments = Uri.tryParse(url)?.pathSegments;
     if (segments == null || segments.isEmpty) return null;
     final last = segments.last.trim();
@@ -221,8 +222,12 @@ class ShareUtils {
   /// - iOS：UIDocumentPicker 导出（file_picker 在移动端要求传 bytes）；
   /// - 桌面：与 [saveFile] 同为"另存为"对话框，所以桌面端不必单独暴露该入口。
   ///
-  /// 返回 `shared == false` 表示用户取消。
-  static Future<ShareOutcome> saveFileAs(XFile file) async {
+  /// 流式写出的文件可关闭 [allowInMemoryFallback]，避免原生面板不可用时整文件读回内存。
+  /// 返回 `shared == false` 表示用户取消或保存失败。
+  static Future<ShareOutcome> saveFileAs(
+    XFile file, {
+    bool allowInMemoryFallback = true,
+  }) async {
     if (PlatformUtils.isDesktop) {
       return _saveFileDialog(file, showSuccessToast: false);
     }
@@ -241,7 +246,7 @@ class ShareUtils {
           displayName: saved.displayName.isEmpty ? fileName : saved.displayName,
         );
       } catch (e, stackTrace) {
-        if (!_shouldFallbackToFilePicker(e)) {
+        if (!allowInMemoryFallback || !_shouldFallbackToFilePicker(e)) {
           final isCancelled =
               e is PlatformException &&
               (e.code == 'CANCELLED' || e.code == 'USER_CANCELLED');
@@ -263,6 +268,9 @@ class ShareUtils {
         // 仅原生通道或系统选择器不可用时尝试 file_picker，并保留原生异常供正式版排查。
         _logSaveFailure('nativeSaveAs', file, e, stackTrace, recoverable: true);
       }
+    } else if (!allowInMemoryFallback) {
+      ToastService.showError(S.current.share_saveFailed);
+      return const ShareOutcome(shared: false);
     }
     // 兜底：file_picker 的移动端 saveFile 必须带 bytes（大文件有内存尖峰，
     // 所以只在原生腿走不通时用）

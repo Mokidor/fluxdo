@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +16,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub 仓库卡片
   static Widget buildRepo({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -62,7 +63,7 @@ class GithubOneboxBuilder {
               imageUrl: imageUrl,
               size: 48,
               borderRadius: 8,
-              fallbackIcon: Symbols.folder_rounded,
+              fallbackIcon: AppIcons.folder,
             ),
             const SizedBox(width: 12),
           ],
@@ -74,7 +75,7 @@ class GithubOneboxBuilder {
                 // 仓库名称（带 GitHub 图标）
                 Row(
                   children: [
-                    const Icon(Symbols.code_rounded, size: 16),
+                    AppIcon(AppIcons.sourceCode, size: 16),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -111,25 +112,25 @@ class GithubOneboxBuilder {
                   children: [
                     if (language.isNotEmpty)
                       OneboxStatItem(
-                        icon: Symbols.circle_rounded,
+                        icon: AppIcons.dot,
                         iconSize: 10,
                         iconColor: _getLanguageColor(language),
                         value: language,
                       ),
                     if (stats.stars != null)
                       OneboxStatItem(
-                        icon: Symbols.star_rounded,
+                        icon: AppIcons.star,
                         value: stats.stars!,
                         iconColor: const Color(0xFFf1c40f),
                       ),
                     if (stats.forks != null)
                       OneboxStatItem(
-                        icon: Symbols.call_split_rounded,
+                        icon: AppIcons.routeSplit,
                         value: stats.forks!,
                       ),
                     if (stats.watchers != null)
                       OneboxStatItem(
-                        icon: Symbols.visibility_rounded,
+                        icon: AppIcons.preview,
                         value: stats.watchers!,
                       ),
                   ],
@@ -145,7 +146,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub 代码文件卡片
   static Widget buildBlob({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -204,9 +205,9 @@ class GithubOneboxBuilder {
             side: BorderSide(color: borderColor),
           ),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: () => _launchUrl(context, url),
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Column(
@@ -224,13 +225,13 @@ class GithubOneboxBuilder {
                   ),
                   decoration: BoxDecoration(
                     color: isDark
-                        ? Colors.white.withValues(alpha: 0.05)
-                        : Colors.black.withValues(alpha: 0.03),
+                        ? FluxSwatches.white.withValues(alpha: 0.05)
+                        : FluxSwatches.black.withValues(alpha: 0.03),
                     border: Border(bottom: BorderSide(color: borderColor)),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Symbols.description_rounded, size: 16),
+                      AppIcon(AppIcons.article, size: 16),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Column(
@@ -247,8 +248,8 @@ class GithubOneboxBuilder {
                             if (branch.isNotEmpty)
                               Row(
                                 children: [
-                                  Icon(
-                                    Symbols.call_split_rounded,
+                                  AppIcon(
+                                    AppIcons.routeSplit,
                                     size: 12,
                                     color: theme.colorScheme.onSurfaceVariant,
                                   ),
@@ -273,20 +274,20 @@ class GithubOneboxBuilder {
                       ],
                       // 复制按钮
                       if (codeText.isNotEmpty)
-                        InkWell(
+                        FluxPressable(
                           onTap: () {
                             Clipboard.setData(ClipboardData(text: codeText));
                             ToastService.showSuccess(
                               S.current.common_codeCopied,
                             );
                           },
-                          customBorder: RoundedSuperellipseBorder(
+                          shape: RoundedSuperellipseBorder(
                             borderRadius: context.shapes.borderRadius(4),
                           ),
                           child: Padding(
                             padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Symbols.content_copy_rounded,
+                            child: AppIcon(
+                              AppIcons.copy,
                               size: 16,
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -324,8 +325,8 @@ class GithubOneboxBuilder {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          Symbols.open_in_new_rounded,
+                        AppIcon(
+                          AppIcons.openInNew,
                           size: 14,
                           color: theme.colorScheme.primary,
                         ),
@@ -359,7 +360,7 @@ class GithubOneboxBuilder {
   /// 构建简化的 blob 卡片（用于回退）
   static Widget _buildSimpleBlobCard({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     required String url,
     List<LinkCount>? linkCounts,
@@ -387,7 +388,7 @@ class GithubOneboxBuilder {
         children: [
           Row(
             children: [
-              const Icon(Symbols.description_rounded, size: 18),
+              AppIcon(AppIcons.article, size: 18),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -429,7 +430,7 @@ class GithubOneboxBuilder {
       return HighlighterService.instance.buildHighlightView(
         codeText,
         language: language,
-        backgroundColor: Colors.transparent,
+        backgroundColor: FluxSwatches.transparent,
         padding: const EdgeInsets.all(12),
       );
     } catch (e) {
@@ -441,7 +442,7 @@ class GithubOneboxBuilder {
           style: TextStyle(
             fontFamily: 'monospace',
             fontSize: 12,
-            color: isDark ? Colors.white70 : Colors.black87,
+            color: isDark ? FluxSwatches.white70 : FluxSwatches.black87,
           ),
         ),
       );
@@ -457,7 +458,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Issue 卡片
   static Widget buildIssue({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -537,10 +538,10 @@ class GithubOneboxBuilder {
               else if (isClosed)
                 OneboxStatusIndicator.issueClosed()
               else
-                const OneboxStatusIndicator(
+                OneboxStatusIndicator(
                   status: 'Issue',
                   color: Color(0xFF238636),
-                  icon: Symbols.circle_rounded,
+                  icon: AppIcons.dot,
                 ),
               const SizedBox(width: 8),
               if (issueNumber != null)
@@ -557,7 +558,7 @@ class GithubOneboxBuilder {
               ],
               if (comments != null && comments.isNotEmpty)
                 OneboxStatItem(
-                  icon: Symbols.chat_bubble_rounded,
+                  icon: AppIcons.comment,
                   value: comments,
                 ),
             ],
@@ -608,7 +609,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Pull Request 卡片
   static Widget buildPullRequest({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -685,10 +686,10 @@ class GithubOneboxBuilder {
               else if (isClosed)
                 OneboxStatusIndicator.prClosed()
               else
-                const OneboxStatusIndicator(
+                OneboxStatusIndicator(
                   status: 'PR',
                   color: Color(0xFF238636),
-                  icon: Symbols.call_merge_rounded,
+                  icon: AppIcons.joinBranches,
                 ),
               const SizedBox(width: 8),
               if (prNumber != null)
@@ -746,8 +747,8 @@ class GithubOneboxBuilder {
             const SizedBox(height: 6),
             Row(
               children: [
-                Icon(
-                  Symbols.call_split_rounded,
+                AppIcon(
+                  AppIcons.routeSplit,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -786,7 +787,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub 评论卡片（PR/Issue 下的评论）
   static Widget buildComment({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -886,8 +887,8 @@ class GithubOneboxBuilder {
             const SizedBox(height: 6),
             Row(
               children: [
-                Icon(
-                  Symbols.call_split_rounded,
+                AppIcon(
+                  AppIcons.routeSplit,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -925,7 +926,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Commit 卡片
   static Widget buildCommit({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -1035,7 +1036,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Gist 卡片
   static Widget buildGist({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -1076,9 +1077,9 @@ class GithubOneboxBuilder {
           side: BorderSide(color: borderColor),
         ),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: () => _launchUrl(context, url),
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
         child: Column(
@@ -1096,13 +1097,13 @@ class GithubOneboxBuilder {
                 ),
                 decoration: BoxDecoration(
                   color: isDark
-                      ? Colors.white.withValues(alpha: 0.05)
-                      : Colors.black.withValues(alpha: 0.03),
+                      ? FluxSwatches.white.withValues(alpha: 0.05)
+                      : FluxSwatches.black.withValues(alpha: 0.03),
                   border: Border(bottom: BorderSide(color: borderColor)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Symbols.code_rounded, size: 16),
+                    AppIcon(AppIcons.sourceCode, size: 16),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -1143,7 +1144,7 @@ class GithubOneboxBuilder {
                     scrollDirection: Axis.horizontal,
                     child: HighlighterService.instance.buildHighlightView(
                       codeText,
-                      backgroundColor: Colors.transparent,
+                      backgroundColor: FluxSwatches.transparent,
                       padding: const EdgeInsets.all(12),
                     ),
                   ),
@@ -1158,7 +1159,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Folder 卡片
   static Widget buildFolder({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -1200,8 +1201,8 @@ class GithubOneboxBuilder {
           // 文件夹名
           Row(
             children: [
-              const Icon(
-                Symbols.folder_rounded,
+              AppIcon(
+                AppIcons.folder,
                 size: 20,
                 color: Color(0xFF54aeff),
               ),
@@ -1242,10 +1243,10 @@ class GithubOneboxBuilder {
                     padding: const EdgeInsets.only(bottom: 2),
                     child: Row(
                       children: [
-                        Icon(
+                        AppIcon(
                           file.endsWith('/')
-                              ? Symbols.folder_rounded
-                              : Symbols.description_rounded,
+                              ? AppIcons.folder
+                              : AppIcons.article,
                           size: 14,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -1283,7 +1284,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Actions 卡片
   static Widget buildActions({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -1319,24 +1320,24 @@ class GithubOneboxBuilder {
     final runDetails = runInfo?.text?.trim() ?? '';
 
     Color statusColor;
-    IconData statusIcon;
+    AppIconSpec statusIcon;
     String statusLabel;
 
     if (isSuccess) {
       statusColor = const Color(0xFF238636);
-      statusIcon = Symbols.check_circle_rounded;
+      statusIcon = AppIcons.checkCircle;
       statusLabel = 'Success';
     } else if (isFailed) {
       statusColor = const Color(0xFFda3633);
-      statusIcon = Symbols.cancel_rounded;
+      statusIcon = AppIcons.cancelCircle;
       statusLabel = 'Failed';
     } else if (isRunning) {
       statusColor = const Color(0xFFf1c40f);
-      statusIcon = Symbols.refresh_rounded;
+      statusIcon = AppIcons.reload;
       statusLabel = 'Running';
     } else {
       statusColor = theme.colorScheme.onSurfaceVariant;
-      statusIcon = Symbols.pending_rounded;
+      statusIcon = AppIcons.pending;
       statusLabel = 'Pending';
     }
 
@@ -1348,7 +1349,7 @@ class GithubOneboxBuilder {
           // 状态和名称
           Row(
             children: [
-              Icon(statusIcon, size: 20, color: statusColor),
+              AppIcon(statusIcon, size: 20, color: statusColor),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(

@@ -1,4 +1,6 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'dart:async';
 import 'dart:collection' show UnmodifiableListView;
@@ -6,10 +8,9 @@ import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -44,7 +45,7 @@ import '../services/app_link_service.dart';
 import '../services/network/cookie/cookie_store_observer.dart';
 import '../services/network/cookie/webview_cookie_priming.dart';
 import '../services/webview_settings.dart';
-import '../services/windows_webview_environment_service.dart';
+import '../widgets/browser/app_webview.dart';
 import '../widgets/common/app_link_confirm_dialog.dart';
 import '../providers/web_bookmark_provider.dart';
 import '../providers/web_history_provider.dart';
@@ -473,35 +474,34 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     final action = await showAdaptiveMenu<String>(
       context: context,
       globalPosition: position,
-      blur: false,
       items: [
         AdaptiveMenuItem(
           value: 'duplicate',
-          icon: Symbols.content_copy_rounded,
+          icon: AppIcons.copy,
           label: l10n.webview_duplicateTab,
         ),
         if (index > 0)
           AdaptiveMenuItem(
             value: 'left',
-            icon: Symbols.arrow_back_rounded,
+            icon: AppIcons.back,
             label: l10n.webview_moveTabLeft,
           ),
         if (index + 1 < pages.length)
           AdaptiveMenuItem(
             value: 'right',
-            icon: Symbols.arrow_forward_rounded,
+            icon: AppIcons.forward,
             label: l10n.webview_moveTabRight,
           ),
-        const AdaptiveMenuDivider<String>(),
+        AdaptiveMenuDivider<String>(),
         AdaptiveMenuItem(
           value: 'close',
-          icon: Symbols.close_rounded,
+          icon: AppIcons.close,
           label: l10n.webview_closePage,
         ),
         if (_tabs.canReopenBrowserPage)
           AdaptiveMenuItem(
             value: 'reopen',
-            icon: Symbols.history_rounded,
+            icon: AppIcons.reopenTab,
             label: l10n.webview_reopenTab,
           ),
       ],
@@ -537,7 +537,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       MediaQuery.reduceMotionOf(context);
   bool _minimized = false;
   bool _minimizing = false;
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   bool _isLoading = true;
   String _currentUrl = '';
   String _currentTitle = '';
@@ -684,7 +684,14 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   void _invalidatePreview() {
     _previewIdle?.cancel();
     _previewRevision++;
-    _preparedPreview = null;
+    _replacePreparedPreview(null);
+  }
+
+  void _replacePreparedPreview(Uint8List? next) {
+    final previous = _preparedPreview;
+    if (identical(previous, next)) return;
+    _preparedPreview = next;
+    _session.releaseUnusedPreview(previous);
   }
 
   void _schedulePreview() {
@@ -713,6 +720,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     final revision = _previewRevision;
     _capturingPreview = true;
     final watch = Stopwatch()..start();
+    Uint8List? decoding;
     try {
       // Android 会把 snapshotWidth 再乘像素密度；预览限制为约 640 物理像素。
       final size = MediaQuery.sizeOf(context);
@@ -720,7 +728,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       final preview = await _controller!.takeScreenshot(
         screenshotConfiguration: ScreenshotConfiguration(
           snapshotWidth: size.width.clamp(0.0, 640 / pixelRatio),
-          compressFormat: CompressFormat.JPEG,
+          compressFormat: CompressFormat.jpeg,
           quality: 75,
         ),
       );
@@ -731,6 +739,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           _closing) {
         return;
       }
+      decoding = preview;
       var decoded = true;
       await precacheImage(
         MemoryImage(preview),
@@ -739,14 +748,19 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       );
       if (decoded &&
           mounted &&
+          !_session.isClosed &&
           revision == _previewRevision &&
           !_minimizing &&
           !_closing) {
-        _preparedPreview = preview;
+        _replacePreparedPreview(preview);
       }
     } catch (_) {
       // 预览失败不影响交互，也不在点击时重试或等待。
     } finally {
+      // 解码期间页面可能已滚动、跳转或退出，过期结果也已进入图片缓存。
+      if (!identical(decoding, _preparedPreview)) {
+        _session.releaseUnusedPreview(decoding);
+      }
       _capturingPreview = false;
       FrameJankMonitor.logEvent(
         'BROWSER_MOTION',
@@ -792,7 +806,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _startPageDrag.dispose();
     _tabMotion.dispose();
     _overviewMotion.dispose();
-    _previewIdle?.cancel();
+    _invalidatePreview();
     _searchTimeout?.cancel();
     _findDebounce?.cancel();
     _safeAreaCheck?.cancel();
@@ -803,7 +817,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _findText.dispose();
     _findFocus.dispose();
     FrameJankMonitor.logEvent('WEBVIEW', 'WebViewPage dispose');
-    // InAppWebView 自己负责解绑 Dart 控制器；此处不能用默认 dispose
+    // WebView 自己负责解绑 Dart 控制器；此处不能用默认 dispose
     // 销毁共享实例。帧末确认子树卸载后，才允许重新挂载或释放原生实例。
     WidgetsBinding.instance.addPostFrameCallback((_) => _session.detach());
     if (!_minimized) {
@@ -944,7 +958,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     Navigator.of(context).pop();
   }
 
-  Future<void> _syncRestoredState(InAppWebViewController controller) async {
+  Future<void> _syncRestoredState(WebViewController controller) async {
     final revision = _navigationRevision;
     final (url, title, canGoBack, canGoForward, rawProgress) = await (
       controller.getUrl(),
@@ -1036,6 +1050,11 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     });
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) {
+      // 尚未交接的新窗口由 onCreateWindow 拒绝，不能留下可恢复的空标签。
+      if (next.windowId != null && !next.hasWebView) {
+        await next.close();
+        return;
+      }
       _tabs.registerBrowserPage(next);
       _tabs.minimize(next);
       return;
@@ -1163,15 +1182,16 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   Future<void> _closeAllPages() async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(ctx.l10n.webview_closeAll),
         content: Text(ctx.l10n.webview_closeAllConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(ctx.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(ctx.l10n.webview_closeAll),
           ),
@@ -1463,7 +1483,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     // 网页声明的底色 → 截图取色 → 浏览器画布色 → 主题色。
     final declared = _pageSafeArea?.background;
     final fallback =
-        _pageSafeArea?.canvas ?? Theme.of(context).colorScheme.surface;
+        _pageSafeArea?.canvas ?? FluxTheme.of(context).colorScheme.surface;
     final letterboxTop =
         declared ??
         AdaptiveSurfaceColors.resolve(
@@ -1551,7 +1571,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             key: _pageStackKey,
             fit: StackFit.expand,
             children: [
-              Scaffold(
+              FluxScaffold(
                 // 地址编辑器独立避让键盘，后方的起始页和原生网页保持原有尺寸。
                 resizeToAvoidBottomInset: _desktop || !_addressEditing,
                 appBar: _desktop
@@ -1757,7 +1777,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                                         const SizedBox(
                                                           height: 12,
                                                         ),
-                                                        FilledButton(
+                                                        FluxButton(
                                                           onPressed:
                                                               _retryWebViewInit,
                                                           child: Text(
@@ -1804,7 +1824,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                             }
                                           },
                                           child: ColoredBox(
-                                            color: Theme.of(context)
+                                            color: FluxTheme.of(context)
                                                 .colorScheme
                                                 .surface,
                                             child: Image.memory(
@@ -1867,7 +1887,6 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                     previewKeyBuilder: (tab) =>
                         _previewKeys.putIfAbsent(tab, GlobalKey.new),
                     hiddenPreview: flyPreview ? _overviewSession : null,
-                    blurEnabled: false,
                     onDragStart: _startOverviewDrag,
                     onDragUpdate: _updateOverviewDrag,
                     onDragEnd: _endOverviewDrag,
@@ -1923,18 +1942,13 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
 
   Widget _createNativeWebView() {
     final newWindow = !_session.hasWebView && _session.windowId != null;
-    _session.hasWebView = true;
     if (newWindow) _session.initialLoadRequested = true;
     return WebViewSettings.wrapWithScrollFix(
-      InAppWebView(
-        keepAlive: _session.keepAlive,
+      buildAppWebView(
+        tab: _session,
         windowId: newWindow ? _session.windowId : null,
         findInteractionController: _findController,
-        webViewEnvironment:
-            WindowsWebViewEnvironmentService.instance.environment,
-        initialSettings: WebViewSettings.visible
-          ..useShouldOverrideUrlLoading = true
-          ..supportMultipleWindows = true,
+        initialSettings: WebViewSettings.visible..supportMultipleWindows = true,
         initialUserScripts: UnmodifiableListView([
           ...WebViewSettings.initialScripts(),
           BrowserSafeAreaProbe.userScript,
@@ -1958,8 +1972,12 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             url: action.request.url?.toString() ?? '',
             windowId: action.windowId,
           );
-          unawaited(_switchPage(popup));
-          return true;
+          // 原生层会为 windowId 保留待接管的窗口。等新宿主真正申请平台视图
+          // 再确认接管；交接途中退出则返回 false，让插件回收待接管窗口。
+          await _switchPage(popup);
+          if (popup.isClosed) return false;
+          await WidgetsBinding.instance.endOfFrame;
+          return popup.hasWebView;
         },
         onCloseWindow: (_) {
           if (mounted &&
@@ -1969,8 +1987,6 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             _closePage(_session);
           }
         },
-        onReceivedServerTrustAuthRequest: (_, challenge) =>
-            WebViewSettings.handleServerTrustAuthRequest(challenge),
         onWebViewCreated: (controller) async {
           if (!mounted || _detachWebView) return;
           _controller = controller;
@@ -2151,7 +2167,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           }
         },
         onReceivedError: (controller, request, error) {
-          if (error.type == WebResourceErrorType.CANCELLED) {
+          if (error.type == WebResourceErrorType.cancelled) {
             return;
           }
           if (request.isForMainFrame == false ||
@@ -2174,7 +2190,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           }
         },
         onDownloadStarting: (controller, request) {
-          if (!mounted) return null;
+          if (!mounted) return;
           final url = request.url.toString();
           ref
               .read(downloadProvider.notifier)
@@ -2184,14 +2200,13 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                 mimeType: request.mimeType,
                 contentLength: request.contentLength,
               );
-          return null;
         },
       ),
       getController: () => _controller,
     );
   }
 
-  bool _ignoreInitialBlank(WebUri? url) =>
+  bool _ignoreInitialBlank(Uri? url) =>
       (url == null || url.toString() == 'about:blank') &&
       _session.windowId == null &&
       _currentUrl.isNotEmpty &&
@@ -2289,6 +2304,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       bounds: render is RenderBox && render.hasSize
           ? render.localToGlobal(Offset.zero) & render.size
           : null,
+      revision: _controller?.getFrameRevision,
       capture: _captureSurface,
     );
   }
@@ -2312,9 +2328,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   Future<SurfaceFrame?> _captureSurface(Rect region, {int? maxWidth}) async {
     final controller = _controller;
     final render = _viewportKey.currentContext?.findRenderObject();
-    // 桌面端没有系统安全区，不会走到这里；Windows 的网页截图还会改动视口。
+    // 纹理平台没有系统安全区，也不应为取色调用网页截图。
     if (!mounted ||
-        defaultTargetPlatform == TargetPlatform.windows ||
+        WebView.usesTexture ||
         _surfaceCapturing ||
         _capturingPreview ||
         !_canCaptureSurface ||
@@ -2328,9 +2344,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _surfaceCapturing = true;
     try {
       final frame = await WebViewSurfaceCapture.capture(
-        takeScreenshot: (configuration) =>
-            controller.takeScreenshot(screenshotConfiguration: configuration),
-        viewId: WebViewSurfaceCapture.keepAliveIdOf(controller),
+        controller: controller,
+        unobscured: true,
         platform: defaultTargetPlatform,
         viewport: render.localToGlobal(Offset.zero) & size,
         region: region,
@@ -2339,6 +2354,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       );
       if (frame != null &&
           (!mounted ||
+              !_canCaptureSurface ||
               revision != _navigationRevision ||
               controller != _controller ||
               size != _viewportKey.currentContext?.size)) {
@@ -2586,7 +2602,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   }
 
   Future<void> _loadAddress(
-    InAppWebViewController controller,
+    WebViewController controller,
     String url,
     int revision,
   ) async {
@@ -2600,7 +2616,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       }
       _session.initialLoadRequested = true;
       _session.pendingNavigation = null;
-      await controller.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+      await controller.loadUrl(urlRequest: URLRequest(url: Uri.parse(url)));
     } catch (error) {
       if (mounted && revision == _navigationRevision) {
         _showLoadError(error.toString());
@@ -2697,9 +2713,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _navigateToUrl(BrowserSearchEngine.bing.search(query).toString());
   }
 
-  Widget _buildSearchFallback() => Material(
+  Widget _buildSearchFallback() => FluxSurface(
     key: const ValueKey('browser-slow-search'),
-    color: Theme.of(context).colorScheme.surfaceContainerLow,
+    color: FluxTheme.of(context).colorScheme.surfaceContainerLow,
     child: Align(
       heightFactor: 1,
       child: ConstrainedBox(
@@ -2710,16 +2726,17 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             builder: (context, constraints) {
               final message = Text(
                 context.l10n.webview_googleSlow,
-                style: Theme.of(context).textTheme.bodySmall,
+                style: FluxTheme.of(context).textTheme.bodySmall,
               );
-              final action = TextButton(
+              final action = FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _searchWithBingOnce,
                 child: Text(context.l10n.webview_tryBing),
               );
-              final dismiss = IconButton(
-                tooltip: context.l10n.common_close,
+              final dismiss = FluxIconButton(
+                label: context.l10n.common_close,
                 onPressed: () => setState(() => _suggestAlternative = false),
-                icon: const Icon(Symbols.close_rounded, size: 18),
+                icon: AppIcon(AppIcons.close, size: 18),
               );
               final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
               if (constraints.maxWidth < (largeText ? 480 : 340)) {
@@ -2754,7 +2771,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     final l10n = context.l10n;
     return ColoredBox(
       key: const ValueKey('browser-load-error'),
-      color: Theme.of(context).colorScheme.surface,
+      color: FluxTheme.of(context).colorScheme.surface,
       child: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
@@ -2763,23 +2780,23 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.wifi_off_rounded,
+                AppIcon(
+                  AppIcons.wifiOff,
                   size: 48,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(height: 20),
                 Text(
                   alternative
                       ? l10n.webview_searchFailed
                       : l10n.webview_loadFailed,
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: FluxTheme.of(context).textTheme.titleLarge,
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 8),
                 Text(
                   alternative ? _googleQuery! : browserDisplayHost(_currentUrl),
-                  style: Theme.of(context).textTheme.bodyMedium,
+                  style: FluxTheme.of(context).textTheme.bodyMedium,
                   textAlign: TextAlign.center,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -2798,25 +2815,27 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                   runSpacing: 8,
                   children: [
                     if (alternative) ...[
-                      FilledButton.icon(
+                      FluxButton(
                         onPressed: _searchWithBingOnce,
-                        icon: const Icon(Symbols.search_rounded),
-                        label: Text(l10n.webview_tryBing),
+                        icon: AppIcon(AppIcons.magnifier),
+                        child: Text(l10n.webview_tryBing),
                       ),
-                      OutlinedButton.icon(
+                      FluxButton(
+                        variant: FluxButtonVariant.outlined,
                         onPressed: _reloadOrStop,
-                        icon: const Icon(Symbols.refresh_rounded),
-                        label: Text(l10n.common_retry),
+                        icon: AppIcon(AppIcons.reload),
+                        child: Text(l10n.common_retry),
                       ),
                     ] else
-                      FilledButton.icon(
+                      FluxButton(
                         onPressed: _reloadOrStop,
-                        icon: const Icon(Symbols.refresh_rounded),
-                        label: Text(l10n.common_retry),
+                        icon: AppIcon(AppIcons.reload),
+                        child: Text(l10n.common_retry),
                       ),
                   ],
                 ),
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: _beginAddressEditing,
                   child: Text(context.l10n.webview_editAddress),
                 ),
@@ -2871,18 +2890,18 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     });
   }
 
-  Widget _buildFindBar() => Material(
-    color: Theme.of(context).colorScheme.surfaceContainerLow,
+  Widget _buildFindBar() => FluxSurface(
+    color: FluxTheme.of(context).colorScheme.surfaceContainerLow,
     child: Padding(
       padding: const EdgeInsets.only(left: 16),
       child: Row(
         children: [
           Expanded(
-            child: TextField(
+            child: FluxTextField(
               key: const ValueKey('browser-find-input'),
               controller: _findText,
               focusNode: _findFocus,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 hintText: context.l10n.webview_findInPage,
               ).withoutBorder(),
               onChanged: _findChanged,
@@ -2897,24 +2916,24 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             '${_matchCount == 0 ? 0 : _matchIndex + 1}/$_matchCount',
             semanticsLabel: context.l10n.webview_findMatches(_matchCount),
           ),
-          IconButton(
-            tooltip: context.l10n.webview_previousMatch,
+          FluxIconButton(
+            label: context.l10n.webview_previousMatch,
             onPressed: _matchCount == 0
                 ? null
                 : () => _findController.findNext(forward: false),
-            icon: const Icon(Symbols.keyboard_arrow_up_rounded),
+            icon: AppIcon(AppIcons.chevronUp),
           ),
-          IconButton(
-            tooltip: context.l10n.webview_nextMatch,
+          FluxIconButton(
+            label: context.l10n.webview_nextMatch,
             onPressed: _matchCount == 0
                 ? null
                 : () => _findController.findNext(),
-            icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+            icon: AppIcon(AppIcons.chevronDown),
           ),
-          IconButton(
-            tooltip: context.l10n.common_close,
+          FluxIconButton(
+            label: context.l10n.common_close,
             onPressed: _endFind,
-            icon: const Icon(Symbols.close_rounded),
+            icon: AppIcon(AppIcons.close),
           ),
         ],
       ),
@@ -2944,39 +2963,39 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
 
   /// 拦截 URL 加载：对非 HTTP(S) 的应用链接弹出确认对话框
   Future<NavigationActionPolicy> _shouldOverrideUrlLoading(
-    InAppWebViewController controller,
+    WebViewController controller,
     NavigationAction navigationAction,
   ) async {
     final url = navigationAction.request.url;
-    if (url == null) return NavigationActionPolicy.ALLOW;
+    if (url == null) return NavigationActionPolicy.allow;
 
     final scheme = url.scheme.toLowerCase();
 
     // HTTP(S) 和内部 scheme 正常加载
     if (_allowedSchemes.contains(scheme)) {
-      return NavigationActionPolicy.ALLOW;
+      return NavigationActionPolicy.allow;
     }
 
     // javascript: 静默阻止
     if (scheme == 'javascript') {
-      return NavigationActionPolicy.CANCEL;
+      return NavigationActionPolicy.cancel;
     }
 
     // 应用自有 scheme 直接交给深链服务，避免授权回调被当成外部应用
     // 链接弹出确认框，或在 WebView 内导航失败。
     if (scheme == 'fluxdo' || scheme == 'discourse') {
       DeepLinkService.instance.handleUri(url);
-      return NavigationActionPolicy.CANCEL;
+      return NavigationActionPolicy.cancel;
     }
 
     // 其他 scheme（应用链接）：解析目标应用并弹出确认对话框
     final urlString = url.toString();
-    if (!mounted) return NavigationActionPolicy.CANCEL;
+    if (!mounted) return NavigationActionPolicy.cancel;
 
     // 通过原生代码解析目标应用信息
     final appInfo = await AppLinkService.resolveAppLink(urlString);
 
-    if (!mounted) return NavigationActionPolicy.CANCEL;
+    if (!mounted) return NavigationActionPolicy.cancel;
 
     final confirmed = await showAppLinkConfirmDialog(
       context,
@@ -2993,7 +3012,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     }
 
     // 无论用户选择如何，都不让 WebView 加载此 URL
-    return NavigationActionPolicy.CANCEL;
+    return NavigationActionPolicy.cancel;
   }
 
   void _handleMenuAction(String action) {

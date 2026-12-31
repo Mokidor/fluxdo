@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../plugin/ui/metaverse_plugin_dialogs.dart';
@@ -106,20 +106,21 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
         final host = session.host;
         return PopScope(
           canPop: !session.busy,
-          child: Scaffold(
-            appBar: AppBar(
+          child: FluxScaffold(
+            appBar: FluxPageBar(
               title: Text(l.metaverse_devTitle),
               actions: [
                 if (session.state != 'idle')
-                  IconButton(
-                    tooltip: l.metaverse_devDisconnect,
+                  FluxIconButton(
+                    label: l.metaverse_devDisconnect,
                     onPressed: session.busy ? null : session.stop,
-                    icon: const Icon(Symbols.link_off_rounded),
+                    icon: AppIcon(AppIcons.linkOff),
                   ),
               ],
             ),
-            body: SafeArea(
+            scrollBody: (topInset) => SafeArea(
               child: ListView(
+                padding: EdgeInsets.only(top: topInset),
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -130,47 +131,47 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                             session.state == 'disconnected') ...[
                           Text(
                             l.metaverse_devIntro,
-                            style: Theme.of(context).textTheme.bodyMedium,
+                            style: FluxTheme.of(context).textTheme.bodyMedium,
                           ),
                           const SizedBox(height: 12),
-                          InputFieldShell(
-                            child: TextField(
+                          FluxInputShell(
+                            child: FluxTextField(
                               controller: _pairing,
                               autocorrect: false,
                               textAlignVertical: TextAlignVertical.center,
-                              decoration: InputDecoration(
+                              decoration: FluxInputDecoration(
                                 hintText: l.metaverse_devPairing,
                                 isDense: true,
                                 contentPadding: const EdgeInsets.symmetric(
                                   vertical: 14,
                                 ),
-                                prefixIcon: const Icon(Symbols.link_rounded),
+                                prefixIcon: AppIcon(AppIcons.link),
                               ),
                               onSubmitted: (_) => _connect(session),
                             ),
                           ),
                           const SizedBox(height: 12),
-                          FilledButton.icon(
+                          FluxButton(
                             onPressed: () => _connect(session),
-                            icon: const Icon(Symbols.cable_rounded),
-                            label: Text(l.metaverse_devConnect),
+                            icon: AppIcon(AppIcons.plug),
+                            child: Text(l.metaverse_devConnect),
                           ),
                           if (DevelopmentScanPage.supported || widget.scanPairing != null)
-                            TextButton.icon(icon: const Icon(Symbols.qr_code_scanner_rounded),
-                              label: Text(l.metaverse_scanPairing), onPressed: _scan),
+                            FluxButton(variant: FluxButtonVariant.plain, icon: AppIcon(AppIcons.scan), onPressed: _scan,
+                              child: Text(l.metaverse_scanPairing)),
                         ],
                         if (session.state != 'idle')
-                          SegmentedCardGroup(
+                          FluxListGroup(
                             children: [
-                              ListTile(
+                              FluxListRow(
                                 leading: session.state == 'connecting'
                                     ? const SizedBox(
                                         width: 24,
                                         height: 24,
-                                        child: LoadingSpinner(size: 24),
+                                        child: FluxSpinner(size: 24),
                                       )
-                                    : Icon(
-                                        Symbols.developer_mode_rounded,
+                                    : AppIcon(
+                                        AppIcons.developer,
                                         color: context.emphasis.accent,
                                       ),
                                 title: Text(switch (session.state) {
@@ -194,15 +195,16 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                             session.restartRequired)
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
-                            child: FilledButton.tonalIcon(
+                            child: FluxButton(
+                              variant: FluxButtonVariant.tonal,
                               onPressed:
                                   session.state == 'connected' &&
                                       !session.busy &&
                                       !_reviewing
                                   ? () => _start(session)
                                   : null,
-                              icon: const Icon(Symbols.play_arrow_rounded),
-                              label: Text(
+                              icon: AppIcon(AppIcons.play),
+                              child: Text(
                                 host == null
                                     ? l.metaverse_devStart
                                     : l.metaverse_devRestart,
@@ -215,32 +217,32 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                   if (session.diagnostics.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: SegmentedCardGroup(
+                      child: FluxListGroup(
                         children: [
-                          ExpansionTile(
-                            title: Text(l.metaverse_devDiagnostics),
-                            trailing: IconButton(
-                              tooltip: l.common_clear,
-                              onPressed: () {
-                                session.diagnostics.clear();
-                                setState(() {});
-                              },
-                              icon: const Icon(Symbols.delete_outline_rounded),
-                            ),
-                            children: [
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxHeight: 160,
-                                ),
-                                child: SingleChildScrollView(
-                                  padding: const EdgeInsets.all(12),
-                                  child: SelectableText(
-                                    session.diagnostics.join('\n\n'),
+                          FluxExpansionRow(
+                              title: Text(l.metaverse_devDiagnostics),
+                              trailing: FluxIconButton(
+                                label: l.common_clear,
+                                onPressed: () {
+                                  session.diagnostics.clear();
+                                  setState(() {});
+                                },
+                                icon: AppIcon(AppIcons.trash),
+                              ),
+                              children: [
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxHeight: 160,
+                                  ),
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.all(12),
+                                    child: FluxSelectableText(
+                                      session.diagnostics.join('\n\n'),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            ),
                         ],
                       ),
                     ),
@@ -251,11 +253,11 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
                             children: [
-                              SegmentedCardGroup(
+                              FluxListGroup(
                                 children: [
-                                  ListTile(
+                                  FluxListRow(
                                     title: Text(l.metaverse_devInstructions),
-                                    subtitle: const SelectableText(
+                                    subtitle: const FluxSelectableText(
                                       'pnpm dev\nadb reverse tcp:5174 tcp:5174',
                                     ),
                                   ),
@@ -322,12 +324,12 @@ class _DevelopmentPreview extends StatelessWidget {
         if (manifest.pages.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 16),
-            child: SegmentedCardGroup(
+            child: FluxListGroup(
               children: [
                 for (final page in manifest.pages)
-                  ListTile(
+                  FluxListRow(
                     title: Text(manifest.pageTitle(page, context.l10n.localeName)),
-                    trailing: const Icon(Symbols.chevron_right_rounded),
+                    trailing: AppIcon(AppIcons.chevronRight),
                     onTap: () =>
                         session.navigate?.call(context, page.id, const {}),
                   ),

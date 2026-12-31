@@ -1,5 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +11,7 @@ import 'package:fluxdo/utils/responsive.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_item_builder.dart';
+import '../../helpers/app_icon_finder.dart';
 
 void main() {
   testWidgets('分类图标内联标题，换行后从段落左侧开始且保留未读数', (tester) async {
@@ -26,8 +29,8 @@ void main() {
     );
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
@@ -99,8 +102,8 @@ void main() {
       for (final pageOwnsWidth in [false, true]) {
         await tester.pumpWidget(
           ProviderScope(
-            child: MaterialApp(
-              home: Scaffold(
+            child: AppWindow(
+              home: FluxScaffold(
                 body: Center(
                   child: SizedBox(
                     width: 1032,
@@ -162,8 +165,8 @@ void main() {
       );
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            home: Scaffold(
+          child: AppWindow(
+            home: FluxScaffold(
               body: Builder(
                 builder: (context) => buildTopicItem(
                   context: context,
@@ -185,7 +188,7 @@ void main() {
       } else {
         expect(find.byType(CompactTopicCard), findsOneWidget);
         expect(find.text('5'), findsOneWidget, reason: '卡片继续显示未读帖子数');
-        expect(find.byIcon(Symbols.push_pin_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.pin), findsNothing);
         expect(find.byType(PaintedTopicCard), findsNothing);
       }
       expect(tester.takeException(), isNull);

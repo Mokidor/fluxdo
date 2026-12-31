@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../../utils/link_launcher.dart';
@@ -11,7 +12,7 @@ class VideoOneboxBuilder {
   /// 构建 YouTube 视频卡片
   static Widget buildYoutube({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -78,24 +79,24 @@ class VideoOneboxBuilder {
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) {
                             return Container(
-                              color: Colors.black,
-                              child: const Center(
-                                child: Icon(
-                                  Symbols.video_library_rounded,
+                              color: FluxSwatches.black,
+                              child: Center(
+                                child: AppIcon(
+                                  AppIcons.video,
                                   size: 48,
-                                  color: Colors.white54,
+                                  color: FluxSwatches.white54,
                                 ),
                               ),
                             );
                           },
                         )
                       : Container(
-                          color: Colors.black,
-                          child: const Center(
-                            child: Icon(
-                              Symbols.video_library_rounded,
+                          color: FluxSwatches.black,
+                          child: Center(
+                            child: AppIcon(
+                              AppIcons.video,
                               size: 48,
-                              color: Colors.white54,
+                              color: FluxSwatches.white54,
                             ),
                           ),
                         ),
@@ -111,9 +112,9 @@ class VideoOneboxBuilder {
                     borderRadius: context.shapes.borderRadius(8),
                   ),
                 ),
-                child: const Icon(
-                  Symbols.play_arrow_rounded,
-                  color: Colors.white,
+                child: AppIcon(
+                  AppIcons.play,
+                  color: FluxSwatches.white,
                   size: 32,
                 ),
               ),
@@ -128,7 +129,7 @@ class VideoOneboxBuilder {
                       vertical: 2,
                     ),
                     decoration: ShapeDecoration(
-                      color: Colors.black.withValues(alpha: 0.8),
+                      color: FluxSwatches.black.withValues(alpha: 0.8),
                       shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(4),
                       ),
@@ -136,7 +137,7 @@ class VideoOneboxBuilder {
                     child: Text(
                       duration,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
@@ -166,8 +167,8 @@ class VideoOneboxBuilder {
                 Row(
                   children: [
                     // YouTube 图标
-                    const Icon(
-                      Symbols.play_circle_rounded,
+                    AppIcon(
+                      AppIcons.playCircle,
                       size: 16,
                       color: Color(0xFFFF0000),
                     ),
@@ -218,7 +219,7 @@ class VideoOneboxBuilder {
   /// 构建 Vimeo 视频卡片
   static Widget buildVimeo({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -271,11 +272,11 @@ class VideoOneboxBuilder {
                           errorBuilder: (context, error, stackTrace) {
                             return Container(
                               color: const Color(0xFF1ab7ea),
-                              child: const Center(
-                                child: Icon(
-                                  Symbols.play_circle_rounded,
+                              child: Center(
+                                child: AppIcon(
+                                  AppIcons.playCircle,
                                   size: 48,
-                                  color: Colors.white,
+                                  color: FluxSwatches.white,
                                 ),
                               ),
                             );
@@ -283,11 +284,11 @@ class VideoOneboxBuilder {
                         )
                       : Container(
                           color: const Color(0xFF1ab7ea),
-                          child: const Center(
-                            child: Icon(
-                              Symbols.play_circle_rounded,
+                          child: Center(
+                            child: AppIcon(
+                              AppIcons.playCircle,
                               size: 48,
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                             ),
                           ),
                         ),
@@ -301,9 +302,9 @@ class VideoOneboxBuilder {
                   color: Color(0xFF1ab7ea),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Symbols.play_arrow_rounded,
-                  color: Colors.white,
+                child: AppIcon(
+                  AppIcons.play,
+                  color: FluxSwatches.white,
                   size: 32,
                 ),
               ),
@@ -337,10 +338,10 @@ class VideoOneboxBuilder {
                         color: Color(0xFF1ab7ea),
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(
-                        Symbols.play_arrow_rounded,
+                      child: AppIcon(
+                        AppIcons.play,
                         size: 10,
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -381,7 +382,7 @@ class VideoOneboxBuilder {
   /// 构建 Loom 视频卡片
   static Widget buildLoom({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -430,11 +431,11 @@ class VideoOneboxBuilder {
                           errorBuilder: (context, error, stackTrace) {
                             return Container(
                               color: const Color(0xFF625DF5),
-                              child: const Center(
-                                child: Icon(
-                                  Symbols.videocam_rounded,
+                              child: Center(
+                                child: AppIcon(
+                                  AppIcons.video,
                                   size: 48,
-                                  color: Colors.white,
+                                  color: FluxSwatches.white,
                                 ),
                               ),
                             );
@@ -442,11 +443,11 @@ class VideoOneboxBuilder {
                         )
                       : Container(
                           color: const Color(0xFF625DF5),
-                          child: const Center(
-                            child: Icon(
-                              Symbols.videocam_rounded,
+                          child: Center(
+                            child: AppIcon(
+                              AppIcons.video,
                               size: 48,
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                             ),
                           ),
                         ),
@@ -460,9 +461,9 @@ class VideoOneboxBuilder {
                   color: Color(0xFF625DF5),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Symbols.play_arrow_rounded,
-                  color: Colors.white,
+                child: AppIcon(
+                  AppIcons.play,
+                  color: FluxSwatches.white,
                   size: 32,
                 ),
               ),
@@ -491,7 +492,7 @@ class VideoOneboxBuilder {
                       child: const Text(
                         'Loom',
                         style: TextStyle(
-                          color: Colors.white,
+                          color: FluxSwatches.white,
                           fontSize: 10,
                           fontWeight: FontWeight.w500,
                         ),

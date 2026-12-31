@@ -1,7 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../services/emoji_handler.dart';
 import '../../services/discourse_cache_manager.dart';
+import 'scroll_image_loader.dart';
 
 /// 轻量级 Emoji 文本组件
 ///
@@ -65,7 +67,7 @@ class EmojiText extends StatelessWidget {
   /// 不占宽度，否则表情之间会空出一大截
   static TextStyle sourceLengthFillerStyle(TextStyle? style) =>
       (style ?? const TextStyle()).copyWith(
-        color: Colors.transparent,
+        color: FluxSwatches.transparent,
         fontSize: 0.01,
         letterSpacing: 0,
         wordSpacing: 0,
@@ -139,6 +141,7 @@ class EmojiText extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 1),
         child: Image(
           image: emojiImageProvider(emojiUrl),
+          frameBuilder: ScrollImageLoader.frame,
           width: emojiSize,
           height: emojiSize,
           fit: BoxFit.contain,
@@ -185,10 +188,10 @@ class SelectableEmojiText extends StatelessWidget {
 
     // 如果没有 emoji，直接返回普通 SelectableText
     if (spans.length == 1 && spans.first is TextSpan) {
-      return SelectableText(text, key: textKey, style: style);
+      return FluxSelectableText(text, key: textKey, style: style);
     }
 
-    return SelectableText.rich(
+    return FluxSelectableText.rich(
       TextSpan(children: spans),
       key: textKey,
       style: style,
@@ -232,10 +235,11 @@ class EmojiImage extends StatelessWidget {
       width: size,
       height: size,
       fit: BoxFit.contain,
-      frameBuilder: placeholder == null
-          ? null
-          : (_, child, frame, synchronous) =>
-                synchronous || frame != null ? child : fallback,
+      frameBuilder: (context, child, frame, synchronous) {
+        if (synchronous || frame != null) return child;
+        ScrollImageLoader.pending(context);
+        return placeholder ?? child;
+      },
       errorBuilder: (_, _, _) => fallback,
     );
   }

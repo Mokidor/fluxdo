@@ -286,6 +286,7 @@ mixin _SearchMixin on _DiscourseServiceBase {
     }
     return List<HashtagSearchItem>.unmodifiable(merged);
   }
+
   /// 搜索帖子/用户
   ///
   /// [typeFilter] 用于指定搜索类型，可选值：topic, post, user, category, tag
@@ -294,6 +295,25 @@ mixin _SearchMixin on _DiscourseServiceBase {
     required String query,
     int page = 1,
     String? typeFilter,
+  }) => _searchPage(query: query, page: page, typeFilter: typeFilter);
+
+  /// 搜索页从第一页开始按话题分页，换词时可取消在途请求。
+  Future<SearchResult> searchTopics({
+    required String query,
+    required int page,
+    required CancelToken cancelToken,
+  }) => _searchPage(
+    query: query,
+    page: page,
+    typeFilter: 'topic',
+    cancelToken: cancelToken,
+  );
+
+  Future<SearchResult> _searchPage({
+    required String query,
+    required int page,
+    required String? typeFilter,
+    CancelToken? cancelToken,
   }) async {
     final response = await _dio.get(
       '/search.json',
@@ -302,8 +322,27 @@ mixin _SearchMixin on _DiscourseServiceBase {
         if (page > 1) 'page': page,
         'type_filter': ?typeFilter,
       },
+      cancelToken: cancelToken,
     );
     return SearchResult.fromJson(response.data);
+  }
+
+  /// 输入阶段只查直达建议，不记录未提交的关键词。
+  Future<SearchSuggestions> searchSuggestions({
+    required String query,
+    required CancelToken cancelToken,
+  }) async {
+    final response = await _dio.get(
+      '/search/query.json',
+      queryParameters: {
+        'term': query,
+        'type_filter': 'exclude_topics',
+        'skip_search_log': true,
+      },
+      options: Options(extra: {'isSilent': true, 'priority': 'normal'}),
+      cancelToken: cancelToken,
+    );
+    return SearchSuggestions.fromJson(response.data);
   }
 
   /// AI 语义搜索
@@ -341,12 +380,14 @@ mixin _SearchMixin on _DiscourseServiceBase {
   ///
   /// [filterForInput] 为 true 时只返回当前分类允许的标签（创建话题用），
   /// 为 false 时返回所有标签（筛选/浏览用）。
+  /// [silent] 用于键入联想，不弹验证面板，失败交给调用方区别于空结果。
   Future<TagSearchResult> searchTags({
     String query = '',
     int? categoryId,
     List<String>? selectedTags,
     int? limit,
     bool filterForInput = false,
+    bool silent = false,
   }) async {
     try {
       final queryParams = <String, dynamic>{
@@ -363,10 +404,17 @@ mixin _SearchMixin on _DiscourseServiceBase {
         queryParams['selected_tags'] = selectedTags;
       }
 
-      final response = await _dio.get('/tags/filter/search', queryParameters: queryParams);
+      final response = await _dio.get(
+        '/tags/filter/search',
+        queryParameters: queryParams,
+        options: silent
+            ? Options(extra: {'isSilent': true, 'priority': 'normal'})
+            : null,
+      );
       return TagSearchResult.fromJson(response.data as Map<String, dynamic>);
     } catch (e) {
       debugPrint('[DiscourseService] searchTags failed: $e');
+      if (silent) rethrow;
       return TagSearchResult(results: []);
     }
   }

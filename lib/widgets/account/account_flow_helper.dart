@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/stored_account.dart';
@@ -205,29 +205,17 @@ class AccountFlowHelper {
           )
         : context.l10n.account_removeContent(target.username);
 
-    final confirmed = await showAppDialog<bool>(
+    final confirmed = await showAppConfirmation(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(dialogContext.l10n.account_removeTitle),
-        content: Text(dialogMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(dialogContext.l10n.common_cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(
-              isCurrentActive
-                  ? dialogContext.l10n.common_exit
-                  : dialogContext.l10n.account_removeAction,
-            ),
-          ),
-        ],
-      ),
+      title: context.l10n.account_removeTitle,
+      message: dialogMessage,
+      cancelText: context.l10n.common_cancel,
+      confirmText: isCurrentActive
+          ? context.l10n.common_exit
+          : context.l10n.account_removeAction,
     );
 
-    if (confirmed != true || !context.mounted) return false;
+    if (!confirmed || !context.mounted) return false;
 
     final container = ProviderScope.containerOf(context, listen: false);
     final loading = LoadingDialog.show(

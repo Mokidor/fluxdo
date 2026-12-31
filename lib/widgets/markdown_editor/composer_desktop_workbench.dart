@@ -2,9 +2,9 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../common/fading_edge_scroll_view.dart';
@@ -59,7 +59,6 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
   static const double _buttonStep = 38;
 
   late final AnimationController _animation;
-  final _focus = FocusNode();
   final _barKey = GlobalKey();
   final _panelKey = GlobalKey();
   final _overlayPortal = OverlayPortalController();
@@ -90,10 +89,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduced =
-        (MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context)) ||
-        !M3eFlags.of(context).enabled;
+    _reduced = isReducedMotionEnabled(context);
     if (_presenting && !TickerMode.valuesOf(context).enabled) {
       // 切换预览时编辑器会 Offstage。结束被暂停的退场，不能留下
       // 未完成的工具会话，等回到编辑页才突然继续播放。
@@ -144,8 +140,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
         },
       );
       ModalRoute.of(context)?.addLocalHistoryEntry(_history!);
+      // 保留正文焦点和选区高亮，只有主动进入搜索框才切换焦点。
       if (!_overlayPortal.isShowing) _overlayPortal.show();
-      _focus.requestFocus();
     }
     setState(() {});
     if (_reduced) {
@@ -183,7 +179,6 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
     _filterController.dispose();
     _panelAnimation.dispose();
     _animation.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -204,10 +199,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
           toolsAnchor: anchor,
           child: child!,
         ),
-        child: IconButtonTheme(
-          data: IconButtonThemeData(
-            style: composerToolButtonStyle(context, compact: true),
-          ),
+        child: FluxButtonTheme(
+          icon: composerToolButtonStyle(context, compact: true),
           child: Padding(padding: const EdgeInsets.all(4), child: child),
         ),
       ),
@@ -215,7 +208,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
   );
 
   Widget _divider(Axis axis) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.outlineVariant.withValues(
       alpha: theme.brightness == Brightness.dark ? 0.55 : 0.45,
     );
@@ -224,8 +217,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
           ? const EdgeInsets.symmetric(vertical: 4, horizontal: 9)
           : const EdgeInsets.symmetric(horizontal: 3, vertical: 10),
       child: axis == Axis.vertical
-          ? Divider(height: 1, color: color)
-          : VerticalDivider(width: 1, color: color),
+          ? FluxDivider(height: 1, color: color)
+          : FluxDivider.vertical(width: 1, color: color),
     );
   }
 
@@ -235,7 +228,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
       child: AbsorbPointer(child: Opacity(opacity: 0.45, child: child)),
     );
     final tip = widget.formattingDisabledTooltip;
-    return tip == null ? disabled : Tooltip(message: tip, child: disabled);
+    return tip == null ? disabled : FluxTooltip(message: tip, child: disabled);
   }
 
   Widget get _expand => ComposerToolsToggle(
@@ -248,78 +241,73 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
     onPressed: widget.onExpandTools,
   );
 
+  // 面板跟随工具栏本身，等横栏与侧栏完成换位后再读取本帧的锚点。
+  Widget _anchoredBar(
+    ComposerDesktopViewport viewport, {
+    required Widget child,
+  }) => OverlayPortal.overlayChildLayoutBuilder(
+    key: _barKey,
+    controller: _overlayPortal,
+    overlayChildBuilder: (context, info) =>
+        Stack(children: [_buildOverlayPanel(context, viewport, info)]),
+    child: child,
+  );
+
   Widget _buildOverlayPanel(
     BuildContext context,
     ComposerDesktopViewport viewport,
+    OverlayChildLayoutInfo info,
   ) {
     if (!_presenting || widget.anchor == null) return const SizedBox.shrink();
     final rail = viewport.useRail;
-    final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
-    final overlayBox = overlay is RenderBox && overlay.hasSize ? overlay : null;
-    final screen = overlayBox?.size ?? MediaQuery.sizeOf(context);
+    final screen = info.overlaySize;
+    final barRect = MatrixUtils.transformRect(
+      info.childPaintTransform,
+      Offset.zero & info.childSize,
+    );
     final safeTop = math.max(
       MediaQuery.viewPaddingOf(context).top + 8,
-      kToolbarHeight,
+      FluxPageBar.standardHeight,
     );
-    final barBox = _barKey.currentContext?.findRenderObject();
-    Rect? barRect;
-    if (barBox is RenderBox && barBox.hasSize && barBox.attached) {
-      barRect = overlayBox != null
-          ? barBox.localToGlobal(Offset.zero, ancestor: overlayBox) &
-                barBox.size
-          : barBox.localToGlobal(Offset.zero) & barBox.size;
-    }
-
     final panelWidth = math.min(
       rail ? 440.0 : 540.0,
       math.max(240.0, screen.width - (rail ? 160 : 32)),
     );
     final maxHeight = rail
         ? math.min(540.0, math.max(0.0, screen.height - safeTop - 24))
-        : math.min(
-            400.0,
-            math.max(
-              0.0,
-              (barRect != null ? barRect.top : screen.height - 64) -
-                  safeTop -
-                  12,
-            ),
-          );
+        : math.min(400.0, math.max(0.0, barRect.top - safeTop - 12));
     if (maxHeight <= 0) return const SizedBox.shrink();
 
     final double left;
     final double top;
     if (rail) {
-      final anchorLeft = barRect?.left ?? (screen.width - 24 - _barExtent);
+      final anchorLeft = barRect.left;
       left = (anchorLeft - 12 - panelWidth).clamp(
         16.0,
         math.max(16.0, screen.width - panelWidth - 16),
       );
-      final preferredTop = barRect != null
-          ? barRect.center.dy - maxHeight / 2
-          : safeTop + (screen.height - safeTop - maxHeight) / 2;
+      final preferredTop = barRect.center.dy - maxHeight / 2;
       top = preferredTop.clamp(
         safeTop,
         math.max(safeTop, screen.height - maxHeight - 16),
       );
     } else {
-      final anchorCenterX = barRect?.center.dx ?? screen.width / 2;
+      final anchorCenterX = barRect.center.dx;
       left = (anchorCenterX - panelWidth / 2).clamp(
         16.0,
         math.max(16.0, screen.width - panelWidth - 16),
       );
-      final anchorTop = barRect?.top ?? (screen.height - 64);
+      final anchorTop = barRect.top;
       top = (anchorTop - 10 - maxHeight).clamp(
         safeTop,
         math.max(safeTop, screen.height - maxHeight - 16),
       );
     }
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final quickHint = composerQuickPanelActivator();
-    final shortcutText =
-        '${quickHint.meta ? '⌘' : 'Ctrl+'}⇧P';
+    final shortcutText = '${quickHint.meta ? '⌘' : 'Ctrl+'}⇧P';
 
     return Positioned(
       key: _panelKey,
@@ -342,8 +330,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
             ),
             child: _surface(
               radius: 18,
-              child: Focus(
-                focusNode: _focus,
+              child: FocusTraversalGroup(
                 child: Column(
                   children: [
                     Padding(
@@ -363,12 +350,12 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                     ),
                                   ),
                                 ),
-                                child: TextField(
+                                child: FluxTextField(
                                   key: const ValueKey('composer-tools-filter'),
                                   controller: _filterController,
                                   textAlignVertical: TextAlignVertical.center,
                                   style: theme.textTheme.bodySmall,
-                                  decoration: InputDecoration(
+                                  decoration: FluxInputDecoration(
                                     hintText: S.current.composer_searchTools,
                                     hintStyle: theme.textTheme.bodySmall
                                         ?.copyWith(
@@ -379,8 +366,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                     contentPadding: const EdgeInsets.symmetric(
                                       vertical: 8,
                                     ),
-                                    prefixIcon: Icon(
-                                      Symbols.search_rounded,
+                                    prefixIcon: AppIcon(
+                                      AppIcons.magnifier,
                                       size: 16,
                                       color: colors.onSurfaceVariant,
                                     ),
@@ -388,15 +375,16 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                       minWidth: 32,
                                       minHeight: 34,
                                     ),
-                                    suffixIcon: _filterController.text.isNotEmpty
-                                        ? IconButton(
-                                            tooltip: S.current.common_clear,
+                                    suffixIcon:
+                                        _filterController.text.isNotEmpty
+                                        ? FluxIconButton(
+                                            label: S.current.common_clear,
                                             onPressed: () {
                                               _filterController.clear();
                                               setState(() {});
                                             },
-                                            icon: const Icon(
-                                              Symbols.close_rounded,
+                                            icon: AppIcon(
+                                              AppIcons.close,
                                               size: 15,
                                             ),
                                           )
@@ -434,9 +422,10 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                           const SizedBox(width: 4),
                           if (widget.anchor!.customizing &&
                               widget.onResetPinned != null)
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: widget.onResetPinned,
-                              style: TextButton.styleFrom(
+                              style: FluxButtonStyle.fixed(
                                 minimumSize: const Size(0, 34),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
@@ -444,21 +433,22 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                               ),
                               child: Text(S.current.common_reset),
                             ),
-                          TextButton.icon(
+                          FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: widget.anchor!.toggleCustomizing,
-                            style: TextButton.styleFrom(
+                            style: FluxButtonStyle.fixed(
                               minimumSize: const Size(0, 34),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
                               ),
                             ),
-                            icon: Icon(
+                            icon: AppIcon(
                               widget.anchor!.customizing
                                   ? AppIcons.check
-                                  : AppIcons.edit,
+                                  : AppIcons.compose,
                               size: 16,
                             ),
-                            label: Text(
+                            child: Text(
                               widget.anchor!.customizing
                                   ? S.current.common_done
                                   : S.current.toolPanel_customize,
@@ -467,7 +457,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                         ],
                       ),
                     ),
-                    Divider(
+                    FluxDivider(
                       height: 1,
                       indent: 8,
                       endIndent: 8,
@@ -499,13 +489,11 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
       if (showHistory) ...widget.history,
       if (widget.contentActions != null) widget.contentActions!,
     ];
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final fadeSurface = PageBackgroundScope.isActive(context)
         ? null
         : theme.colorScheme.surface;
-    final reduceMotion =
-        MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context);
+    final reduceMotion = isReducedMotionEnabled(context);
 
     final normalHeight = math.min(
       height - 48,
@@ -518,199 +506,193 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
           18.0,
     );
 
-    return OverlayPortal(
-      controller: _overlayPortal,
-      overlayChildBuilder: (overlayContext) =>
-          _buildOverlayPanel(overlayContext, viewport),
-      child: Stack(
-        key: const ValueKey('composer-desktop-workbench'),
-        clipBehavior: Clip.none,
-        children: [
-          if (!rail && fadeSurface != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 76,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  key: const ValueKey('composer-desktop-narrow-bottom-fade'),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        fadeSurface.withValues(alpha: 0),
-                        fadeSurface.withValues(alpha: 0.78),
-                        fadeSurface,
-                      ],
-                      stops: const [0.0, 0.55, 1.0],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+    return Stack(
+      key: const ValueKey('composer-desktop-workbench'),
+      clipBehavior: Clip.none,
+      children: [
+        if (!rail && fadeSurface != null)
           Positioned(
-            left: rail ? ComposerDesktopViewport.documentSideInset : 16,
-            right: rail ? ComposerDesktopViewport.documentSideInset : 16,
-            bottom: viewport.bannerBottomMargin,
-            child: AnimatedBuilder(
-              animation: _panelAnimation,
-              builder: (context, child) {
-                final p = _panelAnimation.value;
-                if (p <= 0) return child!;
-                return IgnorePointer(
-                  ignoring: p > 0.2,
-                  child: Opacity(
-                    opacity: (1 - p * 1.4).clamp(0.0, 1.0),
-                    child: child,
-                  ),
-                );
-              },
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: ComposerDesktopViewport.bannerMaxWidth,
-                  ),
-                  child: AnimatedSwitcher(
-                    duration: reduceMotion
-                        ? Duration.zero
-                        : const Duration(milliseconds: 220),
-                    reverseDuration: reduceMotion
-                        ? Duration.zero
-                        : const Duration(milliseconds: 160),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    transitionBuilder: (child, animation) => reduceMotion
-                        ? child
-                        : FadeTransition(
-                            opacity: animation,
-                            child: SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(0, 0.16),
-                                end: Offset.zero,
-                              ).animate(animation),
-                              child: child,
-                            ),
-                          ),
-                    child: widget.topBanner ?? const SizedBox.shrink(),
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 76,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const ValueKey('composer-desktop-narrow-bottom-fade'),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      fadeSurface.withValues(alpha: 0),
+                      fadeSurface.withValues(alpha: 0.78),
+                      fadeSurface,
+                    ],
+                    stops: const [0.0, 0.55, 1.0],
                   ),
                 ),
               ),
             ),
           ),
-          if (rail && history.isNotEmpty)
-            Positioned(
-              left: 24,
-              top:
-                  viewport.topInset +
-                  (height - (history.length * _buttonStep + 8)) / 2,
-              width: _barExtent,
-              child: _surface(
-                child: Column(
-                  key: const ValueKey('composer-desktop-history'),
-                  mainAxisSize: MainAxisSize.min,
-                  children: history,
+        Positioned(
+          left: rail ? ComposerDesktopViewport.documentSideInset : 16,
+          right: rail ? ComposerDesktopViewport.documentSideInset : 16,
+          bottom: viewport.bannerBottomMargin,
+          child: AnimatedBuilder(
+            animation: _panelAnimation,
+            builder: (context, child) {
+              final p = _panelAnimation.value;
+              if (p <= 0) return child!;
+              return IgnorePointer(
+                ignoring: p > 0.2,
+                child: Opacity(
+                  opacity: (1 - p * 1.4).clamp(0.0, 1.0),
+                  child: child,
+                ),
+              );
+            },
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: ComposerDesktopViewport.bannerMaxWidth,
+                ),
+                child: AnimatedSwitcher(
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  reverseDuration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => reduceMotion
+                      ? child
+                      : FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, 0.16),
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: child,
+                          ),
+                        ),
+                  child: widget.topBanner ?? const SizedBox.shrink(),
                 ),
               ),
             ),
-          if (rail)
-            Positioned(
-              right: 24,
-              top: viewport.topInset + (height - normalHeight) / 2,
-              width: _barExtent,
-              height: normalHeight,
-              child: KeyedSubtree(
-                key: _barKey,
-                child: _surface(
-                  anchor: widget.anchor,
-                  child: Column(
-                    key: const ValueKey('composer-desktop-rail'),
-                    children: [
-                      _wrapFormatting(widget.emoji),
-                      _divider(Axis.vertical),
-                      Expanded(
-                        child: _wrapFormatting(
-                          FadingEdgeScrollView(
-                            scrollDirection: Axis.vertical,
-                            fadeLeft: true,
-                            fadeRight: true,
-                            fadePixels: 14,
-                            child: SingleChildScrollView(
-                              key: const ValueKey(
-                                'composer-desktop-pinned-tools',
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: widget.tools,
-                              ),
+          ),
+        ),
+        if (rail && history.isNotEmpty)
+          Positioned(
+            left: 24,
+            top:
+                viewport.topInset +
+                (height - (history.length * _buttonStep + 8)) / 2,
+            width: _barExtent,
+            child: _surface(
+              child: Column(
+                key: const ValueKey('composer-desktop-history'),
+                mainAxisSize: MainAxisSize.min,
+                children: history,
+              ),
+            ),
+          ),
+        if (rail)
+          Positioned(
+            right: 24,
+            top: viewport.topInset + (height - normalHeight) / 2,
+            width: _barExtent,
+            height: normalHeight,
+            child: _anchoredBar(
+              viewport,
+              child: _surface(
+                anchor: widget.anchor,
+                child: Column(
+                  key: const ValueKey('composer-desktop-rail'),
+                  children: [
+                    _wrapFormatting(widget.emoji),
+                    _divider(Axis.vertical),
+                    Expanded(
+                      child: _wrapFormatting(
+                        FadingEdgeScrollView(
+                          scrollDirection: Axis.vertical,
+                          fadeLeft: true,
+                          fadeRight: true,
+                          fadePixels: 14,
+                          child: SingleChildScrollView(
+                            key: const ValueKey(
+                              'composer-desktop-pinned-tools',
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: widget.tools,
                             ),
                           ),
                         ),
                       ),
-                      _divider(Axis.vertical),
-                      ...widget.controls,
-                      if (widget.onExpandTools != null)
-                        _wrapFormatting(_expand),
-                    ],
-                  ),
+                    ),
+                    _divider(Axis.vertical),
+                    ...widget.controls,
+                    if (widget.onExpandTools != null) _wrapFormatting(_expand),
+                  ],
                 ),
               ),
-            )
-          else
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: ComposerDesktopViewport.narrowBottomBarOffset,
-              height: _barExtent,
-              child: Center(
-                child: SizedBox(
-                  height: _barExtent,
-                  child: KeyedSubtree(
-                    key: _barKey,
-                    child: _surface(
-                      anchor: widget.anchor,
-                      child: Row(
-                        key: const ValueKey('composer-format-row'),
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ...history,
-                          if (history.isNotEmpty) _divider(Axis.horizontal),
-                          _wrapFormatting(widget.emoji),
-                          Flexible(
-                            fit: FlexFit.loose,
-                            child: _wrapFormatting(
-                              FadingEdgeScrollView(
-                                fadeLeft: true,
-                                fadeRight: true,
-                                fadePixels: 14,
-                                child: SingleChildScrollView(
-                                  key: const ValueKey(
-                                    'composer-desktop-pinned-tools',
-                                  ),
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: widget.tools,
-                                  ),
+            ),
+          )
+        else
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: ComposerDesktopViewport.narrowBottomBarOffset,
+            height: _barExtent,
+            child: Center(
+              child: SizedBox(
+                height: _barExtent,
+                child: _anchoredBar(
+                  viewport,
+                  child: _surface(
+                    anchor: widget.anchor,
+                    child: Row(
+                      key: const ValueKey('composer-format-row'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ...history,
+                        if (history.isNotEmpty) _divider(Axis.horizontal),
+                        _wrapFormatting(widget.emoji),
+                        Flexible(
+                          fit: FlexFit.loose,
+                          child: _wrapFormatting(
+                            FadingEdgeScrollView(
+                              fadeLeft: true,
+                              fadeRight: true,
+                              fadePixels: 14,
+                              child: SingleChildScrollView(
+                                key: const ValueKey(
+                                  'composer-desktop-pinned-tools',
+                                ),
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: widget.tools,
                                 ),
                               ),
                             ),
                           ),
-                          _divider(Axis.horizontal),
-                          ...widget.controls,
-                          if (widget.onExpandTools != null)
-                            _wrapFormatting(_expand),
-                        ],
-                      ),
+                        ),
+                        _divider(Axis.horizontal),
+                        ...widget.controls,
+                        if (widget.onExpandTools != null)
+                          _wrapFormatting(_expand),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

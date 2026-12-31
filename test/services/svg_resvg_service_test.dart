@@ -1,10 +1,12 @@
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/svg_resvg_service.dart';
 import 'package:fluxdo/widgets/content/svg_view.dart';
 import 'package:jovial_svg/jovial_svg.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,9 +72,30 @@ void main() {
   });
 
   group('SvgResvgService Rust FFI 端到端光栅化', () {
-    testWidgets('通过本机 libfluxdo_core 动态库完成复杂静态 SVG 光栅化并命中内存缓存', (
-      tester,
-    ) async {
+    testWidgets('启动或渲染中重置后，旧任务不会抢走同键新请求的回复', (tester) async {
+      const svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">'
+          '<rect width="64" height="32" fill="#123456"/></svg>';
+      await tester.runAsync(() async {
+        for (final size in [128, 256]) {
+          Future<ResvgRenderResult?> render() =>
+              SvgResvgService.renderWithinBounds(
+                svg,
+                maxWidth: size,
+                maxHeight: size,
+              );
+          final old = render();
+          SvgResvgService.debugReset();
+          final next = render();
+          expect(await old, isNull);
+          final result = await next;
+          expect(result, isNotNull);
+          result!.image.dispose();
+        }
+      });
+    });
+
+    testWidgets('通过本机 libfluxdo_core 动态库完成复杂静态 SVG 光栅化并命中内存缓存', (tester) async {
       const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60">
   <defs>
@@ -142,8 +165,8 @@ void main() {
           '<rect width="100" height="50" fill="#2196f3" filter="url(#b)"/></svg>';
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        const AppWindow(
+          home: FluxScaffold(
             body: SizedBox(
               width: 200,
               height: 100,
@@ -172,8 +195,8 @@ void main() {
       SvgResvgService.debugForceFallback = true;
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        const AppWindow(
+          home: FluxScaffold(
             body: SizedBox(
               width: 200,
               height: 100,
@@ -187,11 +210,7 @@ void main() {
           ),
         ),
       );
-      for (
-        var i = 0;
-        i < 100 && scalableImage().evaluate().isEmpty;
-        i++
-      ) {
+      for (var i = 0; i < 100 && scalableImage().evaluate().isEmpty; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
@@ -209,8 +228,8 @@ void main() {
           '<rect width="1600" height="1400" fill="#1e88e5" filter="url(#b)"/></svg>';
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        const AppWindow(
+          home: FluxScaffold(
             body: SingleChildScrollView(
               child: SizedBox(
                 width: 360,

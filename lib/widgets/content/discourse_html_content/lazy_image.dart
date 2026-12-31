@@ -1,9 +1,9 @@
 import 'dart:collection';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show ContentTapTarget, ImageLinkScope;
 
@@ -15,7 +15,8 @@ import '../../../utils/frame_jank_monitor.dart';
 import '../../../utils/image_paint_gate.dart';
 import '../../common/first_paint_probe.dart';
 import '../../common/hero_image.dart';
-import '../../common/image_lift_menu.dart';
+import '../../common/image_capture_scope.dart';
+import '../../common/scroll_image_loader.dart';
 import '../svg_view.dart';
 
 /// 帖子正文内容图组件:固定占位尺寸 + 解码分辨率约束 + 重绘隔离 + Hero。
@@ -77,7 +78,7 @@ class LazyImage extends StatefulWidget {
   final void Function(
     BuildContext source,
     ImageProvider image,
-    ImageMenuPress press,
+    FluxContextMenuPress press,
   )?
   onShowMenu;
 
@@ -306,7 +307,7 @@ class _LazyImageState extends State<LazyImage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final width = widget.width;
     final height = widget.height;
 
@@ -334,7 +335,7 @@ class _LazyImageState extends State<LazyImage> {
       final baseColor = widget.placeholderColor == null
           ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.2)
           : widget.placeholderColor!.withValues(alpha: 0.35);
-      return Container(
+      final placeholder = Container(
         width: width,
         height: height ?? 200,
         alignment: Alignment.center,
@@ -345,14 +346,25 @@ class _LazyImageState extends State<LazyImage> {
           ),
         ),
         child: RepaintBoundary(
-          // 首字节前无进度 = 不定态用 LoadingSpinner;有进度走 wavy 圆环
+          // 首字节前无进度 = 不定态用 FluxSpinner;有进度走 wavy 圆环
           child: progress == null
-              ? const LoadingSpinner(size: 24)
-              : M3eCircularProgress(value: progress, size: 24, strokeWidth: 2),
+              ? const FluxSpinner(size: 24)
+              : FluxCircularProgress(value: progress, size: 24, strokeWidth: 2),
         ),
       );
+      return ImageCaptureScope.placeholder(context, placeholder);
     }
 
+    late final capturing = ImageCaptureScope.active(context);
+    Widget captureError(BuildContext ctx) => ImageCaptureScope.placeholder(
+      ctx,
+      SizedBox(
+        width: width,
+        height: height ?? 200,
+        child: Center(child: AppIcon(AppIcons.imageBroken)),
+      ),
+      failed: true,
+    );
     final provider = _buildProvider(context);
     final knownSvg =
         widget.cacheKey != null &&
@@ -366,6 +378,8 @@ class _LazyImageState extends State<LazyImage> {
               width: width,
               height: height,
               fit: widget.fit,
+              placeholderBuilder: capturing ? (_) => placeholderBox() : null,
+              errorBuilder: capturing ? captureError : null,
             ),
           )
         : Image(
@@ -378,7 +392,10 @@ class _LazyImageState extends State<LazyImage> {
             // provider 变化(如窗口宽变化导致解码宽变)时保留旧帧,避免闪白
             gaplessPlayback: true,
             frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-              if (frame == null) return placeholderBox();
+              if (frame == null) {
+                ScrollImageLoader.pending(context);
+                return placeholderBox();
+              }
               // 首绘闸门:缓存同步命中(纹理早已上传)与已获准的直接显示;
               // 新解码完成的图申请本帧名额,拿不到先继续占位,获准回调里
               // setState 放行 —— 多图同帧集中上传由此摊成逐帧一张
@@ -425,8 +442,8 @@ class _LazyImageState extends State<LazyImage> {
                     borderRadius: context.shapes.borderRadius(8),
                   ),
                 ),
-                child: Icon(
-                  Symbols.broken_image_rounded,
+                child: AppIcon(
+                  AppIcons.imageBroken,
                   color: theme.colorScheme.outline,
                   size: 32,
                 ),
@@ -448,11 +465,18 @@ class _LazyImageState extends State<LazyImage> {
                     width: width,
                     height: height,
                     fit: widget.fit,
-                    brokenBuilder: broken,
+                    placeholderBuilder: capturing
+                        ? (_) => placeholderBox()
+                        : null,
+                    brokenBuilder: capturing ? captureError : broken,
                   ),
                 );
               }
-              return broken(context);
+              return ImageCaptureScope.placeholder(
+                context,
+                broken(context),
+                failed: true,
+              );
             },
           );
 
@@ -468,7 +492,7 @@ class _LazyImageState extends State<LazyImage> {
 
     final showMenu = widget.onShowMenu;
     if (showMenu != null) {
-      imageWidget = ImageLiftSource(
+      imageWidget = FluxContextMenuSource(
         onShowMenu: (source, press) => showMenu(source, provider, press),
         child: imageWidget,
       );

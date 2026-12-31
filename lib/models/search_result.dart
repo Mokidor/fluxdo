@@ -2,7 +2,49 @@
 import 'package:fluxdo/utils/avatar_url.dart';
 import '../utils/time_utils.dart';
 import '../utils/url_helper.dart';
+import 'category.dart';
 import 'topic.dart';
+
+/// 普通输入时的直达建议。只解析可导航的对象，话题留到提交时再查。
+class SearchSuggestions {
+  const SearchSuggestions({
+    this.categories = const [],
+    this.tags = const [],
+    this.users = const [],
+    this.groups = const [],
+  });
+
+  final List<Category> categories;
+  final List<Tag> tags;
+  final List<SearchUser> users;
+  final List<TopicGroup> groups;
+
+  factory SearchSuggestions.fromJson(Map<String, dynamic> json) {
+    Iterable<Map<String, dynamic>> items(String key) =>
+        (json[key] as List? ?? const []).whereType<Map<String, dynamic>>();
+
+    return SearchSuggestions(
+      categories: [
+        for (final item in items('categories'))
+          if (item['id'] != null && item['name'] != null)
+            Category.fromJson(item),
+      ],
+      tags: (json['tags'] as List? ?? const [])
+          .map(Tag.fromJson)
+          .where((tag) => tag.name.isNotEmpty)
+          .toList(),
+      users: [
+        for (final item in items('users'))
+          if (item['id'] != null && item['username'] != null)
+            SearchUser.fromJson(item),
+      ],
+      groups: [
+        for (final item in items('groups'))
+          if (item['name'] != null) TopicGroup.fromJson(item),
+      ],
+    );
+  }
+}
 
 /// 搜索结果响应
 class SearchResult {
@@ -56,6 +98,25 @@ class SearchResult {
   /// 全页面搜索使用 more_full_page_results，头部搜索使用 more_posts
   bool get hasMorePosts => groupedResult.moreFullPageResults || groupedResult.morePosts;
   bool get hasMoreUsers => groupedResult.moreUsers;
+}
+
+/// `<span class="search-highlight">` 高亮解析 → (文本, 是否高亮) 段
+List<(String, bool)> parseSearchHighlights(String html) {
+  final regex = RegExp(r'<span class="search-highlight">(.*?)</span>');
+  final matches = regex.allMatches(html).toList();
+  String clean(String s) => s.replaceAll(RegExp(r'<[^>]*>'), '');
+  if (matches.isEmpty) return [(clean(html), false)];
+  final out = <(String, bool)>[];
+  var last = 0;
+  for (final m in matches) {
+    if (m.start > last) {
+      out.add((clean(html.substring(last, m.start)), false));
+    }
+    out.add((m.group(1) ?? '', true));
+    last = m.end;
+  }
+  if (last < html.length) out.add((clean(html.substring(last)), false));
+  return out;
 }
 
 /// 搜索结果中的帖子
@@ -133,6 +194,7 @@ class SearchTopic {
   final int views;
   final bool closed;
   final bool archived;
+  final bool hasAcceptedAnswer;
 
   SearchTopic({
     required this.id,
@@ -144,6 +206,7 @@ class SearchTopic {
     required this.views,
     required this.closed,
     required this.archived,
+    this.hasAcceptedAnswer = false,
   });
 
   factory SearchTopic.fromJson(Map<String, dynamic> json) {
@@ -158,6 +221,7 @@ class SearchTopic {
       views: json['views'] as int? ?? 0,
       closed: json['closed'] as bool? ?? false,
       archived: json['archived'] as bool? ?? false,
+      hasAcceptedAnswer: json['has_accepted_answer'] == true,
     );
   }
 }

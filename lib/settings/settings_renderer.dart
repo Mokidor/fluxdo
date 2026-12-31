@@ -1,11 +1,11 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
-import '../l10n/s.dart';
+import '../widgets/settings/settings_double_slider.dart';
+import '../widgets/settings/settings_tiles.dart';
 import 'settings_model.dart';
 
 /// 根据 SettingsModel 类型分派到对应的 Widget
@@ -23,13 +23,15 @@ class SettingsRenderer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-
+    if (!visibilityChecked && !(model.enabledWhen?.call(ref) ?? true)) {
+      return const SizedBox.shrink();
+    }
     return switch (model) {
-      SwitchModel m => _buildSwitch(context, ref, theme, m),
-      DoubleSliderModel m => _buildDoubleSlider(context, ref, theme, m),
-      IntSliderModel m => _buildIntSlider(context, ref, theme, m),
-      ActionModel m => _buildAction(context, ref, theme, m),
+      SwitchModel m => _buildSwitch(ref, m),
+      DoubleSliderModel m => SettingsDoubleSlider(model: m),
+      IntSliderModel m => _buildIntSlider(ref, m),
+      ChoiceModel m => _buildChoice(ref, m),
+      ActionModel m => _buildAction(context, ref, m),
       CustomModel m => m.builder(context, ref),
       PlatformConditionalModel m =>
         m.shouldShow
@@ -38,27 +40,15 @@ class SettingsRenderer extends ConsumerWidget {
     };
   }
 
-  Widget _buildSwitch(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeData theme,
-    SwitchModel m,
-  ) {
-    // 依赖的前置开关关闭时整行隐藏(展示无意义;前置开启当场出现)
-    if (!visibilityChecked && !(m.enabledWhen?.call(ref) ?? true)) {
-      return const SizedBox.shrink();
-    }
+  Widget _buildSwitch(WidgetRef ref, SwitchModel m) {
     final value = m.getValue(ref);
     final subtitle = m.subtitleBuilder?.call(ref) ?? m.subtitle;
-    return M3eSwitchListTile(
-      title: Text(m.title),
-      subtitle: subtitle != null ? Text(subtitle) : null,
-      secondary: Icon(
-        m.icon,
-        color: value
-            ? context.emphasis.selected
-            : theme.colorScheme.onSurfaceVariant,
-      ),
+    return SettingsSwitchTile(
+      settingId: m.id,
+      title: m.title,
+      description: subtitle,
+      compactDescription: m.compactSubtitle,
+      descriptionMode: m.descriptionMode,
       value: value,
       onChanged: (v) {
         HapticFeedback.selectionClick();
@@ -67,143 +57,75 @@ class SettingsRenderer extends ConsumerWidget {
     );
   }
 
-  Widget _buildDoubleSlider(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeData theme,
-    DoubleSliderModel m,
-  ) {
-    final value = m.getValue(ref);
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(m.icon, color: context.emphasis.accent),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(m.title),
-                    Text(
-                      m.labelBuilder(value),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (m.onReset != null)
-                TextButton(
-                  onPressed: value != ((m.min + m.max) / 2).roundToDouble()
-                      ? () => m.onReset!(ref)
-                      : null,
-                  child: Text(context.l10n.common_reset),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // 不再本地覆盖 SliderTheme:滑块样式统一走全局主题
-          // (M3E 开 = year2023:false 新样式,关 = M3 经典)。
-          Slider(
-            value: value,
-            min: m.min,
-            max: m.max,
-            divisions: m.divisions,
-            label: m.labelBuilder(value),
-            onChanged: (v) => m.onChanged(ref, v),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildIntSlider(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeData theme,
-    IntSliderModel m,
-  ) {
+  Widget _buildIntSlider(WidgetRef ref, IntSliderModel m) {
     final value = m.getValue(ref);
     final suffix = m.valueSuffix ?? '';
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        children: [
-          Icon(m.icon, size: 22, color: theme.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(m.title, style: theme.textTheme.bodyMedium),
-                if (m.subtitle != null)
-                  Text(
-                    m.subtitle!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                Slider(
-                  value: value.toDouble(),
-                  min: m.min.toDouble(),
-                  max: m.max.toDouble(),
-                  divisions: m.max - m.min,
-                  label: '$value$suffix',
-                  onChanged: (v) => m.onChanged(ref, v.round()),
-                ),
-              ],
+    return FluxSliderRow(
+      title: m.title,
+      value: value.toDouble(),
+      min: m.min.toDouble(),
+      max: m.max.toDouble(),
+      divisions: m.max == m.min ? null : m.max - m.min,
+      subtitle: m.descriptionMode == SettingsDescriptionMode.searchOnly
+          ? null
+          : SettingsHelp(
+              settingId: m.id,
+              title: m.title,
+              description: m.subtitle,
+              descriptionMode: m.descriptionMode,
             ),
-          ),
-          SizedBox(
-            width: 40,
-            child: Text(
-              '$value$suffix',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w500,
-                color: theme.colorScheme.primary,
-              ),
-              textAlign: TextAlign.end,
-            ),
-          ),
-        ],
-      ),
+      formatValue: (v) => '${v.round()}$suffix',
+      onChanged: (v) => m.onChanged(ref, v.round()),
     );
   }
 
-  Widget _buildAction(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeData theme,
-    ActionModel m,
-  ) {
-    final dynamicSub = m.getDynamicSubtitle?.call(ref);
-    final displaySub = dynamicSub ?? m.subtitle;
+  Widget _buildChoice<T>(WidgetRef ref, ChoiceModel<T> model) {
+    final current = model.getValue(ref);
+    return FluxDropdown<T>(
+      compact: true,
+      // 大字号和长名称允许换行，最大高度由窗口安全区决定。
+      menuMaxHeight: double.infinity,
+      value: current,
+      items: [
+        for (final entry in model.options.entries)
+          FluxDropdownItem(value: entry.key, label: entry.value),
+      ],
+      onChanged: (selected) {
+        if (selected is T && selected != current) {
+          model.onChanged(ref, selected);
+        }
+      },
+      rowBuilder: (context, onTap, focusNode, indicator, wrapValue) =>
+          SettingsActionTile(
+            settingId: model.id,
+            title: model.title,
+            help: model.help,
+            description: model.subtitle,
+            descriptionMode: model.descriptionMode,
+            value: model.compactLabels[current] ?? model.options[current],
+            wrapValue: wrapValue,
+            trailing: indicator,
+            enabled: onTap != null,
+            focusNode: focusNode,
+            onTap: onTap,
+          ),
+    );
+  }
 
-    return ListTile(
-      leading: Icon(m.icon, color: theme.colorScheme.onSurfaceVariant),
-      title: Text(m.title),
-      subtitle: displaySub != null
-          ? Text(
-              displaySub,
-              maxLines: m.wrapSubtitle ? null : 1,
-              overflow: m.wrapSubtitle
-                  ? TextOverflow.visible
-                  : TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            )
-          : null,
-      trailing: Icon(
-        Symbols.chevron_right_rounded,
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
+  Widget _buildAction(BuildContext context, WidgetRef ref, ActionModel m) {
+    return SettingsActionTile(
+      settingId: m.id,
+      title: m.title,
+      value: m.getDynamicSubtitle?.call(ref),
+      description: m.subtitle,
+      descriptionMode: m.descriptionMode,
+      trailing: m.trailingIcon == null
+          ? null
+          : AppIcon(
+              m.trailingIcon!,
+              size: 19,
+              color: FluxTheme.of(context).colors.outline,
+            ),
       onTap: () => m.onTap(context, ref),
     );
   }

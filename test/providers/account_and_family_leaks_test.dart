@@ -4,9 +4,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/cdk_user_info.dart';
@@ -66,8 +69,9 @@ import 'package:fluxdo/widgets/layout/master_detail_pane_host.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/post_footer_section/post_footer_section.dart';
 import 'package:fluxdo/widgets/share/export_sheet.dart';
 import 'package:hive_ce/hive.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 User _makeUser(int id, String username, {int unread = 0}) {
   return User(
@@ -1111,6 +1115,9 @@ void main() {
       () async {
         SharedPreferences.setMockInitialValues({
           'pinned_category_ids': ['2'],
+          // 即使本次启动没打开过搜索，也要清掉上次的本机浏览记录。
+          'recently_viewed_topics_v1':
+              '{"userId":1,"username":"alice","topics":[{"id":42}]}',
         });
         final prefs = await SharedPreferences.getInstance();
         final userNotifier = _MutableCurrentUser(_makeUser(1, 'alice'));
@@ -1177,6 +1184,8 @@ void main() {
         // 执行登出收口
         await AppStateRefresher.resetForLogout(container);
         await container.pump();
+        expect(prefs.containsKey('recently_viewed_topics_v1'), isFalse);
+        expect(container.read(recentlyViewedTopicsProvider), isEmpty);
 
         // 1. 旧账号 Hive Box 已全部关闭
         expect(bookmarkBox.isOpen, isFalse);
@@ -1358,12 +1367,12 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
+          child: AppWindow(
             home: MasterDetailPaneHost(
               stackProvider: selectedHistoryPaneProvider,
               clearOnInit: false,
               emptyDetail: const SizedBox.shrink(),
-              master: const Scaffold(body: Text('历史列表')),
+              master: const FluxScaffold(body: Text('历史列表')),
             ),
           ),
         ),
@@ -3241,8 +3250,8 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: TranslationProvider(
-              child: MaterialApp(
-                home: Scaffold(
+              child: AppWindow(
+                home: FluxScaffold(
                   body: PostFooterSection(
                     post: alicePost,
                     topicId: topicId,
@@ -3263,9 +3272,14 @@ void main() {
         await tester.pumpAndSettle();
 
         // 1. A 点击更多菜单 -> 添加书签，挂起 bookmarkPost 请求
-        await tester.tap(find.byIcon(Symbols.more_horiz_rounded));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(PostFooterSection),
+            matching: findAppIcon(AppIcons.moreHoriz),
+          ),
+        );
         await tester.pumpAndSettle();
-        await tester.tap(find.byIcon(Symbols.bookmark_rounded));
+        await tester.tap(findAppIcon(AppIcons.bookmark));
         await tester.pump();
         await bookmarkStarted.future;
 

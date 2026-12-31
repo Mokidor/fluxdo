@@ -2,7 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/search_result.dart';
@@ -13,6 +14,9 @@ import '../../utils/color_utils.dart';
 import '../../utils/number_utils.dart';
 import '../../utils/time_utils.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/style_decorations.dart';
+import '../../theme/theme_style.dart';
+import 'topic_card_appearance.dart';
 
 /// 话题自绘卡的排版产物:一张卡全部文本的 [ui.Paragraph] 成品 + 几何。
 ///
@@ -42,12 +46,7 @@ import '../../theme/app_colors.dart';
 /// 相对时间是排版期快照,不随分钟自刷(widget 版每卡挂 Timer 自刷,
 /// 正是要消灭的常驻成本;列表刷新/数据换代即更新)。
 class TopicCardLayout {
-  TopicCardLayout._(this.key, IconThemeData iconTheme)
-    : _iconVariations = appIconFontVariations(
-        appIconThemeDefaults.merge(iconTheme),
-      );
-
-  final List<ui.FontVariation> _iconVariations;
+  TopicCardLayout._(this.key, this.appearance);
 
   final String key;
 
@@ -66,11 +65,11 @@ class TopicCardLayout {
   /// 摘要/blurb 内嵌 emoji:占位矩形(相对摘要段落原点)+ 图片 URL
   final List<(Rect, String)> excerptEmojis = [];
 
-  /// 段落内嵌图标(placeholder 行中线对齐,与 WidgetSpan(Icon) 同构;
-  /// 直排字形会坐在基线上偏高):占位矩形 + 单字形小段落
-  final List<(Rect, ui.Paragraph)> titleIcons = [];
-  final List<(Rect, ui.Paragraph)> bandIcons = [];
-  final List<(Rect, ui.Paragraph)> statsIcons = [];
+  /// 占位符控制行中线和间距，缓存画笔复用普通话题卡的图标路径。
+  final List<(Rect, CustomPainter)> extraIcons = [];
+  final List<(Rect, CustomPainter)> titleIcons = [];
+  final List<(Rect, CustomPainter)> bandIcons = [];
+  final List<(Rect, CustomPainter)> statsIcons = [];
 
   /// 通用装饰通道:圆角填充(徽章底/楼层 chip 底)与绝对定位小段落
   /// (徽章数字/AI 图标),渲染层顺序遍历直画
@@ -82,7 +81,9 @@ class TopicCardLayout {
   /// build 期仍能正确判断是否需要外层圆角裁剪)。
   bool hasBand = false;
   double bandHeight = 0;
-  double cardHeight = 0; // 含底部 8px 卡间距
+  final TopicCardAppearance appearance;
+  double contentHeight = 0;
+  double get cardHeight => contentHeight + appearance.gap;
   Rect avatarRect = Rect.zero;
   Offset titleOffset = Offset.zero;
   Offset excerptOffset = Offset.zero;
@@ -95,8 +96,7 @@ class TopicCardLayout {
   Color? categoryDotColor;
   Rect categoryDotRect = Rect.zero;
 
-  Color bandColor = Colors.transparent;
-  Color cardColor = Colors.transparent;
+  Color bandColor = FluxSwatches.transparent;
   String? avatarUrl;
 
   /// 动画头像原件 URL(gif 全文件),仅动态头像开关开启且用户有动图时
@@ -232,6 +232,7 @@ class TopicCardLayout {
       time != null ||
       catTags != null ||
       stats != null ||
+      extraIcons.isNotEmpty ||
       titleIcons.isNotEmpty ||
       bandIcons.isNotEmpty ||
       statsIcons.isNotEmpty ||
@@ -255,17 +256,9 @@ class TopicCardLayout {
     catTags = null;
     stats?.dispose();
     stats = null;
-    for (final (_, p) in titleIcons) {
-      p.dispose();
-    }
+    extraIcons.clear();
     titleIcons.clear();
-    for (final (_, p) in bandIcons) {
-      p.dispose();
-    }
     bandIcons.clear();
-    for (final (_, p) in statsIcons) {
-      p.dispose();
-    }
     statsIcons.clear();
     for (final (_, p) in extraTexts) {
       p.dispose();
@@ -339,16 +332,19 @@ class TopicCardLayout {
 
   /// 话题卡排版依赖的主题值指纹。
   ///
-  /// 不能用 `identityHashCode(theme)`:`Theme.of(context)` 的本地化缓存
-  /// 容量有限,其他页面创建局部 `ThemeData` 后可能把根主题挤出,导致返回
-  /// 内容相同但身份全新的对象,触发整屏话题卡无故重排。
-  static Object themeSignature(ThemeData theme) => (
+  /// 局部主题和插值帧可能产生内容相同的新实例。只比较影响排版的字段，避免整屏重排。
+  static Object themeSignature(FluxThemeData theme) => (
     theme.brightness,
     theme.colorScheme,
     theme.textTheme.bodyMedium,
+    theme.extension<ThemeStyle>()?.detail == DetailStyle.editorial
+        ? theme.textTheme.titleMedium
+        : null,
     theme.textTheme.labelSmall,
     theme.cardTheme.color,
-    theme.iconTheme,
+    theme.colors.page,
+    theme.extension<ThemeStyle>()?.surfaces,
+    theme.extension<ThemeStyle>()?.detail,
     theme.appColors.green,
   );
 
@@ -358,7 +354,7 @@ class TopicCardLayout {
     required String identity,
     required Topic topic,
     required double width, // 卡总宽(含 12px 内边距,不含页边距)
-    required ThemeData theme,
+    required FluxThemeData theme,
     required Category? category,
     required String Function(String name) emojiUrlOf,
     double statsAvailableWidth = 460,
@@ -396,11 +392,13 @@ class TopicCardLayout {
       _cache[identity] = cached;
       return cached;
     }
-    final layout = TopicCardLayout._(identity, theme.iconTheme).._stamp = stamp;
+    final layout = TopicCardLayout._(
+      identity,
+      TopicCardAppearance.of(theme, messageStyle: messageStyle),
+    ).._stamp = stamp;
     layout._resolveTimeStr = () =>
         TimeUtils.formatRelativeTime(topic.lastPostedAt);
 
-    final scheme = theme.colorScheme;
     final isUnread = topic.unseen || topic.unread > 0;
     final isFullyRead =
         !topic.unseen && topic.unread == 0 && topic.lastReadPostNumber != null;
@@ -409,24 +407,13 @@ class TopicCardLayout {
         : (topic.lastPosterUsername ?? '');
 
     final titleSegments = [(topic.title, false)];
-    final titleIconSpecs = <(IconData, Color)>[
-      if (topic.closed)
-        (
-          Symbols.lock_rounded,
-          isFullyRead
-              ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
-              : scheme.onSurface,
-        ),
-      if (topic.hasAcceptedAnswer)
-        (
-          Symbols.check_box_rounded,
-          isFullyRead
-              ? theme.appColors.green.withValues(alpha: 0.5)
-              : theme.appColors.green,
-        )
-      else if (topic.canHaveAnswer)
-        (Symbols.check_box_outline_blank_rounded, scheme.outline),
-    ];
+    final titleIconSpecs = _titleIcons(
+      theme,
+      closed: topic.closed,
+      hasAcceptedAnswer: topic.hasAcceptedAnswer,
+      canHaveAnswer: topic.canHaveAnswer,
+      isFullyRead: isFullyRead,
+    );
 
     layout._doLayout = (w) => layout._layoutCore(
       width: w,
@@ -480,14 +467,16 @@ class TopicCardLayout {
     required String identity,
     required SearchPost post,
     required double width,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required Category? category,
     required String Function(String name) emojiUrlOf,
     double statsAvailableWidth = 460,
   }) {
+    final style = TopicCardStyleScope.current;
     final initialTimeStr = TimeUtils.formatRelativeTime(post.createdAt);
     final stamp = (
       identityHashCode(post),
+      style,
       themeSignature(theme),
       statsAvailableWidth,
       identityHashCode(category),
@@ -500,18 +489,24 @@ class TopicCardLayout {
       _cache[identity] = cached;
       return cached;
     }
-    final layout = TopicCardLayout._(identity, theme.iconTheme).._stamp = stamp;
+    final layout = TopicCardLayout._(identity, TopicCardAppearance.of(theme))
+      .._stamp = stamp;
     layout._resolveTimeStr = () => TimeUtils.formatRelativeTime(post.createdAt);
 
-    final scheme = theme.colorScheme;
     final topic = post.topic;
+    final titleIconSpecs = _titleIcons(
+      theme,
+      closed: topic?.closed == true,
+      hasAcceptedAnswer: topic?.hasAcceptedAnswer == true,
+      archived: topic?.archived == true,
+    );
 
     // 标题分段:有 headline 用高亮解析,否则原题
     final titleSegments = topic == null
         ? [('', false)]
         : (post.topicTitleHeadline != null &&
                   post.topicTitleHeadline!.isNotEmpty
-              ? _parseHighlight(post.topicTitleHeadline!)
+              ? parseSearchHighlights(post.topicTitleHeadline!)
               : [(topic.title, false)]);
 
     layout._doLayout = (w) => layout._layoutCore(
@@ -519,12 +514,7 @@ class TopicCardLayout {
       theme: theme,
       messageStyle: false,
       titleSegments: titleSegments,
-      titleIconSpecs: [
-        if (topic?.closed == true)
-          (Symbols.lock_rounded, scheme.onSurfaceVariant),
-        if (topic?.archived == true)
-          (Symbols.archive_rounded, scheme.onSurfaceVariant),
-      ],
+      titleIconSpecs: titleIconSpecs,
       parseEmoji: true,
       emojiUrlOf: emojiUrlOf,
       isUnread: false,
@@ -537,7 +527,7 @@ class TopicCardLayout {
       timeHighlight: false,
       excerptText: null,
       excerptSegments: post.blurb.isNotEmpty
-          ? _parseHighlight(post.blurb)
+          ? parseSearchHighlights(post.blurb)
           : null,
       category: category,
       tags: topic?.tags ?? const [],
@@ -551,14 +541,14 @@ class TopicCardLayout {
       bandName: null,
       bandReminder: null,
       bandExpired: false,
-      avatarUrlValue: post.getAvatarUrl().isNotEmpty
-          ? post.getAvatarUrl(size: 64)
-          : null,
+      avatarUrlValue: post.avatarTemplate.isEmpty
+          ? null
+          : post.getAvatarUrl(size: 128),
       titleRightChips: [
         if (post.isAiGenerated) (_ChipKind.aiIcon, ''),
         if (post.postNumber > 1) (_ChipKind.badge, '#${post.postNumber}'),
       ],
-      style: TopicCardStyle.defaults, // 搜索卡不受话题卡样式影响
+      style: style,
     );
     layout._doLayout!(width);
     _put(identity, layout);
@@ -566,6 +556,36 @@ class TopicCardLayout {
   }
 
   // ─────────────────────────────────────────────────────────────
+
+  static List<(AppCustomIcon, Color)> _titleIcons(
+    FluxThemeData theme, {
+    required bool closed,
+    required bool hasAcceptedAnswer,
+    bool canHaveAnswer = false,
+    bool isFullyRead = false,
+    bool archived = false,
+  }) {
+    final scheme = theme.colorScheme;
+    return [
+      if (closed)
+        (
+          AppIcons.topicClosed,
+          isFullyRead
+              ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
+              : scheme.onSurface,
+        ),
+      if (hasAcceptedAnswer)
+        (
+          AppIcons.solved,
+          isFullyRead
+              ? theme.appColors.green.withValues(alpha: 0.5)
+              : theme.appColors.green,
+        )
+      else if (canHaveAnswer)
+        (AppIcons.unanswered, scheme.outline),
+      if (archived) (AppIcons.archive, scheme.onSurfaceVariant),
+    ];
+  }
 
   static ui.ParagraphStyle _pStyle({
     required double fontSize,
@@ -596,62 +616,23 @@ class TopicCardLayout {
       fontWeight: weight ?? base.fontWeight,
       fontFamily: base.fontFamily,
       fontFamilyFallback: base.fontFamilyFallback,
+      fontFeatures: base.fontFeatures,
       height: height,
       background: background == null ? null : (Paint()..color = background),
     );
   }
 
-  /// 图标字体的真实注册名:widget 层 TextStyle(package:) 会把字体名
-  /// 拼成 `packages/<pkg>/<family>`,dart:ui 的 TextStyle 没有 package
-  /// 参数,必须手动拼 —— 裸 family 引擎查不到,画出来是豆腐块
-  static String _iconFontFamily(IconData icon) {
-    final pkg = icon.fontPackage;
-    return pkg == null ? icon.fontFamily! : 'packages/$pkg/${icon.fontFamily}';
-  }
-
-  /// 单字形图标小段落(排版期构建一次,绘制期直接画)
-  ui.Paragraph _iconParagraph(IconData icon, double size, Color color) {
-    final b = ui.ParagraphBuilder(_pStyle(fontSize: size, maxLines: 1))
-      ..pushStyle(
-        ui.TextStyle(
-          color: color,
-          fontFamily: _iconFontFamily(icon),
-          fontVariations: _iconVariations,
-          fontSize: size,
-          height: 1.0,
-        ),
-      )
-      ..addText(String.fromCharCode(icon.codePoint));
-    return b.build()..layout(ui.ParagraphConstraints(width: size + 2));
-  }
-
-  /// `<span class="search-highlight">` 高亮解析 → (文本, 是否高亮) 段
-  static List<(String, bool)> _parseHighlight(String html) {
-    final regex = RegExp(r'<span class="search-highlight">(.*?)</span>');
-    final matches = regex.allMatches(html).toList();
-    String clean(String s) => s.replaceAll(RegExp(r'<[^>]*>'), '');
-    if (matches.isEmpty) return [(clean(html), false)];
-    final out = <(String, bool)>[];
-    var last = 0;
-    for (final m in matches) {
-      if (m.start > last) {
-        out.add((clean(html.substring(last, m.start)), false));
-      }
-      out.add((m.group(1) ?? '', true));
-      last = m.end;
-    }
-    if (last < html.length) out.add((clean(html.substring(last)), false));
-    return out;
-  }
+  static CustomPainter _painter(AppCustomIcon icon, Color color) =>
+      icon.painterBuilder(color: color, fill: 0, strokeWidth: 2);
 
   // ── 核心排版(三形态共用)──────────────────────────────────────
 
   void _layoutCore({
     required double width,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required bool messageStyle,
     required List<(String, bool)> titleSegments,
-    required List<(IconData, Color)> titleIconSpecs,
+    required List<(AppCustomIcon, Color)> titleIconSpecs,
     required bool parseEmoji,
     required String Function(String name) emojiUrlOf,
     required bool isUnread,
@@ -684,6 +665,9 @@ class TopicCardLayout {
     layoutBuildCount++;
     _lastTimeStr = timeStr;
     final scheme = theme.colorScheme;
+    final detail = theme.extension<ThemeStyle>()?.detail ?? DetailStyle.plain;
+    final dial = detail == DetailStyle.dial;
+    final editorial = !messageStyle && detail == DetailStyle.editorial;
     final baseText = theme.textTheme.bodyMedium ?? const TextStyle();
     final labelSmall = theme.textTheme.labelSmall ?? const TextStyle();
     const hPad = 12.0;
@@ -698,7 +682,6 @@ class TopicCardLayout {
     final contentX = avatarCol ? hPad + colAvatarD + 10 : hPad;
     final contentW = avatarCol ? innerWidth - colAvatarD - 10 : innerWidth;
 
-    cardColor = theme.cardTheme.color ?? scheme.surface;
     // 原地重排(ensureWidth / refreshTime)前集中释放上一轮全部原生段落,
     // 防止旧 ui.Paragraph 滞留 Skia 堆。
     _disposeParagraphs();
@@ -715,18 +698,17 @@ class TopicCardLayout {
     bandHeight = 0;
     hasBand = bandPinned || bandName != null || bandReminder != null;
     if (hasBand) {
-      bandColor = bandExpired
-          ? scheme.errorContainer.withValues(alpha: 0.5)
-          : scheme.secondaryContainer.withValues(alpha: 0.6);
-      final fg = bandExpired ? scheme.error : scheme.onSecondaryContainer;
+      final (strip, fg) = bookmarkBandColors(theme, expired: bandExpired);
+      bandColor = strip;
       final b = ui.ParagraphBuilder(
         _pStyle(fontSize: 12, height: 1.3, maxLines: 1),
       )..pushStyle(_tStyle(baseText, color: fg, fontSize: 12, height: 1.3));
-      final pendingIcons = <ui.Paragraph>[];
-      void bandIcon(IconData icon) {
+      final pendingIcons = <CustomPainter>[];
+      void bandIcon(AppCustomIcon icon) {
         b.addPlaceholder(13, 13, ui.PlaceholderAlignment.middle);
-        pendingIcons.add(_iconParagraph(icon, 13, fg));
+        pendingIcons.add(_painter(icon, fg));
       }
+
       void appendSeparator() {
         b.pushStyle(ui.TextStyle(color: fg.withValues(alpha: 0.4)));
         b.addText('  ·  ');
@@ -735,7 +717,7 @@ class TopicCardLayout {
 
       var hasSegment = false;
       if (bandPinned) {
-        bandIcon(Symbols.keep_rounded);
+        bandIcon(AppIcons.pin);
         if (bandPinnedLabel != null && bandPinnedLabel.isNotEmpty) {
           b.addText(' $bandPinnedLabel');
         }
@@ -743,13 +725,13 @@ class TopicCardLayout {
       }
       if (bandName != null) {
         if (hasSegment) appendSeparator();
-        bandIcon(Symbols.bookmark_rounded);
+        bandIcon(AppIcons.bookmark);
         b.addText(' $bandName');
         hasSegment = true;
       }
       if (bandReminder != null) {
         if (hasSegment) appendSeparator();
-        bandIcon(Symbols.alarm_rounded);
+        bandIcon(AppIcons.reminder);
         b.addText(bandReminder);
       }
       band = b.build()..layout(ui.ParagraphConstraints(width: innerWidth));
@@ -757,8 +739,6 @@ class TopicCardLayout {
       for (var i = 0; i < pendingIcons.length; i++) {
         if (i < iconBoxes.length) {
           bandIcons.add((iconBoxes[i].toRect(), pendingIcons[i]));
-        } else {
-          pendingIcons[i].dispose();
         }
       }
       bandHeight = band!.height + 10; // vertical 5×2
@@ -776,8 +756,8 @@ class TopicCardLayout {
             ..pushStyle(
               _tStyle(
                 labelSmall,
-                color: scheme.onPrimary,
-                weight: FontWeight.w500,
+                color: dial ? scheme.primary : scheme.onPrimary,
+                weight: dial ? FontWeight.w600 : FontWeight.w500,
               ),
             )
             ..addText('$unreadCount');
@@ -835,7 +815,6 @@ class TopicCardLayout {
     final titleColor = isFullyRead
         ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
         : scheme.onSurface;
-    final normalTitleWeight = isFullyRead ? FontWeight.w500 : FontWeight.w600;
     // 私信主题行:小一档、w400/500、0.9 透明
     final subjectColor = isFullyRead
         ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
@@ -843,44 +822,45 @@ class TopicCardLayout {
     final titleFontSize = messageStyle
         ? (baseText.fontSize ?? 14)
         : style.titleFontSize;
-    final titleWeight = messageStyle
-        ? (isFullyRead ? FontWeight.w400 : FontWeight.w500)
-        : normalTitleWeight;
-    final effTitleColor = messageStyle ? subjectColor : titleColor;
+    final titleStyle = messageStyle
+        ? baseText.copyWith(
+            color: subjectColor,
+            fontSize: titleFontSize,
+            fontWeight: isFullyRead ? FontWeight.w400 : FontWeight.w500,
+            height: 1.3,
+          )
+        : topicHeadline(
+            theme,
+            editorial: editorial,
+            read: isFullyRead,
+            fontSize: titleFontSize,
+            color: titleColor,
+          );
 
-    final tb =
-        ui.ParagraphBuilder(
-          _pStyle(
-            fontSize: titleFontSize,
-            weight: titleWeight,
-            height: 1.3,
-            maxLines: 2,
-          ),
-        )..pushStyle(
-          _tStyle(
-            baseText,
-            color: effTitleColor,
-            fontSize: titleFontSize,
-            weight: titleWeight,
-            height: 1.3,
-          ),
-        );
-    final pendingTitleIcons = <ui.Paragraph>[];
+    final tb = ui.ParagraphBuilder(
+      _pStyle(
+        fontSize: titleFontSize,
+        weight: titleStyle.fontWeight,
+        height: titleStyle.height,
+        maxLines: 2,
+      ),
+    )..pushStyle(_tStyle(titleStyle, height: titleStyle.height));
+    final pendingTitleIcons = <CustomPainter>[];
     for (final (icon, color) in titleIconSpecs) {
       // 15px 图标 + 4px 右距(placeholder 宽 19 复刻 Padding(right:4))
       tb.addPlaceholder(19, 15, ui.PlaceholderAlignment.middle);
-      pendingTitleIcons.add(_iconParagraph(icon, 15, color));
+      pendingTitleIcons.add(_painter(icon, color));
     }
     final emojiNames = <String>[];
     for (final (text, highlighted) in titleSegments) {
       if (highlighted) {
         tb.pushStyle(
           _tStyle(
-            baseText,
+            titleStyle,
             color: scheme.onPrimaryContainer,
             fontSize: titleFontSize,
             weight: FontWeight.w500,
-            height: 1.3,
+            height: titleStyle.height,
             background: scheme.primaryContainer,
           ),
         );
@@ -910,9 +890,6 @@ class TopicCardLayout {
           titleEmojis.add((rect, emojiUrlOf(emojiNames[emojiIdx])));
         }
       }
-    }
-    for (var i = phBoxes.length; i < pendingTitleIcons.length; i++) {
-      pendingTitleIcons[i].dispose();
     }
 
     // ── 摘要 / blurb ─────────────────────────────────────────
@@ -1047,7 +1024,7 @@ class TopicCardLayout {
     }
 
     // ── 纵向装配 ─────────────────────────────────────────────
-    const vPad = 10.0;
+    final vPad = appearance.verticalPadding;
     var y = bandHeight + vPad;
 
     if (messageStyle) {
@@ -1074,6 +1051,7 @@ class TopicCardLayout {
           y +
               (row1H - (unreadBadgeP != null ? unreadBadgeP.height + 4 : 8)) /
                   2,
+          detail: detail,
         );
         rx -= 6;
       }
@@ -1097,7 +1075,7 @@ class TopicCardLayout {
         avatarD,
         avatarD,
       );
-      cardHeight = bandHeight + vPad + rowH + vPad + 8;
+      contentHeight = bandHeight + vPad + rowH + vPad;
       // 私信卡分支不绘制 titleRightChips,若有预构建段落须及时释放
       for (final (_, p) in chipItems) {
         p?.dispose();
@@ -1114,6 +1092,7 @@ class TopicCardLayout {
           scheme,
           rx,
           unreadCount > 0 ? y : y + 5,
+          detail: detail,
         );
       }
       // 搜索卡右上 chips(AI 图标 / #楼层)
@@ -1122,9 +1101,9 @@ class TopicCardLayout {
         final (kind, p) = chipItems[i];
         if (kind == _ChipKind.aiIcon) {
           chipX -= 14;
-          extraTexts.add((
-            Offset(chipX, y + 2),
-            _iconParagraph(Symbols.auto_awesome_rounded, 14, scheme.tertiary),
+          extraIcons.add((
+            Rect.fromLTWH(chipX, y + 2, 14, 14),
+            _painter(AppIcons.assistant, scheme.tertiary),
           ));
           chipX -= 6;
         } else if (p != null) {
@@ -1272,7 +1251,7 @@ class TopicCardLayout {
       final contentBottom = avatarCol && avatarRect.bottom > y
           ? avatarRect.bottom
           : y;
-      cardHeight = contentBottom + vPad + 8;
+      contentHeight = contentBottom + vPad;
     }
 
     avatarUrl = avatarUrlValue;
@@ -1288,18 +1267,48 @@ class TopicCardLayout {
   double _placeUnread(
     ui.Paragraph? badge,
     bool unseen,
-    ColorScheme scheme,
+    FluxPalette scheme,
     double rightX,
-    double top,
-  ) {
+    double top, {
+    required DetailStyle detail,
+  }) {
+    final dial = detail == DetailStyle.dial;
+    void stamp(Rect rect, double corner) {
+      final radius = UiShapes.current.radius(corner);
+      final offset = OverprintBorder.shift(rect);
+      extraFills.add((
+        RSuperellipse.fromRectAndRadius(rect, radius),
+        scheme.onSurface,
+      ));
+      final face = Rect.fromLTRB(
+        rect.left,
+        rect.top,
+        rect.right - offset,
+        rect.bottom - offset,
+      );
+      extraFills.add((
+        RSuperellipse.fromRectAndRadius(face, radius),
+        scheme.primary,
+      ));
+    }
+
     if (badge != null) {
       final w = badge.longestLine + 12;
       final h = badge.height + 4;
       final r = Rect.fromLTWH(rightX - w, top, w, h);
-      extraFills.add((
-        RSuperellipse.fromRectAndRadius(r, UiShapes.current.radius(10)),
-        scheme.primary,
-      ));
+      if (detail == DetailStyle.overprint) {
+        stamp(r, 4);
+      } else {
+        extraFills.add((
+          dial
+              ? RSuperellipse.fromRectAndRadius(
+                  Rect.fromLTWH(r.left, r.top, 2, h),
+                  Radius.zero,
+                )
+              : RSuperellipse.fromRectAndRadius(r, UiShapes.current.radius(10)),
+          scheme.primary,
+        ));
+      }
       extraTexts.add((
         Offset(r.left + 6, r.top + (h - badge.height) / 2),
         badge,
@@ -1308,6 +1317,19 @@ class TopicCardLayout {
     }
     if (unseen) {
       final r = Rect.fromLTWH(rightX - 8, top, 8, 8);
+      if (detail == DetailStyle.overprint) {
+        stamp(r, 2);
+        return r.left;
+      }
+      if (dial) {
+        for (final mark in dialMarks(r)) {
+          extraFills.add((
+            RSuperellipse.fromRectAndRadius(mark, Radius.zero),
+            scheme.primary,
+          ));
+        }
+        return r.left;
+      }
       extraFills.add((
         RSuperellipse.fromRectAndRadius(r, UiShapes.current.radius(4)),
         scheme.primary,
@@ -1341,7 +1363,7 @@ class TopicCardLayout {
   }
 
   void _layoutStats(
-    ThemeData theme,
+    FluxThemeData theme,
     double availableWidth,
     bool isFullyRead, {
     required int views,
@@ -1369,15 +1391,14 @@ class TopicCardLayout {
     final b = ui.ParagraphBuilder(
       _pStyle(fontSize: labelSmall.fontSize ?? 11, maxLines: 1),
     )..pushStyle(_tStyle(labelSmall, color: base));
-    final pendingIcons = <ui.Paragraph>[];
+    final pendingIcons = <CustomPainter>[];
     var first = true;
-    void item(IconData icon, int count, Color color, {bool bold = false}) {
+    void item(AppCustomIcon icon, int count, Color color, {bool bold = false}) {
       if (!first) b.addText('  '); // ≈10px 组间距
       first = false;
-      // 图标经 placeholder 行中线对齐;13 宽 + 3 右距复刻
-      // widget 版 Icon(13)+letterSpacing:3
+      // 与普通卡的 13dp 图标和 3dp 间距一致。
       b.addPlaceholder(16, 13, ui.PlaceholderAlignment.middle);
-      pendingIcons.add(_iconParagraph(icon, 13, color));
+      pendingIcons.add(_painter(icon, color));
       b.pushStyle(
         ui.TextStyle(color: color, fontWeight: bold ? FontWeight.w600 : null),
       );
@@ -1385,18 +1406,16 @@ class TopicCardLayout {
       b.pop();
     }
 
-    if (showViews) item(Symbols.visibility_rounded, views, base);
-    if (showLikes) item(Symbols.favorite_border_rounded, likeCount, base);
+    if (showViews) item(AppIcons.preview, views, base);
+    if (showLikes) item(AppIcons.heart, likeCount, base);
     if (showReplies) {
-      item(Symbols.chat_bubble_rounded, replies, heat, bold: heatColor != null);
+      item(AppIcons.comment, replies, heat, bold: heatColor != null);
     }
     stats = b.build()..layout(const ui.ParagraphConstraints(width: 400));
     final iconBoxes = stats!.getBoxesForPlaceholders();
     for (var i = 0; i < pendingIcons.length; i++) {
       if (i < iconBoxes.length) {
         statsIcons.add((iconBoxes[i].toRect(), pendingIcons[i]));
-      } else {
-        pendingIcons[i].dispose();
       }
     }
   }

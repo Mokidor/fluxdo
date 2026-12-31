@@ -1,22 +1,23 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../services/auth_session.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../services/emoji_handler.dart';
-import '../../services/svg_image_cache.dart';
+import '../../services/image_http_cache_policy.dart';
+import '../../services/static_svg_cache.dart';
+import '../../services/svg_image_cookies.dart';
 import '../../utils/idle_task.dart';
 import '../../utils/relative_time_clock.dart';
 import '../../utils/svg_utils.dart';
 import '../common/animated_avatar_overlay.dart';
 import '../common/smart_avatar.dart' show isSquareAvatarUrl;
-import 'topic_card.dart' show TopicCardInteractiveSurface;
+import 'topic_card.dart' show buildTopicCardFrame;
 import 'topic_card_layout.dart';
-import '../../theme/theme_style.dart';
 
 /// 标题 emoji 短代码 → 图片 URL(自绘卡排版层注入;顶层函数,避免
 /// 每个调用点手写 EmojiHandler 单例访问)
@@ -76,13 +77,6 @@ class _PaintedTopicCardState extends State<PaintedTopicCard> {
   @override
   Widget build(BuildContext context) {
     final layout = widget.layout;
-    final cardRadius = context.shapes.borderRadius(10);
-    final theme = Theme.of(context);
-    final surfaces = context.themeStyle.surfaces;
-    final bgColor = widget.isSelected
-        ? theme.colorScheme.primaryContainer.withValues(alpha: 0.4)
-        : (widget.highlightColor ??
-              PageBackgroundScope.contentColor(context, layout.cardColor));
     // 动图头像混合岛:layout.animatedAvatarUrl 非空(开关开启且用户有
     // 动图)时挂播放 overlay 钉在 avatarRect,画布先画静态模板小图
     // (几 KB 秒出)顶住观感;overlay 首帧就绪后画布停画静态层,防
@@ -99,72 +93,24 @@ class _PaintedTopicCardState extends State<PaintedTopicCard> {
             },
           )
         : null;
-    Widget card = DecoratedBox(
-      decoration: ShapeDecoration(
-        color: bgColor,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: cardRadius,
-          side: widget.isSelected
-              ? BorderSide(
-                  color: theme.colorScheme.primary.withValues(alpha: 0.5),
-                )
-              : surfaces.hasOutline
-              ? BorderSide(color: theme.colorScheme.outlineVariant)
-              : BorderSide.none,
-        ),
-      ),
-      child: TopicCardInteractiveSurface(
-        borderRadius: cardRadius,
-        onTap: widget.onTap,
-        onLongPress: widget.onLongPress,
-        onPreviewIntent: widget.onPreviewIntent,
-        onMiddleClick: widget.onMiddleClick,
-        child: _PaintedTopicCardLeaf(
-          layout: layout,
-          paintStaticAvatar:
-              animatedUrl == null || animatedUrl != _readyAnimatedUrl,
-          child: avatarOverlay,
-        ),
+    return buildTopicCardFrame(
+      context,
+      appearance: layout.appearance,
+      selected: widget.isSelected,
+      hasBand: layout.hasBand,
+      highlightColor: widget.highlightColor,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      onPreviewIntent: widget.onPreviewIntent,
+      onMiddleClick: widget.onMiddleClick,
+      child: _PaintedTopicCardLeaf(
+        layout: layout,
+        paintStaticAvatar:
+            animatedUrl == null || animatedUrl != _readyAnimatedUrl,
+        child: avatarOverlay,
       ),
     );
-    if (layout.hasBand) {
-      card = ClipRSuperellipse(borderRadius: cardRadius, child: card);
-    }
-    card = Padding(padding: const EdgeInsets.only(bottom: 8), child: card);
-    // 平铺风格：卡片不画容器，相邻话题之间在间距正中画一道细线
-    if (surfaces == SurfaceStyle.flat) {
-      card = CustomPaint(
-        foregroundPainter: _GapDividerPainter(
-          theme.colorScheme.outlineVariant,
-        ),
-        child: card,
-      );
-    }
-    return card;
   }
-}
-
-/// 平铺风格的分隔线：画在卡片下方 8px 间距的正中，左右与内容对齐。
-class _GapDividerPainter extends CustomPainter {
-  const _GapDividerPainter(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final y = size.height - 4;
-    canvas.drawLine(
-      Offset(12, y),
-      Offset(size.width - 12, y),
-      Paint()
-        ..color = color
-        ..strokeWidth = 0.6,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_GapDividerPainter oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 class _PaintedTopicCardLeaf extends SingleChildRenderObjectWidget {
@@ -305,9 +251,9 @@ class _RenderTopicCard extends RenderBox
     // 列表格子真实宽不同,估错 = 右对齐元素画出卡外)。真实约束宽在
     // 此才可知,差 >0.5px 触发一次按宽重排(结果缓存,后续帧零成本)
     _layout.ensureWidth(constraints.maxWidth);
-    // cardHeight 含底部 8px 卡间距(由外层 Padding 提供),内容体扣除
+    // 间距由卡片外层提供，正文只占用卡身高度。
     size = constraints.constrain(
-      Size(constraints.maxWidth, _layout.cardHeight - 8),
+      Size(constraints.maxWidth, _layout.contentHeight),
     );
     // 动图头像子节点(SmartAvatar 混合岛):钉在 avatarRect
     final c = child;
@@ -320,12 +266,22 @@ class _RenderTopicCard extends RenderBox
   @override
   bool get isRepaintBoundary => true;
 
-  /// 段落内嵌 emoji:占位矩形相对段落原点,[origin] 为段落绘制原点
-  void _paintEmojis(
+  void _paintIcons(
     Canvas canvas,
-    List<(Rect, String)> emojis,
+    List<(Rect, CustomPainter)> icons,
     Offset origin,
   ) {
+    for (final (rect, painter) in icons) {
+      // 占位符的宽度可能包含尾间距，高度才是图标的边长。
+      canvas.save();
+      canvas.translate(origin.dx + rect.left, origin.dy + rect.top);
+      painter.paint(canvas, Size.square(rect.height));
+      canvas.restore();
+    }
+  }
+
+  /// 段落内嵌 emoji:占位矩形相对段落原点,[origin] 为段落绘制原点
+  void _paintEmojis(Canvas canvas, List<(Rect, String)> emojis, Offset origin) {
     for (final (rect, url) in emojis) {
       final img = TopicCardImages.lookup(
         url,
@@ -355,16 +311,12 @@ class _RenderTopicCard extends RenderBox
         Paint()..color = l.bandColor,
       );
       canvas.drawParagraph(l.band!, offset + l.bandTextOffset);
-      for (final (rect, icon) in l.bandIcons) {
-        canvas.drawParagraph(icon, rect.topLeft + offset + l.bandTextOffset);
-      }
+      _paintIcons(canvas, l.bandIcons, offset + l.bandTextOffset);
     }
 
     // 标题 + 内嵌状态图标 + 内嵌 emoji
     canvas.drawParagraph(l.title!, offset + l.titleOffset);
-    for (final (rect, icon) in l.titleIcons) {
-      canvas.drawParagraph(icon, rect.topLeft + offset + l.titleOffset);
-    }
+    _paintIcons(canvas, l.titleIcons, offset + l.titleOffset);
     _paintEmojis(canvas, l.titleEmojis, offset + l.titleOffset);
 
     if (l.excerpt != null) {
@@ -435,9 +387,7 @@ class _RenderTopicCard extends RenderBox
     }
     if (l.stats != null) {
       canvas.drawParagraph(l.stats!, offset + l.statsOffset);
-      for (final (rect, icon) in l.statsIcons) {
-        canvas.drawParagraph(icon, rect.topLeft + offset + l.statsOffset);
-      }
+      _paintIcons(canvas, l.statsIcons, offset + l.statsOffset);
     }
 
     // 通用装饰通道:徽章/蓝点/楼层 chip 底 + 徽章数字/AI 图标
@@ -456,6 +406,7 @@ class _RenderTopicCard extends RenderBox
         Paint()..color = color,
       );
     }
+    _paintIcons(canvas, l.extraIcons, offset);
     for (final (pos, p) in l.extraTexts) {
       canvas.drawParagraph(p, pos + offset);
     }
@@ -478,7 +429,10 @@ class _RenderTopicCard extends RenderBox
   }
 }
 
-/// 自绘卡的图片解码缓存(头像 / 标题 emoji):URL → ui.Image。
+typedef _CardImageKey = ({String bucket, String url});
+typedef _CardImage = ({ui.Image image, ImageHttpCachePolicy? policy});
+
+/// 自绘卡的图片解码缓存，区分头像和标题 emoji 的下载桶。
 ///
 /// 命中同步返回;miss 记下发起方 RenderObject,经 cache_manager 取
 /// 文件 → instantiateImageCodec(走 FluxdoWidgetsBinding 的解码闸门,
@@ -486,24 +440,39 @@ class _RenderTopicCard extends RenderBox
 class TopicCardImages {
   TopicCardImages._();
 
-  static final Map<String, ui.Image> _images = {};
-  static final Map<String, Set<RenderObject>> _waiters = {};
+  static final _images = <_CardImageKey, _CardImage>{};
+  static final _waiters = <_CardImageKey, Set<RenderObject>>{};
+  // 不可跨挂载复用的响应只交给本轮请求方，离屏或卡片复用时释放。
+  static final _local =
+      <RenderObject, Map<_CardImageKey, (ui.Image, int, int)>>{};
   static const int _cap = 400;
 
   // 只有真正 paint 的卡片保留前台优先权。预热不提权；卡片离开、
   // 复用或下载结束时释放，多视图共享同一头像时分别计数。
-  static final _foreground = <RenderObject, Map<String, VoidCallback>>{};
+  static final _foreground = <RenderObject, Map<_CardImageKey, VoidCallback>>{};
 
-  static void _retainForeground(
-    String url,
-    String bucket,
-    RenderObject requester,
-  ) {
-    final leases = _foreground.putIfAbsent(requester, () => {});
-    leases.putIfAbsent(url, () => BlobImageCache.retainForeground(bucket, url));
+  static ui.Image? _cached(_CardImageKey key) {
+    final hit = _images[key];
+    if (hit == null) return null;
+    if (hit.policy != null &&
+        !identical(
+          hit.policy,
+          BlobImageCache.reusableSvgPolicy(key.bucket, key.url),
+        )) {
+      _images.remove(key);
+      hit.image.dispose();
+      return null;
+    }
+    return hit.image;
   }
 
   static void releaseRequester(RenderObject requester) {
+    final local = _local.remove(requester);
+    if (local != null) {
+      for (final entry in local.values) {
+        entry.$1.dispose();
+      }
+    }
     final leases = _foreground.remove(requester);
     if (leases == null) return;
     for (final entry in leases.entries) {
@@ -517,16 +486,28 @@ class TopicCardImages {
     RenderObject requester, {
     String bucket = BlobImageCache.avatarBucket,
   }) {
-    final hit = _images[url];
+    final key = (url: url, bucket: bucket);
+    final hit = _cached(key);
     if (hit != null) return hit;
-    _retainForeground(url, bucket, requester);
-    final waiters = _waiters[url];
+    final local = _local[requester]?[key];
+    if (local != null) {
+      final (image, generation, revision) = local;
+      if (AuthSession().isValid(generation) &&
+          revision == SvgImageCookies.revision) {
+        return image;
+      }
+      _local[requester]!.remove(key);
+      image.dispose();
+    }
+    final leases = _foreground.putIfAbsent(requester, () => {});
+    leases.putIfAbsent(key, () => BlobImageCache.retainForeground(bucket, url));
+    final waiters = _waiters[key];
     if (waiters != null) {
       waiters.add(requester);
       return null;
     }
-    _waiters[url] = {requester};
-    unawaited(_load(url, bucket));
+    _waiters[key] = {requester};
+    unawaited(_load(key));
     return null;
   }
 
@@ -537,29 +518,60 @@ class TopicCardImages {
     String url, {
     String bucket = BlobImageCache.avatarBucket,
   }) {
-    if (_images.containsKey(url) || _waiters.containsKey(url)) return;
-    _waiters[url] = {};
-    unawaited(_load(url, bucket));
+    final key = (url: url, bucket: bucket);
+    if (_cached(key) != null || _waiters.containsKey(key)) return;
+    _waiters[key] = {};
+    unawaited(_load(key));
   }
 
-  static Future<void> _load(String url, String bucket) async {
+  static Future<void> _load(_CardImageKey key) async {
+    final (:url, :bucket) = key;
+    final generation = AuthSession().generation;
+    final revision = SvgImageCookies.revision;
+    bool isCurrent() =>
+        AuthSession().isValid(generation) &&
+        revision == SvgImageCookies.revision;
     try {
-      final bytes = await BlobImageCache.fetch(
-        bucket,
-        url,
-        // 与 emojiImageProvider 同一回退:展示表情集缺图取站点表情集
-        fallbackUrl: bucket == BlobImageCache.emojiBucket
-            ? EmojiHandler.fallbackUrl(url)
-            : null,
-      );
-      if (bytes.isEmpty) return;
-      // SVG 头像(含伪装成 PNG 的)位图解码器解不了,按内容嗅探后光栅化,
-      // 与 SmartAvatar 同一判断
-      if (SvgUtils.isSvgBytes(bytes)) {
-        final image = await _rasterizeSvg(bytes);
-        if (image != null) _store(url, image);
+      final known = StaticSvgCache.peek(bucket, url);
+      final bytes = known == null
+          ? await BlobImageCache.fetch(
+              bucket,
+              url,
+              // 与 emojiImageProvider 同一回退:展示表情集缺图取站点表情集
+              fallbackUrl: bucket == BlobImageCache.emojiBucket
+                  ? EmojiHandler.fallbackUrl(url)
+                  : null,
+            )
+          : null;
+      if (known != null || bytes != null && SvgUtils.isSvgBytes(bytes)) {
+        final policy = BlobImageCache.reusableSvgPolicy(
+          bucket,
+          url,
+          bytes: bytes,
+        );
+        final svg =
+            known ??
+            await StaticSvgCache.load(bytes!, bucket: bucket, url: url);
+        final image = await svg.rasterize(
+          outputSize: (_) => const Size.square(96),
+          fit: BoxFit.cover,
+        );
+        if (!isCurrent()) {
+          image.dispose();
+          return;
+        }
+        if (policy != null) {
+          _store(key, image, policy: policy);
+        } else {
+          for (final requester in _waiters[key]!) {
+            final entries = _local.putIfAbsent(requester, () => {});
+            entries[key] = (image.clone(), generation, revision);
+          }
+          image.dispose();
+        }
         return;
       }
+      if (bytes == null || bytes.isEmpty) return;
       final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
       // 头像显示 32dp、emoji ~19dp;96px 解码对两者都双倍富余
       final codec = await PaintingBinding.instance
@@ -578,60 +590,38 @@ class TopicCardImages {
           );
       final frame = await codec.getNextFrame();
       codec.dispose();
-      _store(url, frame.image);
+      _store(key, frame.image);
     } catch (_) {
       // 失败不重试本会话(fallback 占位继续显示);滚动重访会因 waiters
       // 已清除而重新尝试
     } finally {
-      final waiters = _waiters.remove(url);
+      final waiters = _waiters.remove(key);
       if (waiters != null) {
         for (final r in waiters) {
           final leases = _foreground[r];
-          leases?.remove(url)?.call();
+          leases?.remove(key)?.call();
           if (leases != null && leases.isEmpty) _foreground.remove(r);
-          if (_images.containsKey(url) && r.attached) r.markNeedsPaint();
+          if (r.attached &&
+              (!isCurrent() ||
+                  _images.containsKey(key) ||
+                  _local[r]?.containsKey(key) == true)) {
+            r.markNeedsPaint();
+          }
         }
       }
     }
   }
 
-  static void _store(String url, ui.Image image) {
+  static void _store(
+    _CardImageKey key,
+    ui.Image image, {
+    ImageHttpCachePolicy? policy,
+  }) {
     if (_images.length >= _cap) {
       for (final k in _images.keys.take(_cap ~/ 4).toList()) {
-        _images.remove(k)?.dispose();
+        _images.remove(k)?.image.dispose();
       }
     }
-    _images[url] = image;
-  }
-
-  /// SVG 按 cover 裁切光栅化成 96px 方图(与位图路径同一解码上限),
-  /// 裁切方式与 SmartAvatar 的 BoxFit.cover 一致
-  static Future<ui.Image?> _rasterizeSvg(List<int> bytes) async {
-    final si = await SvgImageCache.load(
-      SvgUtils.sanitize(SvgUtils.decodeSvgBytes(bytes)),
-    );
-    await si.prepareImages();
-    try {
-      final vp = si.viewport;
-      if (vp.isEmpty) return null;
-      const side = 96;
-      final scale = side / math.min(vp.width, vp.height);
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      canvas.translate(
-        (side - vp.width * scale) / 2,
-        (side - vp.height * scale) / 2,
-      );
-      canvas.scale(scale);
-      si.paint(canvas);
-      final picture = recorder.endRecording();
-      try {
-        return await picture.toImage(side, side);
-      } finally {
-        picture.dispose();
-      }
-    } finally {
-      si.unprepareImages();
-    }
+    _images[key] = (image: image, policy: policy);
   }
 }

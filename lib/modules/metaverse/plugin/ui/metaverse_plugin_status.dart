@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../l10n/s.dart';
@@ -26,12 +27,13 @@ class MetaversePluginStatus extends ConsumerWidget {
         children: [
           Text(
             l.metaverse_suspendedStatus,
-            style: Theme.of(context).textTheme.labelLarge
-                ?.copyWith(color: Theme.of(context).colorScheme.error),
+            style: FluxTheme.of(context).textTheme.labelLarge
+                ?.copyWith(color: FluxTheme.of(context).colorScheme.error),
           ),
-          TextButton.icon(
-            icon: const Icon(Symbols.receipt_long_rounded, size: 18),
-            label: Text(l.metaverse_pluginLogs),
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            icon: AppIcon(AppIcons.receipt, size: 18),
+            child: Text(l.metaverse_pluginLogs),
             onPressed: () => Navigator.of(context).push(
               InteractionPageRoute(
                 builder: (_) => AppLogsPage(
@@ -41,9 +43,10 @@ class MetaversePluginStatus extends ConsumerWidget {
               ),
             ),
           ),
-          TextButton.icon(
-            icon: const Icon(Symbols.play_arrow_rounded, size: 18),
-            label: Text(l.metaverse_resumePlugin),
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            icon: AppIcon(AppIcons.play, size: 18),
+            child: Text(l.metaverse_resumePlugin),
             onPressed: () async {
               try {
                 await ref
@@ -70,9 +73,9 @@ class MetaversePluginStatus extends ConsumerWidget {
       _ => null,
     };
     if (label != null) {
-      return ActionChip(
+      return FluxActionChip(
         label: Text(label),
-        avatar: const Icon(Symbols.system_update_rounded, size: 18),
+        avatar: AppIcon(AppIcons.install, size: 18),
         onPressed: () => Navigator.of(context).push(
           InteractionPageRoute(builder: (_) => const MetaverseUpdatePage()),
         ),
@@ -87,7 +90,7 @@ class MetaversePluginStatus extends ConsumerWidget {
       builder: (context, running, _) => running.contains(plugin.id)
           ? Text(
               l.metaverse_taskRunning,
-              style: Theme.of(context).textTheme.labelMedium,
+              style: FluxTheme.of(context).textTheme.labelMedium,
             )
           : const SizedBox.shrink(),
     );

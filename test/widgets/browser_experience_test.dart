@@ -5,12 +5,14 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/gestures.dart'
     show kMiddleMouseButton, kSecondaryMouseButton, PointerDeviceKind;
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -34,9 +36,11 @@ import 'package:fluxdo/widgets/browser/browser_dock_motion.dart';
 import 'package:fluxdo/widgets/browser/browser_web_viewport.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
 import '../helpers/preview_fonts.dart';
 import '../support/browser_test_platform.dart';
 import '../support/cf_test_platform.dart';
+import '../support/webview_test_resources.dart';
 
 const _url = 'https://example.com/current';
 final _address = find.byKey(const ValueKey('browser-address-input'));
@@ -52,8 +56,7 @@ class _Harness {
   int backgroundLayouts = 0;
   late SharedPreferences preferences;
 
-  PlatformInAppWebViewWidgetCreationParams get callbacks =>
-      platform.view!.params;
+  WebViewConfig get callbacks => platform.view!.params;
 
   Future<void> mount(
     WidgetTester tester, {
@@ -91,7 +94,7 @@ class _Harness {
       ),
     });
     preferences = await SharedPreferences.getInstance();
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     platform.content = RepaintBoundary(
       key: nativeBoundary,
       child: const _PreviewArticle(),
@@ -105,17 +108,17 @@ class _Harness {
             browserTabsProvider.overrideWithValue(tabs),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               debugShowCheckedModeBanner: false,
-              theme: ThemeData(
-                pageTransitionsTheme: const PageTransitionsTheme(
+              theme: FluxThemeData.standard(
+                extensions: [const AppRouteTransitions(
                   builders: {
                     TargetPlatform.android:
                         PredictiveBackCupertinoPageTransitionsBuilder(),
                   },
-                ),
+                )],
                 fontFamily: 'MiSans',
-                colorScheme: ColorScheme.fromSeed(
+                colorScheme: buildSeedPalette(
                   seedColor: const Color(0xff326b52),
                   brightness: brightness,
                 ),
@@ -135,7 +138,7 @@ class _Harness {
                   child: child!,
                 ),
               ),
-              home: Scaffold(
+              home: FluxScaffold(
                 key: const ValueKey('browser-test-background'),
                 body: LayoutBuilder(
                   builder: (context, constraints) {
@@ -143,7 +146,8 @@ class _Harness {
                     return Center(
                       child: BrowserEntryScope.topic(
                         child: Builder(
-                          builder: (context) => TextButton(
+                          builder: (context) => FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () => startPage
                                 ? WebViewPage.openBrowser(context)
                                 : WebViewPage.open(context, _url),
@@ -163,7 +167,7 @@ class _Harness {
     await tester.tap(find.text('打开网页'));
     await tester.pumpAndSettle();
     if (startPage) return;
-    callbacks.onWebViewCreated!(platform.controller.wrapped);
+    callbacks.onWebViewCreated!(platform.controller);
     await tester.pumpAndSettle();
     expect(platform.controller.loadRequests, [_url]);
     // 后续断言只统计打开页面之后发生的导航。
@@ -175,13 +179,13 @@ class _Harness {
 
   void start(String url) {
     platform.controller.currentUrl = url;
-    callbacks.onLoadStart!(platform.controller.wrapped, WebUri(url));
+    callbacks.onLoadStart!(platform.controller, Uri.parse(url));
   }
 
   Future<void> finish(WidgetTester tester) async {
     callbacks.onLoadStop!(
-      platform.controller.wrapped,
-      WebUri(platform.controller.currentUrl),
+      platform.controller,
+      Uri.parse(platform.controller.currentUrl),
     );
     await tester.pump();
     CookieStoreObserver.instance.resetForTest();
@@ -198,13 +202,13 @@ class _Harness {
 
   void fail({String? url, bool mainFrame = true, WebResourceErrorType? type}) {
     callbacks.onReceivedError!(
-      platform.controller.wrapped,
+      platform.controller,
       WebResourceRequest(
-        url: WebUri(url ?? platform.controller.currentUrl),
+        url: Uri.parse(url ?? platform.controller.currentUrl),
         isForMainFrame: mainFrame,
       ),
       WebResourceError(
-        type: type ?? WebResourceErrorType.HOST_LOOKUP,
+        type: type ?? WebResourceErrorType.hostLookup,
         description: 'test connection failure',
       ),
     );
@@ -250,7 +254,7 @@ class _Harness {
       );
     });
     // 预览在静止后准备，收起入口不能承担截图和解码工作。
-    callbacks.onScrollChanged!(platform.controller.wrapped, 0, 0);
+    callbacks.onScrollChanged!(platform.controller, 0, 0);
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump();
   }
@@ -258,19 +262,16 @@ class _Harness {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(prepareTestWebViewResources);
   const safeAreaChannel = MethodChannel('com.fluxdo/browser_safe_area');
-  // 原生缩小绘制通道：测试里没有原生实例，按「拿不到」退回插件截图
-  const surfaceChannel = MethodChannel('com.fluxdo/webview_surface');
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      ..setMockMethodCallHandler(safeAreaChannel, (_) async => true)
-      ..setMockMethodCallHandler(surfaceChannel, (_) async => null);
+        .setMockMethodCallHandler(safeAreaChannel, (_) async => true);
   });
   tearDown(() {
     PlatformUtils.debugDesktopOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      ..setMockMethodCallHandler(safeAreaChannel, null)
-      ..setMockMethodCallHandler(surfaceChannel, null);
+        .setMockMethodCallHandler(safeAreaChannel, null);
   });
   setUpAll(() async {
     final directory = await Directory(
@@ -279,6 +280,36 @@ void main() {
     await CfTestPlatform().initialize(cookieDirectory: directory.absolute.path);
     await WebViewCookiePriming.instance.prime(_url);
     CookieStoreObserver.instance.resetForTest();
+  });
+
+  testWidgets('桌面地址栏和更多菜单同步显示收藏状态，恢复标签页与浏览历史使用不同图标', (tester) async {
+    final h = _Harness();
+    await h.mount(
+      tester,
+      desktop: true,
+      withToast: true,
+      size: const Size(1120, 760),
+    );
+    final l10n = h.navigator.currentContext!.l10n;
+    final closed = h.tabs.openInBackground(Uri.parse('https://dart.dev/'))!;
+    h.tabs.closeBrowserPage(closed, remember: true);
+    await tester.pumpAndSettle();
+
+    final star = findAppIcon(AppIcons.star);
+    expect(tester.widget<AppIcon>(star).fill, 0);
+    await tester.tap(star);
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppIcon>(star).fill, 1);
+
+    await tester.tap(find.byKey(const ValueKey('browser-menu')));
+    await tester.pumpAndSettle();
+    expect(tester.widgetList<AppIcon>(star).map((icon) => icon.fill), [1, 1]);
+    expect(findAppIcon(AppIcons.history), findsOneWidget);
+    expect(findAppIcon(AppIcons.reopenTab), findsOneWidget);
+    await tester.tap(find.text(l10n.webview_removeBookmark));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppIcon>(star).fill, 0);
+    await h.dispose(tester);
   });
 
   testWidgets('桌面从帖子进入后就地编辑地址，方向键选择收藏，返回与继续浏览保留网页', (tester) async {
@@ -340,7 +371,7 @@ void main() {
     await tester.pumpAndSettle();
     final blank = h.tabs.lastBrowserPage!;
     expect(h.tabs.browserPages, [first, blank, background]);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     final start =
         tester.getCenter(find.byKey(ObjectKey(background))) -
         const Offset(18, 0);
@@ -417,13 +448,13 @@ void main() {
     await tester.pumpAndSettle();
     await choose(
       'browser-menu',
-      find.widgetWithText(PopupMenuItem<String>, '新建页面'),
+      find.widgetWithText(FluxMenuItem<String>, '新建页面'),
     );
     expect(h.tabs.browserPages, hasLength(2));
     expect(h.tabs.lastBrowserPage, isNot(same(first)));
     await choose(
       'browser-tabs-button',
-      find.widgetWithText(CheckedPopupMenuItem<BrowserTabSession>, '恢复后的标题'),
+      find.widgetWithText(FluxCheckedMenuItem<BrowserTabSession>, '恢复后的标题'),
     );
     expect(h.tabs.lastBrowserPage, same(first));
     await h.dispose(tester);
@@ -477,7 +508,7 @@ void main() {
     expect(tester.getRect(origin), initial);
     final committed = await drag(100);
     expect(_address, findsOneWidget);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isFalse);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isFalse);
     final scrim = find.byKey(const ValueKey('browser-address-scrim'));
     final previewAlpha = tester.widget<ModalBarrier>(scrim).color!.a;
     expect(previewAlpha, greaterThan(0));
@@ -495,7 +526,7 @@ void main() {
     expect(tester.testTextInput.isVisible, isTrue);
     await tester.pumpAndSettle();
     expect(tester.getRect(origin), initial);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     expect(tester.testTextInput.isVisible, isTrue);
     final config = tester.testTextInput.setClientArgs!;
     expect(config['inputType']['name'], 'TextInputType.webSearch');
@@ -673,7 +704,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(_address, '旋转前的输入\n继续编辑');
     await tester.pump();
-    final controller = tester.widget<TextField>(_address).controller!;
+    final controller = tester.widget<FluxTextField>(_address).controller!;
     final before = controller.value;
     tester.view.physicalSize = const Size(844, 390);
     tester.view.padding = const FakeViewPadding(left: 28, right: 28);
@@ -686,7 +717,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(controller.value, before);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     final field = tester.getRect(_address);
     expect(field.left, greaterThanOrEqualTo(28));
     expect(field.right, lessThanOrEqualTo(844 - 28));
@@ -712,7 +743,7 @@ void main() {
       composing: TextRange(start: 11, end: 15),
     );
     final editable = tester.state<EditableTextState>(find.byType(EditableText));
-    final controller = tester.widget<TextField>(_address).controller!;
+    final controller = tester.widget<FluxTextField>(_address).controller!;
     final connections = tester.testTextInput.log
         .where((call) => call.method == 'TextInput.setClient')
         .length;
@@ -737,7 +768,7 @@ void main() {
       same(editable),
     );
     expect(controller.value, before);
-    expect(tester.widget<TextField>(_address).expands, isTrue);
+    expect(tester.widget<FluxTextField>(_address).expands, isTrue);
     expect(tester.getRect(_address).height, greaterThan(compact.height * 3));
     expect(
       tester
@@ -770,7 +801,7 @@ void main() {
     expect(caret(), atRest);
     expect(controller.value, before);
     expect(tester.getRect(_address), compact);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     expect(
       tester.state<EditableTextState>(find.byType(EditableText)),
       same(editable),
@@ -810,7 +841,7 @@ void main() {
     await tester.pumpAndSettle();
     await h.navigator.currentState!.maybePop();
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(_address).controller!.text, longUrl);
+    expect(tester.widget<FluxTextField>(_address).controller!.text, longUrl);
     expect(tester.getSize(_address).height, 48);
     final render = tester
         .state<EditableTextState>(find.byType(EditableText))
@@ -823,13 +854,13 @@ void main() {
       (Offset.zero & render.size).inflate(1).contains(caret.center),
       isTrue,
     );
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('清除'));
     await tester.pump();
     final submit = find.byKey(const ValueKey('browser-expanded-submit'));
-    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(tester.widget<FluxButton>(submit).onPressed, isNull);
     await tester.enterText(_address, '多行搜索\n保留上下文');
     await tester.pump();
     await tester.tap(submit);
@@ -860,7 +891,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.go);
     await tester.pumpAndSettle();
     expect(h.platform.mounts, 1);
-    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    h.callbacks.onWebViewCreated!(h.platform.controller);
     await tester.pumpAndSettle();
     expect(
       Uri.parse(h.platform.controller.loadRequests.single).queryParameters['q'],
@@ -878,7 +909,7 @@ void main() {
     await tester.tap(find.text('Flutter 开发文档'));
     await tester.pumpAndSettle();
     final controller = h.platform.controller..historyBack = false;
-    h.callbacks.onWebViewCreated!(controller.wrapped);
+    h.callbacks.onWebViewCreated!(controller);
     await tester.pumpAndSettle();
     h.start(controller.currentUrl);
     await h.finish(tester);
@@ -900,7 +931,7 @@ void main() {
     expect(h.tabs.browserPages.single, isNot(same(original)));
     expect(original.isClosed, isTrue);
     final next = h.platform.controller;
-    h.callbacks.onWebViewCreated!(next.wrapped);
+    h.callbacks.onWebViewCreated!(next);
     await tester.pumpAndSettle();
     expect(next.loadRequests, ['https://dart.dev/']);
     expect(tester.takeException(), isNull);
@@ -922,7 +953,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(h.tabs.browserPages.single, same(original));
     expect(h.callbacks.keepAlive, same(token));
-    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    h.callbacks.onWebViewCreated!(h.platform.controller);
     await tester.pumpAndSettle();
     expect(h.platform.controller.loadRequests, isEmpty);
     expect(
@@ -974,7 +1005,7 @@ void main() {
     await tester.pumpAndSettle();
     final secondController = h.platform.controller;
     expect(secondController, isNot(same(firstController)));
-    h.callbacks.onWebViewCreated!(secondController.wrapped);
+    h.callbacks.onWebViewCreated!(secondController);
     await tester.pumpAndSettle();
     expect(secondController.loadRequests, ['https://flutter.dev/']);
     h.start(secondController.currentUrl);
@@ -993,7 +1024,7 @@ void main() {
     expect(h.tabs.lastBrowserPage, same(first));
     expect(h.callbacks.keepAlive, same(first.keepAlive));
     expect(h.platform.controller, same(firstController));
-    h.callbacks.onWebViewCreated!(firstController.wrapped);
+    h.callbacks.onWebViewCreated!(firstController);
     await tester.pumpAndSettle();
     expect(firstController.loadRequests, isEmpty);
     expect(
@@ -1055,7 +1086,7 @@ void main() {
       expect(
         find.descendant(
           of: button,
-          matching: find.byIcon(Symbols.filter_none_rounded),
+          matching: findAppIcon(AppIcons.tabs),
         ),
         findsOneWidget,
       );
@@ -1129,33 +1160,49 @@ void main() {
       isForMainFrame: true,
       hasGesture: gesture,
       request: URLRequest(
-        url: WebUri('https://example.com/form'),
+        url: Uri.parse('https://example.com/form'),
         method: 'POST',
       ),
     );
     expect(
-      await h.callbacks.onCreateWindow!(
-        h.platform.controller.wrapped,
-        request(false),
-      ),
+      await h.callbacks.onCreateWindow!(h.platform.controller, request(false)),
       isFalse,
     );
-    expect(
-      await h.callbacks.onCreateWindow!(
-        h.platform.controller.wrapped,
-        request(true),
-      ),
-      isTrue,
+    final accepted = h.callbacks.onCreateWindow!(
+      h.platform.controller,
+      request(true),
     );
     await tester.pumpAndSettle();
+    expect(await accepted, isTrue);
     expect(h.callbacks.windowId, 42);
-    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    h.callbacks.onWebViewCreated!(h.platform.controller);
     await tester.pumpAndSettle();
     expect(h.platform.controller.loadRequests, isEmpty);
-    h.callbacks.onCloseWindow!(h.platform.controller.wrapped);
+    h.callbacks.onCloseWindow!(h.platform.controller);
     await tester.pumpAndSettle();
     expect(h.tabs.browserPages, [first]);
     expect(h.callbacks.keepAlive, same(first.keepAlive));
+    await h.dispose(tester);
+  });
+
+  testWidgets('窗口交接中退出，拒绝待接管窗口且不保留空标签', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, desktop: true);
+    final first = h.tabs.browserPages.single;
+    final accepted = h.callbacks.onCreateWindow!(
+      h.platform.controller,
+      CreateWindowAction(
+        windowId: 42,
+        isForMainFrame: true,
+        hasGesture: true,
+        request: URLRequest(url: Uri.parse('https://example.test/popup')),
+      ),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(await accepted, isFalse);
+    expect(h.tabs.browserPages, [first]);
+    expect(h.tabs.tabs, [first]);
     await h.dispose(tester);
   });
 
@@ -1174,7 +1221,7 @@ void main() {
       expect(tester.getRect(native), readingRect);
     }
     await tester.pumpAndSettle();
-    final input = tester.widget<TextField>(_address);
+    final input = tester.widget<FluxTextField>(_address);
     expect(input.focusNode!.hasFocus, isTrue);
     expect(
       input.controller!.selection,
@@ -1225,7 +1272,7 @@ void main() {
     await tester.pumpAndSettle();
     await h.search(tester, '恢复后新搜索');
     expect(h.platform.controller.loads, 0);
-    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    h.callbacks.onWebViewCreated!(h.platform.controller);
     await tester.pumpAndSettle();
     final target = Uri.parse(h.platform.controller.loadRequests.single);
     expect(target.host, 'www.google.com');
@@ -1321,7 +1368,7 @@ void main() {
     expect(tester.getSize(find.byKey(h.nativeBoundary)), originalSize);
     final titleReady = Completer<String?>();
     h.platform.controller.titleCallback = () => titleReady.future;
-    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    h.callbacks.onWebViewCreated!(h.platform.controller);
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.widget<AnimatedOpacity>(cover).opacity, 1);
     titleReady.complete('已接回');
@@ -1336,6 +1383,105 @@ void main() {
     await h.dispose(tester);
   });
 
+  testWidgets('预览缓存随页内跳转和退出释放，不影响其他图片', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final cache = PaintingBinding.instance.imageCache;
+    await h.prepareSnapshot(tester);
+    final first = MemoryImage(h.platform.controller.screenshot!);
+    final other = MemoryImage(Uint8List.fromList(first.bytes));
+    await tester.runAsync(
+      () => precacheImage(other, h.nativeBoundary.currentContext!),
+    );
+    expect(cache.containsKey(first), isTrue);
+    h.callbacks.onUpdateVisitedHistory!(
+      h.platform.controller,
+      Uri.parse('$_url#next'),
+      false,
+    );
+    await tester.pump();
+    expect(cache.containsKey(first), isFalse);
+    await h.prepareSnapshot(tester);
+    final latest = MemoryImage(h.platform.controller.screenshot!);
+    expect(cache.containsKey(latest), isTrue);
+    await h.dispose(tester);
+    expect(cache.containsKey(latest), isFalse);
+    expect(cache.containsKey(other), isTrue);
+    cache.evict(other);
+  });
+
+  testWidgets('预览缓存保留到收起标签真正关闭，撤销后仍可用', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    await h.prepareSnapshot(tester);
+    final key = MemoryImage(h.platform.controller.screenshot!);
+    final cache = PaintingBinding.instance.imageCache;
+    await tester.tap(find.byTooltip('收起到底部'));
+    await tester.pumpAndSettle();
+    final tab = h.tabs.tabs.single;
+    expect(tab.preview, same(key.bytes));
+    expect(cache.containsKey(key), isTrue);
+    h.tabs.closeBrowserPage(tab);
+    await tester.pump();
+    expect(h.tabs.undoCloseBrowserPage(tab), isTrue);
+    await tester.pump(BrowserTabsController.undoDuration);
+    expect(cache.containsKey(key), isTrue);
+    h.tabs.closeBrowserPage(tab);
+    await tester.pump(BrowserTabsController.undoDuration);
+    expect(tab.preview, isNull);
+    expect(cache.containsKey(key), isFalse);
+    await h.dispose(tester);
+  });
+
+  testWidgets('预览缓存替换时保留正在显示的图，关闭后拒绝迟到写入', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final tab = h.tabs.lastBrowserPage!;
+    final cache = PaintingBinding.instance.imageCache;
+    await h.prepareSnapshot(tester);
+    final first = MemoryImage(h.platform.controller.screenshot!);
+    tab.preview = first.bytes;
+    final stream = first.resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener((info, _) => info.dispose());
+    stream.addListener(listener);
+    await h.prepareSnapshot(tester);
+    final next = MemoryImage(h.platform.controller.screenshot!);
+    expect(cache.containsKey(first), isTrue);
+    tab.preview = next.bytes;
+    expect(cache.containsKey(first), isFalse);
+    expect(cache.statusForKey(first).live, isTrue);
+    stream.removeListener(listener);
+    await tester.pump();
+    expect(cache.statusForKey(first).live, isFalse);
+    expect(cache.containsKey(next), isTrue);
+    await h.dispose(tester);
+    tab.preview = first.bytes;
+    expect(tab.preview, isNull);
+    expect(cache.containsKey(next), isFalse);
+  });
+
+  testWidgets('预览缓存不会留下滚动后才解码完成的旧图', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final cache = PaintingBinding.instance.imageCache;
+    final key = MemoryImage(Uint8List(1));
+    final decoded = Completer<ImageInfo>();
+    cache.putIfAbsent(key, () => OneFrameImageStreamCompleter(decoded.future));
+    h.platform.controller.screenshot = key.bytes;
+    h.callbacks.onScrollChanged!(h.platform.controller, 0, 10);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(cache.statusForKey(key).pending, isTrue);
+    h.callbacks.onScrollChanged!(h.platform.controller, 0, 20);
+    final image = await tester.runAsync(
+      () => createTestImage(width: 1, height: 1),
+    );
+    decoded.complete(ImageInfo(image: image!));
+    await tester.pump();
+    await tester.pump();
+    expect(cache.containsKey(key), isFalse);
+    await h.dispose(tester);
+  });
+
   testWidgets('慢截图不阻塞点击收起，首帧开始移动，迟到结果不覆盖会话', (tester) async {
     final h = _Harness();
     await h.mount(tester);
@@ -1345,7 +1491,7 @@ void main() {
       requests++;
       return screenshot.future;
     };
-    h.callbacks.onScrollChanged!(h.platform.controller.wrapped, 0, 30);
+    h.callbacks.onScrollChanged!(h.platform.controller, 0, 30);
     await tester.pump(const Duration(milliseconds: 500));
     expect(requests, 1);
     await tester.tap(find.byTooltip('收起到底部'));
@@ -1503,7 +1649,7 @@ void main() {
     final session = (await h.tabs.take(h.tabs.tabs.single))!;
     WebViewPage.restore(h.navigator.currentState!, session);
     await tester.pump();
-    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    h.callbacks.onWebViewCreated!(h.platform.controller);
     final cover = find.byKey(const ValueKey('browser-snapshot-cover'));
     for (var frame = 0; frame < 20; frame++) {
       await tester.pump(const Duration(milliseconds: 16));
@@ -1563,7 +1709,7 @@ void main() {
     final google = BrowserSearchEngine.google.search('网络测试').toString();
     h.start(google);
     h.fail(mainFrame: false);
-    h.fail(type: WebResourceErrorType.CANCELLED);
+    h.fail(type: WebResourceErrorType.cancelled);
     h.fail(url: 'https://old.example/');
     await tester.pump(const Duration(seconds: 11));
     expect(find.text('本次用 Bing 搜索'), findsNothing);
@@ -1602,9 +1748,9 @@ void main() {
       await tester.pump(const Duration(seconds: 13));
       expect(find.byKey(const ValueKey('browser-slow-search')), findsOneWidget);
       h.callbacks.onReceivedHttpError!(
-        h.platform.controller.wrapped,
+        h.platform.controller,
         WebResourceRequest(
-          url: WebUri(h.platform.controller.currentUrl),
+          url: Uri.parse(h.platform.controller.currentUrl),
           isForMainFrame: true,
         ),
         WebResourceResponse(statusCode: status),
@@ -1633,9 +1779,11 @@ void main() {
     };
     BrowserWebViewport viewport(WidgetTester tester) =>
         tester.widget<BrowserWebViewport>(find.byType(BrowserWebViewport));
-    int edgeSamples(_Harness h) => h.platform.controller.screenshotRequests
-        .where((c) => c?.compressFormat == CompressFormat.PNG)
-        .length;
+    int edgeSamples(_Harness h) =>
+        h.platform.controller.pixelRequests.length +
+        h.platform.controller.screenshotRequests
+            .where((c) => c?.compressFormat == CompressFormat.png)
+            .length;
     void send(_Harness h, Map<String, Object?> payload) =>
         h.platform.controller.handlers[BrowserSafeAreaProbe.handlerName]!([
           payload,
@@ -1671,7 +1819,7 @@ void main() {
       final beforeRestore = calls.length;
       WebViewPage.restore(h.navigator.currentState!, session);
       await tester.pumpAndSettle();
-      h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+      h.callbacks.onWebViewCreated!(h.platform.controller);
       await tester.pumpAndSettle();
       expect(calls.length, greaterThan(beforeRestore));
       expect(calls.last['keepAliveId'], keepAliveId);
@@ -1815,6 +1963,15 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(edgeSamples(h), greaterThan(0));
+      final reads = h.platform.controller.pixelRequests;
+      expect(reads, isNotEmpty);
+      expect(reads.every((r) => r.unobscured && r.width <= 48), isTrue);
+      expect(
+        h.platform.controller.screenshotRequests.where(
+          (c) => c?.compressFormat == CompressFormat.png,
+        ),
+        isEmpty,
+      );
       expect(viewport(tester).top, const Color(0xfffafafa));
       expect(viewport(tester).bottom, const Color(0xfffafafa));
       final sampled = edgeSamples(h);
@@ -1835,7 +1992,7 @@ void main() {
       send(h, broken);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      h.callbacks.onEnterFullscreen!(h.platform.controller.wrapped);
+      h.callbacks.onEnterFullscreen!(h.platform.controller);
       await tester.pump();
       final before = h.platform.controller.evaluated
           .where((source) => source == BrowserSafeAreaProbe.measureSource)
@@ -1848,7 +2005,7 @@ void main() {
             .length,
         before,
       );
-      h.callbacks.onExitFullscreen!(h.platform.controller.wrapped);
+      h.callbacks.onExitFullscreen!(h.platform.controller);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 800));
@@ -1876,9 +2033,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(reads, 1);
-      h.callbacks.onEnterFullscreen!(h.platform.controller.wrapped);
+      h.callbacks.onEnterFullscreen!(h.platform.controller);
       await tester.pump();
-      h.callbacks.onExitFullscreen!(h.platform.controller.wrapped);
+      h.callbacks.onExitFullscreen!(h.platform.controller);
       await tester.pump();
       pending.complete(broken);
       await tester.pump();
@@ -1966,7 +2123,7 @@ void main() {
       await tester.pumpAndSettle();
       final button = find.byKey(const ValueKey('browser-search-engine'));
       final area = tester.getRect(button);
-      expect(area.height, greaterThanOrEqualTo(kMinInteractiveDimension));
+      expect(area.height, greaterThanOrEqualTo(FluxSpacing.touchTarget));
       final inside = Offset(area.left + 5, area.center.dy);
       final corner = area.topLeft + const Offset(2, 9);
       final padding = Offset(area.center.dx, area.top + 2);
@@ -2014,7 +2171,7 @@ void main() {
       await expectPillFeedback();
       await mouse.up();
       await tester.pumpAndSettle();
-      final choices = find.byType(CheckedPopupMenuItem<BrowserSearchEngine>);
+      final choices = find.byType(FluxCheckedMenuItem<BrowserSearchEngine>);
       expect(choices, findsNWidgets(BrowserSearchEngine.values.length));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -2065,8 +2222,8 @@ void main() {
         find.descendant(of: engine, matching: find.text('DuckDuckGo')),
         findsOneWidget,
       );
-      expect(tester.widget<TextField>(_address).controller!.text, '搜索测试');
-      expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+      expect(tester.widget<FluxTextField>(_address).controller!.text, '搜索测试');
+      expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
       expect(h.platform.controller.loadRequests, isEmpty);
       await gesture.removePointer();
       await h.dispose(tester);
@@ -2086,14 +2243,14 @@ void main() {
     await tester.pumpAndSettle();
     final history = find.ancestor(
       of: find.text('Dart 语言指南'),
-      matching: find.byType(ListTile),
+      matching: find.byType(FluxListRow),
     );
     await tester.tap(
-      find.descendant(of: history, matching: find.byType(IconButton)),
+      find.descendant(of: history, matching: find.byType(FluxIconButton)),
     );
     await tester.pumpAndSettle();
     expect(
-      tester.widget<TextField>(_address).controller!.text,
+      tester.widget<FluxTextField>(_address).controller!.text,
       'https://dart.dev/',
     );
     expect(h.platform.controller.loads, 1);
@@ -2195,7 +2352,7 @@ void main() {
           find.byKey(const ValueKey('browser-collapse-address')),
         );
         await tester.pumpAndSettle();
-        expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+        expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
         tester.view.viewInsets = const FakeViewPadding();
         await tester.tap(find.byKey(const ValueKey('browser-leading')));
         await tester.pumpAndSettle();
@@ -2335,7 +2492,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 32));
         await captureDragFrame();
       }
-      expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+      expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
       await tester.tap(find.byKey(const ValueKey('browser-leading')));
       for (var step = 0; step < 9; step++) {
         await tester.pump(const Duration(milliseconds: 32));
@@ -2347,7 +2504,7 @@ void main() {
       await h.capture(tester, '${brightness.name}-overview');
       await tester.tap(find.byType(Dismissible).first);
       await tester.pumpAndSettle();
-      h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+      h.callbacks.onWebViewCreated!(h.platform.controller);
       await tester.pumpAndSettle();
       await tester.tap(_display);
       await tester.pumpAndSettle();
@@ -2415,7 +2572,7 @@ void main() {
       final session = (await h.tabs.take(h.tabs.lastBrowserPage!))!;
       WebViewPage.restore(h.navigator.currentState!, session);
       await tester.pump();
-      h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+      h.callbacks.onWebViewCreated!(h.platform.controller);
       for (var frame = 0; frame < 11; frame++) {
         await tester.pump(const Duration(milliseconds: 60));
         await h.capture(tester, '${brightness.name}-restore-$frame');
@@ -2478,33 +2635,33 @@ class _PreviewArticle extends StatelessWidget {
   const _PreviewArticle();
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: Theme.of(context).colorScheme.surface,
+    color: FluxTheme.of(context).colorScheme.surface,
     child: ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        Text('阅读 · 设计', style: Theme.of(context).textTheme.labelLarge),
+        Text('阅读 · 设计', style: FluxTheme.of(context).textTheme.labelLarge),
         const SizedBox(height: 20),
-        Text('让浏览更轻松', style: Theme.of(context).textTheme.headlineLarge),
+        Text('让浏览更轻松', style: FluxTheme.of(context).textTheme.headlineLarge),
         const SizedBox(height: 16),
         Text(
           '在阅读长文时，你可能想先看看引用的资料，再回到原文继续读。',
-          style: Theme.of(context).textTheme.bodyLarge,
+          style: FluxTheme.of(context).textTheme.bodyLarge,
         ),
         const SizedBox(height: 28),
         Container(
           height: 200,
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.secondaryContainer,
+            color: FluxTheme.of(context).colorScheme.secondaryContainer,
             borderRadius: BorderRadius.circular(24),
           ),
           child: Icon(
             Symbols.travel_explore_rounded,
             size: 88,
-            color: Theme.of(context).colorScheme.primary,
+            color: FluxTheme.of(context).colorScheme.primary,
           ),
         ),
         const SizedBox(height: 28),
-        Text('随时继续阅读', style: Theme.of(context).textTheme.titleLarge),
+        Text('随时继续阅读', style: FluxTheme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         const Text('记下读到的位置，回来时就能接着读下去。'),
       ],

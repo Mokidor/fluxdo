@@ -1,9 +1,12 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fluxdo/l10n/slang/strings.g.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/topic_card_style.dart';
 import 'package:fluxdo/pages/topic_card_style_settings_page.dart';
@@ -13,6 +16,7 @@ import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/topic_excerpt_service.dart';
 import 'package:fluxdo/utils/relative_time_clock.dart';
+import 'package:fluxdo/widgets/settings/settings_tiles.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/common/cached_image.dart';
 import 'package:fluxdo/widgets/topic/topic_expandable_excerpt.dart';
@@ -72,10 +76,9 @@ void main() {
       discourseServiceProvider.overrideWithValue(api),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigatorKey,
         locale: const Locale('zh'),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
@@ -84,7 +87,7 @@ void main() {
           ),
           child: child!,
         ),
-        home: Scaffold(body: SingleChildScrollView(child: child)),
+        home: FluxScaffold(body: SingleChildScrollView(child: child)),
       ),
     ),
   );
@@ -325,26 +328,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PaintedTopicCard), findsOneWidget);
     expect(find.byType(TopicExpandableExcerpt), findsNothing);
+    final bar = find.byType(FluxPageBar);
+    final blur = find.descendant(
+      of: bar,
+      matching: find.byType(BackdropFilter),
+    );
+    expect(blur, findsNothing);
+    expect(
+      tester.getTopLeft(find.byType(PaintedTopicCard)).dy,
+      greaterThan(tester.getBottomLeft(bar).dy),
+    );
     for (final label in ['显示摘要', '显示图片', '允许额外请求']) {
-      final toggle = find.widgetWithText(SwitchListTile, label);
+      final toggle = find.widgetWithText(SettingsSwitchTile, label);
       await revealSetting(tester, toggle);
-      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(tester.widget<SettingsSwitchTile>(toggle).value, isFalse);
     }
-    final display = find.widgetWithText(SwitchListTile, '显示摘要');
+    expect(blur, findsOneWidget);
+    final display = find.widgetWithText(SettingsSwitchTile, '显示摘要');
     await revealSetting(tester, display);
     await tester.pumpAndSettle();
     await tester.tap(display);
     await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(display).value, isTrue);
+    expect(tester.widget<SettingsSwitchTile>(display).value, isTrue);
     expect(
       tester
-          .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '显示图片'))
+          .widget<SettingsSwitchTile>(find.widgetWithText(SettingsSwitchTile, '显示图片'))
           .value,
       isFalse,
     );
     expect(
       tester
-          .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '允许额外请求'))
+          .widget<SettingsSwitchTile>(find.widgetWithText(SettingsSwitchTile, '允许额外请求'))
           .value,
       isFalse,
     );
@@ -356,20 +370,25 @@ void main() {
       app(const SizedBox(height: 500, child: TopicCardStyleSettingsPage())),
     );
     await tester.pumpAndSettle();
-    final toggle = find.widgetWithText(SwitchListTile, '允许额外请求');
+    final toggle = find.widgetWithText(SettingsSwitchTile, '允许额外请求');
     bool savedValue() =>
         TopicCardStyle.fromJsonString(prefs.getString('pref_topic_card_style'))
             .allowExcerptFetch;
 
     await revealSetting(tester, toggle);
     await tester.pumpAndSettle();
+    final l10n = tester.element(toggle).l10n;
+    expect(
+      find.text(l10n.topicCardStyle_allowExcerptFetchDesc),
+      findsOneWidget,
+    );
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.text('开启额外请求？'), findsOneWidget);
     expect(find.textContaining('服务器负载'), findsOneWidget);
-    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(tester.widget<SettingsSwitchTile>(toggle).value, isFalse);
     expect(savedValue(), isFalse);
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, '取消'));
     await tester.pumpAndSettle();
     expect(savedValue(), isFalse);
 
@@ -377,26 +396,26 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(savedValue(), isFalse);
 
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '确认开启'));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '确认开启'));
     await tester.pumpAndSettle();
     expect(savedValue(), isTrue);
-    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(tester.widget<SettingsSwitchTile>(toggle).value, isTrue);
     expect(api.pending, isEmpty);
 
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(savedValue(), isFalse);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.text('开启额外请求？'), findsOneWidget);
     expect(savedValue(), isFalse);
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, '取消'));
     await tester.pumpAndSettle();
   });
 }

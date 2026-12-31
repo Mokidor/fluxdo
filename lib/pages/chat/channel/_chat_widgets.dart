@@ -9,14 +9,14 @@ class _PaginationLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return IgnorePointer(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Center(
           child: Semantics(
             liveRegion: true,
-            child: Material(
+            child: FluxSurface(
               color: theme.colorScheme.surfaceContainerHigh,
               elevation: 2,
               shape: RoundedSuperellipseBorder(
@@ -30,7 +30,7 @@ class _PaginationLoading extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const LoadingSpinner(size: 16),
+                    const FluxSpinner(size: 16),
                     const SizedBox(width: 8),
                     Text(
                       context.l10n.common_loading,
@@ -87,7 +87,7 @@ class _SelectionToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     final enabled = count > 0;
     return Container(
@@ -102,19 +102,19 @@ class _SelectionToolbar extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           _SelectionAction(
-            icon: Symbols.format_quote_rounded,
+            icon: AppIcons.quote,
             label: context.l10n.chat_selectionQuote,
             enabled: enabled,
             onTap: onQuote,
           ),
           _SelectionAction(
-            icon: Symbols.content_copy_rounded,
+            icon: AppIcons.copy,
             label: context.l10n.chat_menuCopy,
             enabled: enabled,
             onTap: onCopy,
           ),
           _SelectionAction(
-            icon: Symbols.delete_rounded,
+            icon: AppIcons.trash,
             label: context.l10n.chat_menuDelete,
             enabled: enabled && canDelete,
             destructive: true,
@@ -127,7 +127,7 @@ class _SelectionToolbar extends StatelessWidget {
 }
 
 class _SelectionAction extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final bool enabled;
   final bool destructive;
@@ -143,15 +143,15 @@ class _SelectionAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = !enabled
         ? theme.colorScheme.onSurface.withValues(alpha: 0.3)
         : destructive
         ? theme.colorScheme.error
         : theme.colorScheme.onSurfaceVariant;
-    return InkWell(
+    return FluxPressable(
       onTap: enabled ? onTap : null,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(12),
       ),
       child: Padding(
@@ -159,7 +159,7 @@ class _SelectionAction extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 22, color: color),
+            AppIcon(icon, size: 22, color: color),
             const SizedBox(height: 2),
             Text(
               label,
@@ -242,13 +242,13 @@ class _PinnedBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final pin = pins[cursor];
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.97),
       elevation: 1,
-      shadowColor: Colors.black.withValues(alpha: 0.15),
-      child: InkWell(
+      shadowColor: FluxSwatches.black.withValues(alpha: 0.15),
+      child: FluxPressable(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
@@ -305,8 +305,9 @@ class _PinnedBanner extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(
-                Symbols.keep_rounded,
+              AppIcon(
+                AppIcons.pin,
+                fill: 1,
                 size: 18,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -330,11 +331,11 @@ class _MentionCandidateBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
+    final theme = FluxTheme.of(context);
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerLow,
       elevation: 4,
-      shadowColor: Colors.black.withValues(alpha: 0.25),
+      shadowColor: FluxSwatches.black.withValues(alpha: 0.25),
       shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(14)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -350,9 +351,9 @@ class _MentionCandidateBar extends StatelessWidget {
               for (final user in candidates)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: InkWell(
+                  child: FluxPressable(
                     onTap: () => onSelect(user),
-                    customBorder: RoundedSuperellipseBorder(
+                    shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(10),
                     ),
                     child: Padding(
@@ -408,7 +409,7 @@ class _MessageUploads extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final images = uploads.where(_isImage).toList();
     final files = uploads.where((u) => !_isImage(u)).toList();
 
@@ -428,13 +429,13 @@ class _MessageUploads extends StatelessWidget {
         for (final file in files)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Material(
+            child: FluxSurface(
               color: theme.colorScheme.surface.withValues(alpha: 0.55),
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(10),
               ),
               clipBehavior: Clip.antiAlias,
-              child: InkWell(
+              child: FluxPressable(
                 onTap: interactive && file.url != null
                     ? () => _downloadFile(context, file)
                     : null,
@@ -446,8 +447,8 @@ class _MessageUploads extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        Symbols.description_rounded,
+                      AppIcon(
+                        AppIcons.article,
                         size: 20,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -511,8 +512,8 @@ class _MessageUploads extends StatelessWidget {
           width: w,
           height: 72,
           alignment: Alignment.center,
-          color: Theme.of(context).colorScheme.surface,
-          child: const Icon(Symbols.broken_image_rounded),
+          color: FluxTheme.of(context).colorScheme.surface,
+          child: AppIcon(AppIcons.imageBroken),
         ),
       ),
     );

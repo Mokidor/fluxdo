@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_sheet_controller.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 void main() {
   test('开启前跟手比例稳定，过阈值后的阻力与速度连续', () {
@@ -107,7 +107,7 @@ void main() {
     },
   );
 
-  testWidgets('reduced motion settles immediately; classic motion completes', (
+  testWidgets('reduced motion settles immediately; restoring motion animates', (
     tester,
   ) async {
     final sheet = MiniAppSheetController(tester)..extent = 600;
@@ -119,7 +119,6 @@ void main() {
     await closed;
     expect(sheet.isOpen, isFalse);
     sheet.reduceMotion = false;
-    sheet.expressive = false;
     sheet.open();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));

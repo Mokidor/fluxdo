@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
 
 import 'dart:async';
@@ -6,7 +7,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -15,7 +15,6 @@ import 'package:chat_bottom_container/chat_bottom_container.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import '../../../l10n/s.dart';
@@ -32,6 +31,7 @@ import '../../../providers/message_bus/models.dart' show TypingUser;
 import '../../../services/discourse_cache_manager.dart';
 import '../../../services/emoji_handler.dart';
 import '../../../services/toast_service.dart';
+import '../../../utils/chat_action_feedback.dart';
 import '../../../utils/adaptive_menu.dart';
 import '../../../utils/dialog_utils.dart';
 import '../../../utils/fluxdo_render_callbacks.dart';
@@ -49,6 +49,8 @@ import '../../../widgets/common/positioned_stream_list.dart';
 import '../../../widgets/common/relative_time_text.dart';
 import '../../../widgets/common/radial_long_press_menu.dart';
 import '../../../widgets/common/smart_avatar.dart';
+import '../../../widgets/common/scroll_image_loader.dart';
+import '../../../widgets/layout/fab_appearance.dart';
 import '../../../widgets/user/avatar_action_menu.dart';
 import '../../../widgets/user/user_card.dart';
 import '../../../widgets/markdown_editor/emoji_popover.dart';
@@ -66,6 +68,7 @@ import 'chat_composer_controller.dart';
 import '../chat_search_page.dart';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'chat_message_menu.dart';
 
@@ -82,6 +85,9 @@ part '_message_list.dart';
 /// 全走 thread 维度,标题显示"消息串"。
 class ChatChannelPage extends ConsumerStatefulWidget {
   final int channelId;
+
+  /// 刚从浏览页进入时，频道列表与首屏消息可能都还在同步。
+  final ChatChannel? initialChannel;
   final int? threadId;
 
   /// 非空:首屏锚点定位到这条消息并高亮(通知/链接直达)
@@ -94,6 +100,7 @@ class ChatChannelPage extends ConsumerStatefulWidget {
   const ChatChannelPage({
     super.key,
     required this.channelId,
+    this.initialChannel,
     this.threadId,
     this.initialMessageId,
     this.embeddedMode = false,
@@ -142,9 +149,10 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
   /// 跳转重入闸门(连点横幅时后一次直接忽略,不打断前一次)
   bool _jumpLock = false;
 
-  /// 置顶横幅实占高度(浮在列表之上,跳转落点据此避让)。
-  /// 只在跳转时读一次,不驱动重建,故用普通字段而非 ValueNotifier
+  /// 消息视口内的遮挡包含浮动顶栏和置顶横幅。实色栏已由页面布局避让。
   double _pinnedBannerHeight = 0;
+  double _messageTopInset = 0;
+  final _scrolledUnder = ValueNotifier(false);
 
   /// 首屏锚点是否已收尾(ref.listen 只在状态变化时 fire,provider 已有
   /// 数据时不会回调,故 build 里也补一次判定,由这个标志去重)
@@ -247,6 +255,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     _highlightTimer?.cancel();
     _scrollIdleTimer?.cancel();
     _scrolling.dispose();
+    _scrolledUnder.dispose();
     _composerHeight.dispose();
     _draftDebounce?.cancel();
     // 退出即存(不等节流窗口;编辑态不算草稿)
@@ -467,7 +476,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     _targetMessageDone = _listController.jumpToIndex(
       index,
       alignment: 1,
-      offset: _pins.isEmpty ? 0 : -_pinnedBannerHeight,
+      offset: -_messageTopInset,
       targetRectResolver: (_, item) => Rect.fromLTWH(0, 0, item.size.width, 0),
     );
   }
@@ -494,7 +503,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final h in options)
-            ListTile(
+            FluxListRow(
               title: Text(
                 h < 24
                     ? sheetContext.l10n.chat_summarizeHours(h)
@@ -506,52 +515,70 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
       ),
     );
     if (since == null || !mounted) return;
-    // 慢请求:骨架弹层等待,完成后原地换渲染。
-    // future 必须在 bodyBuilder 外创建一次——DraggableScrollableSheet
-    // 拖动会反复 rebuild,内联创建等于拖一下请求一次
-    final future = ref
-        .read(discourseServiceProvider)
-        .summarizeChatChannel(widget.channelId, sinceHours: since);
+    // 拖动弹层会重建内容，只在首次打开和主动重试时生成摘要。
+    final service = ref.read(discourseServiceProvider);
+    final channelId = widget.channelId;
+    Future<String> summarize() =>
+        service.summarizeChatChannel(channelId, sinceHours: since);
+    Future<String>? future;
     unawaited(
       AppBottomSheet.showDraggable<void>(
         context: context,
         title: S.current.chat_summarize,
         initialSize: 0.6,
-        bodyBuilder: (sheetContext, scrollController) => FutureBuilder<String>(
-          future: future,
-          builder: (futureContext, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: LoadingSpinner());
-            }
-            if (snapshot.hasError) {
-              return Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(snapshot.error.toString()),
+        scrollBody: (_, scrollController, topInset) => StatefulBuilder(
+          builder: (_, update) => FutureBuilder<String>(
+            future: future ??= summarize(),
+            builder: (futureContext, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return FluxSheetPlaceholder(
+                  controller: scrollController,
+                  topInset: topInset,
+                  child: const FluxSpinner(),
+                );
+              }
+              final summary = snapshot.data ?? '';
+              if (snapshot.hasError || summary.trim().isEmpty) {
+                final l = futureContext.l10n;
+                return FluxSheetPlaceholder(
+                  controller: scrollController,
+                  topInset: topInset,
+                  child: FluxEmptyState(
+                    icon: AppIcon(AppIcons.cloudOff),
+                    title: snapshot.hasError
+                        ? chatActionErrorMessage(
+                            snapshot.error!,
+                            l.chat_summaryFailed,
+                          )
+                        : l.chat_summaryFailed,
+                    action: FluxButton(
+                      onPressed: () => update(() => future = null),
+                      child: Text(l.common_retry),
+                    ),
+                  ),
+                );
+              }
+              return SingleChildScrollView(
+                controller: scrollController,
+                padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 24),
+                child: MarkdownBody(data: summary),
               );
-            }
-            final summary = snapshot.data ?? '';
-            return SingleChildScrollView(
-              controller: scrollController,
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-              // 总结是 AI 生成的 markdown(含 /t/-/... 消息链接),
-              // cook 后走新引擎渲染,链接可点
-              child: MarkdownBody(data: summary),
-            );
-          },
+            },
+          ),
         ),
       ),
     );
   }
 
-  /// 当前频道(DM 与公共频道双列表查找——只查 DM 会让公共频道
-  /// 处处拿到 null:标题不可点/能力位全关/回复分流失效)
+  ChatChannel? get _initialChannel =>
+      widget.initialChannel?.id == widget.channelId ? widget.initialChannel : null;
+
+  /// 优先使用持续接收推送的列表，其次取本次消息流和打开页面时的快照。
   ChatChannel? _findChannel() {
-    final state = _providerContainer.read(chatChannelsProvider).value;
-    if (state == null) return null;
-    return [
-      ...state.directMessageChannels,
-      ...state.publicChannels,
-    ].where((c) => c.id == widget.channelId).firstOrNull;
+    final channels = _providerContainer.read(chatChannelsProvider).value;
+    return channels?.channelById(widget.channelId) ??
+        _providerContainer.read(chatMessagesProvider(_streamKey)).value?.channel ??
+        _initialChannel;
   }
 
   ChatStreamKey get _streamKey => (
@@ -650,7 +677,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     // 已读上报(官方口径:滚动即触发,1s 去抖,报视口内可见的最新消息
     // ——历史区渐进推进,不只贴底才报)
     _scheduleMarkRead();
-    _updateAwayFromBottom(position);
+    _updateScrollEdges(position);
     // 滚动进行中:抑制 hover 工具条;停止 160ms 后复位
     if (!_scrolling.value) _scrolling.value = true;
     _scrollIdleTimer?.cancel();
@@ -659,7 +686,9 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     });
   }
 
-  void _updateAwayFromBottom(ScrollMetrics metrics) {
+  void _updateScrollEdges(ScrollMetrics metrics) {
+    // 倒序列表首次贴底时没有滚动事件，首帧和内容增减也要从布局指标同步。
+    _scrolledUnder.value = metrics.extentAfter > 0;
     final away = metrics.extentBefore > 600;
     if (away != _awayFromBottom) {
       setState(() => _awayFromBottom = away);
@@ -753,7 +782,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     final end = sel.isValid ? sel.end : value.text.length;
     // 前一字符非空白时补个空格,避免粘连成无效提及
     final needLeadingSpace =
-        start > 0 && !value.text.substring(start - 1, start).trim().isEmpty;
+        start > 0 && value.text.substring(start - 1, start).trim().isNotEmpty;
     final insert = '${needLeadingSpace ? ' ' : ''}@$username ';
     controller.value = TextEditingValue(
       text: value.text.replaceRange(start, end, insert),
@@ -762,15 +791,13 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     _inputFocus.requestFocus();
   }
 
-  /// 触发消息菜单:移动=长按 overlay;桌面=锚点菜单(右键位置或
-  /// hover 工具条按钮位置)。
   Future<void> _onMessageMenu(
     ChatMessage message,
-    bool isSelf, {
-    Rect? bubbleRect,
-    Widget Function(BuildContext)? bubbleBuilder,
-    Offset? anchorPosition,
-  }) async {
+    bool isSelf,
+    BuildContext source,
+    FluxContextMenuPress press,
+    WidgetBuilder bubbleBuilder,
+  ) async {
     if (message.isStaged) return;
     final channel = _findChannel();
     final caps = ChatMessageCaps.compute(
@@ -778,36 +805,33 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
       isSelf: isSelf,
       channel: channel,
     );
-    final quickReactions = await loadQuickReactions();
-    if (!mounted) return;
-
-    // 长按前表情面板开着:浮层 push/pop 会让输入框失焦/恢复,触发
-    // 面板容器的焦点监听把表情面板切成键盘(弹键盘,用户点名)。
-    // 取消浮层后恢复表情面板;选了动作则不恢复(按动作走,如回复要
-    // 输入键盘)。
-    final wasEmojiPanel = _composerKey.currentState?.isEmojiPanelOpen ?? false;
-    final ChatMessageMenuResult? result;
-    if (PlatformUtils.isDesktop && anchorPosition != null) {
-      result = await showChatMessageContextMenu(
-        context: context,
-        globalPosition: anchorPosition,
-        message: message,
-        isSelf: isSelf,
-        caps: caps,
-        quickReactions: quickReactions,
-      );
-    } else if (bubbleRect != null && bubbleBuilder != null) {
-      result = await showChatMessageActionsOverlay(
-        context: context,
-        bubbleRect: bubbleRect,
-        bubbleBuilder: bubbleBuilder,
-        message: message,
-        caps: caps,
-        quickReactions: quickReactions,
-      );
-    } else {
+    final quickReactions = message.isDeleted
+        ? const <String>[]
+        : await loadQuickReactions();
+    if (!mounted ||
+        !source.mounted ||
+        ModalRoute.isCurrentOf(source) == false) {
       return;
     }
+
+    // 关闭菜单后恢复表情面板，避免输入框重新获焦时切回键盘。
+    final wasEmojiPanel = _composerKey.currentState?.isEmojiPanelOpen ?? false;
+    final result = press.secondary
+        ? await showChatMessageContextMenu(
+            context: source,
+            globalPosition: press.position!,
+            message: message,
+            caps: caps,
+            quickReactions: quickReactions,
+          )
+        : await showChatMessageActionsOverlay(
+            context: source,
+            press: press,
+            bubbleBuilder: bubbleBuilder,
+            message: message,
+            caps: caps,
+            quickReactions: quickReactions,
+          );
     if (result == null || !mounted) {
       // 取消浮层:恢复长按前的表情面板(不弹键盘)
       if (wasEmojiPanel && mounted) {
@@ -818,8 +842,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     final (action, emoji) = result;
 
     if (emoji != null) {
-      unawaited(bumpRecentReaction(emoji));
-      await _notifier.toggleReaction(message.id, emoji);
+      await _onQuickReact(message, emoji);
       return;
     }
     switch (action) {
@@ -837,28 +860,13 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         });
         _inputFocus.requestFocus();
       case ChatMessageAction.delete:
-        final confirmed = await showAppDialog<bool>(
+        final confirmed = await showAppConfirmation(
           context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: Text(dialogContext.l10n.chat_deleteConfirm),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: Text(dialogContext.l10n.common_cancel),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: Text(
-                  dialogContext.l10n.chat_menuDelete,
-                  style: TextStyle(
-                    color: Theme.of(dialogContext).colorScheme.error,
-                  ),
-                ),
-              ),
-            ],
-          ),
+          title: context.l10n.chat_deleteConfirm,
+          confirmText: context.l10n.chat_menuDelete,
+          destructive: true,
         );
-        if (confirmed == true) {
+        if (confirmed && mounted) {
           await _notifier.delete(message.id);
         }
       case ChatMessageAction.flag:
@@ -876,7 +884,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         try {
           await _notifier.toggleBookmark(message.id);
         } catch (e) {
-          ToastService.showError(e.toString());
+          if (mounted) showChatActionError(e, context.l10n.chat_bookmarkFailed);
         }
       case ChatMessageAction.pin:
       case ChatMessageAction.unpin:
@@ -886,7 +894,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
             pin: action == ChatMessageAction.pin,
           );
         } catch (e) {
-          ToastService.showError(e.toString());
+          if (mounted) showChatActionError(e, context.l10n.chat_pinFailed);
         }
       case null:
         break;
@@ -913,13 +921,15 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
       final markdown = await ref
           .read(discourseServiceProvider)
           .quoteChatMessages(widget.channelId, _selectedIds.toList()..sort());
+      if (!mounted) return;
       if (markdown.isNotEmpty) {
         await Clipboard.setData(ClipboardData(text: markdown));
+        if (!mounted) return;
         ToastService.showSuccess(S.current.chat_quoteCopied);
       }
       _exitSelection();
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) showChatActionError(e, context.l10n.chat_quoteFailed);
     }
   }
 
@@ -939,37 +949,20 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
   /// 批量删除所选(仅自己的可删;工具栏按钮已按此禁用)
   Future<void> _deleteSelected() async {
     if (_selectedIds.isEmpty) return;
-    final confirmed = await showAppDialog<bool>(
+    final confirmed = await showAppConfirmation(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          dialogContext.l10n.chat_deleteSelectedConfirm(_selectedIds.length),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(dialogContext.l10n.common_cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              dialogContext.l10n.chat_menuDelete,
-              style: TextStyle(
-                color: Theme.of(dialogContext).colorScheme.error,
-              ),
-            ),
-          ),
-        ],
-      ),
+      title: context.l10n.chat_deleteSelectedConfirm(_selectedIds.length),
+      confirmText: context.l10n.chat_menuDelete,
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     try {
       await ref
           .read(discourseServiceProvider)
           .deleteChatMessages(widget.channelId, _selectedIds.toList());
-      _exitSelection();
+      if (mounted) _exitSelection();
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) showChatActionError(e, context.l10n.chat_deleteFailed);
     }
   }
 
@@ -992,11 +985,15 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
 
   /// 打开 thread 面板(窄屏 push,宽屏也 push——thread 是临时查看面)
   void _openThread(int threadId) {
+    final channel = _findChannel();
     Navigator.push(
       context,
       InteractionPageRoute(
-        builder: (_) =>
-            ChatChannelPage(channelId: widget.channelId, threadId: threadId),
+        builder: (_) => ChatChannelPage(
+          channelId: widget.channelId,
+          initialChannel: channel,
+          threadId: threadId,
+        ),
       ),
     );
   }
@@ -1023,7 +1020,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         if (!mounted) return;
         _openThread(threadId);
       } catch (e) {
-        ToastService.showError(e.toString());
+        if (mounted) showChatActionError(e, context.l10n.chat_threadFailed);
       }
       return;
     }
@@ -1050,7 +1047,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     });
   }
 
-  /// 按引擎给出的实际行位置上报已读，输入条覆盖部分不计入可见区域。
+  /// 按实际行位置上报已读，顶栏、置顶横幅与输入条覆盖部分不计入可见区域。
   int? _lastVisibleMessageId() {
     if (!_scrollController.hasClients || !_listController.isAttached) {
       return null;
@@ -1068,7 +1065,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
       final index = messages.length - item.index;
       if (index < 0 || index >= messages.length) continue;
       final bottom = height * (1 - item.itemLeadingEdge);
-      if (bottom <= visibleBottom + 1 && bottom >= 0) {
+      if (bottom <= visibleBottom + 1 && bottom > _messageTopInset) {
         final message = messages[index];
         if (!message.isStaged && (best == null || message.id > best)) {
           best = message.id;
@@ -1091,6 +1088,8 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     // 量不到(极端时序/行全在缓存外)退回贴底口径,不误报深处消息
     if (visibleId == null &&
         _scrollController.hasClients &&
+        _scrollController.position.viewportDimension >
+            _messageTopInset + _composerHeight.value &&
         _scrollController.position.extentBefore <= 100) {
       visibleId = state.messages.where((m) => !m.isStaged).lastOrNull?.id;
     }
@@ -1099,15 +1098,11 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final messagesAsync = ref.watch(chatMessagesProvider(_streamKey));
-    final channelsState = ref.watch(chatChannelsProvider).value;
-    final channel = channelsState == null
-        ? null
-        : [
-            ...channelsState.directMessageChannels,
-            ...channelsState.publicChannels,
-          ].where((c) => c.id == widget.channelId).firstOrNull;
+    final channels = ref.watch(chatChannelsProvider);
+    final listed = channels.value?.channelById(widget.channelId);
+    final channel = listed ?? messagesAsync.value?.channel ?? _initialChannel;
+    final syncing = channels.isLoading && listed == null;
 
     ref.listen(chatMessagesProvider(_streamKey), (prev, next) {
       final state = next.value;
@@ -1132,36 +1127,77 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
       unawaited(_settleOnMessage(anchor));
     }
 
+    // 换窗口和刷新期间不沿用旧列表的滚动状态。
+    const loading = Center(child: FluxSpinner());
+    final placeholder = messagesAsync.when<Widget?>(
+      skipLoadingOnRefresh: false,
+      data: (state) {
+        if (_jumping) return loading;
+        if (state.messages.isNotEmpty) return null;
+        return FluxEmptyState(
+          icon: AppEmptyIcon(AppIcons.chat),
+          title: context.l10n.chat_noMessages,
+        );
+      },
+      loading: () => loading,
+      error: (error, stack) => ErrorView(
+        error: error,
+        stackTrace: stack,
+        onRetry: () => ref.invalidate(chatMessagesProvider(_streamKey)),
+      ),
+    );
+    final scrolledUnder = placeholder == null
+        ? _scrolledUnder
+        : const AlwaysStoppedAnimation(false);
+    final currentUserId = placeholder == null
+        ? ref.watch(currentUserProvider).value?.id
+        : null;
+    Widget buildMessages(double topInset) {
+      _messageTopInset =
+          topInset + (_pins.isNotEmpty ? _pinnedBannerHeight : 0);
+      if (placeholder != null) {
+        return Padding(
+          padding: EdgeInsets.only(top: _messageTopInset),
+          child: placeholder,
+        );
+      }
+      return _buildMessageList(messagesAsync.requireValue, currentUserId);
+    }
+
     return PopScope(
       // 移动端表情面板开着时,返回键先收面板(编辑器同款),不退页
       canPop: PlatformUtils.isDesktop || !_composerPanelOpen,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _composerKey.currentState?.closePanel();
+        // 输入面板拦截返回时，路由不会自动消费菜单的本地历史。
+        if (didPop || FluxContextMenu.dismissForRoute(context)) return;
+        _composerKey.currentState?.closePanel();
       },
-      child: Scaffold(
+      child: FluxScaffold(
         // 键盘让位由 ChatBottomPanelContainer 的占位承担(编辑器同款),
         // Scaffold 再 resize 会双重抬升
         resizeToAvoidBottomInset: false,
         appBar: _selecting
-            ? AppBar(
-                leading: IconButton(
-                  icon: const Icon(Symbols.close_rounded),
+            ? FluxPageBar(
+                scrolledUnder: scrolledUnder,
+                leading: FluxIconButton(
+                  icon: AppIcon(AppIcons.close),
                   onPressed: _exitSelection,
                 ),
                 title: Text(
                   context.l10n.chat_selectedCount(_selectedIds.length),
                 ),
               )
-            : AppBar(
+            : FluxPageBar(
+                scrolledUnder: scrolledUnder,
                 automaticallyImplyLeading: !widget.embeddedMode,
                 leading: widget.embeddedMode && widget.onEmbeddedBack != null
-                    ? BackButton(onPressed: widget.onEmbeddedBack)
+                    ? AppBackButton(onPressed: widget.onEmbeddedBack)
                     : null,
                 titleSpacing: 0,
-                title: _buildTitle(channel),
+                title: _buildTitle(channel, syncing: syncing),
                 actions: [
-                  SwipeDismissiblePopupMenuButton<String>(
-                    icon: const Icon(Symbols.more_vert_rounded),
+                  FluxMenuButton<String>(
+                    icon: AppIcon(AppIcons.moreVert),
                     onSelected: (value) {
                       switch (value) {
                         case 'search':
@@ -1175,31 +1211,31 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                       }
                     },
                     itemBuilder: (menuContext) => [
-                      PopupMenuItem(
+                      FluxMenuItem(
                         value: 'search',
                         child: Row(
                           children: [
-                            const Icon(Symbols.search_rounded, size: 20),
+                            AppIcon(AppIcons.magnifier, size: 20),
                             const SizedBox(width: 12),
                             Text(menuContext.l10n.chat_searchInChannel),
                           ],
                         ),
                       ),
-                      PopupMenuItem(
+                      FluxMenuItem(
                         value: 'summarize',
                         child: Row(
                           children: [
-                            const Icon(Symbols.summarize_rounded, size: 20),
+                            AppIcon(AppIcons.article, size: 20),
                             const SizedBox(width: 12),
                             Text(menuContext.l10n.chat_summarize),
                           ],
                         ),
                       ),
-                      PopupMenuItem(
+                      FluxMenuItem(
                         value: 'refresh',
                         child: Row(
                           children: [
-                            const Icon(Symbols.refresh_rounded, size: 20),
+                            AppIcon(AppIcons.reload, size: 20),
                             const SizedBox(width: 12),
                             Text(menuContext.l10n.chat_refresh),
                           ],
@@ -1209,44 +1245,26 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                   ),
                 ],
               ),
-        body: Stack(
+        scrollBody: (topInset) => Stack(
           children: [
-            // 消息流铺满整页:内容能滚到输入条下方(TG 口径),不再被
-            // Expanded 切在条上沿。静止时的底部避让由列表自己的
-            // 避让位承担(见 _buildMessageList),值取 _composerHeight
+            // 消息流铺满视口，两端由列表占位，滚动时允许内容经过栏后。
             Positioned.fill(
               child: HeroClipInsetsScope(
                 insetsBuilder: () => EdgeInsets.only(
-                  top: _pins.isNotEmpty ? _pinnedBannerHeight : 0,
+                  top: _messageTopInset,
                   bottom: _composerHeight.value,
                 ),
                 child: NotificationListener<ScrollMetricsNotification>(
                   onNotification: (notification) {
-                    if (notification.depth == 0) {
-                      _updateAwayFromBottom(notification.metrics);
+                    if (notification.depth == 0 &&
+                        notification.metrics.axis == Axis.vertical) {
+                      _updateScrollEdges(notification.metrics);
                     }
                     return false;
                   },
                   child: NotificationListener<ScrollNotification>(
                     onNotification: _onScrollNotification,
-                    child: messagesAsync.when(
-                      // 回到最新/手动刷新需要明确的加载反馈，不沿用旧窗口。
-                      skipLoadingOnRefresh: false,
-                      // 跳转换窗口期间同样整屏转圈(与首屏加载一个观感)。
-                      // 由页面自己的 _jumping 驱动、不进 provider 状态:标志位
-                      // 放进 state 会被 MessageBus 广播的 copyWith 带着走,
-                      // 广播频繁的大频道里极易固化成永久 loading
-                      data: (state) => _jumping
-                          ? const Center(child: LoadingSpinner())
-                          : _buildMessageList(theme, state),
-                      loading: () => const Center(child: LoadingSpinner()),
-                      error: (error, stack) => ErrorView(
-                        error: error,
-                        stackTrace: stack,
-                        onRetry: () =>
-                            ref.invalidate(chatMessagesProvider(_streamKey)),
-                      ),
-                    ),
+                    child: buildMessages(topInset),
                   ),
                 ),
               ),
@@ -1256,7 +1274,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
             if (_pins.isNotEmpty ||
                 (!_jumping && messagesAsync.value?.loadingPast == true))
               Positioned(
-                top: 0,
+                top: topInset,
                 left: 0,
                 right: 0,
                 // 横幅浮在列表之上(列表铺满整页),跳转落点要扣掉它的
@@ -1267,7 +1285,11 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                   children: [
                     if (_pins.isNotEmpty)
                       HeightReporter(
-                        onHeight: (height) => _pinnedBannerHeight = height,
+                        onHeight: (height) {
+                          if (height != _pinnedBannerHeight) {
+                            setState(() => _pinnedBannerHeight = height);
+                          }
+                        },
                         child: _PinnedBanner(
                           pins: _pins,
                           cursor: _pinCursor % _pins.length,
@@ -1311,18 +1333,14 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                 bottom: composerHeight + 12,
                 child: child!,
               ),
-              child: AnimatedScale(
-                scale:
+              child: FabAppearance(
+                visible:
                     _awayFromBottom ||
-                        (messagesAsync.value?.canLoadMoreFuture ?? false)
-                    ? 1
-                    : 0,
-                duration: const Duration(milliseconds: 150),
-                child: FloatingActionButton.small(
+                    (messagesAsync.value?.canLoadMoreFuture ?? false),
+                child: FluxFloatingButton.small(
                   heroTag: 'chatJumpBottom_${widget.channelId}',
-                  elevation: 2,
                   onPressed: _jumpToLatest,
-                  child: const Icon(Symbols.keyboard_double_arrow_down_rounded),
+                  child: AppIcon(AppIcons.doubleDown),
                 ),
               ),
             ),
@@ -1370,8 +1388,8 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     );
   }
 
-  Widget _buildTitle(ChatChannel? channel) {
-    final theme = Theme.of(context);
+  Widget _buildTitle(ChatChannel? channel, {required bool syncing}) {
+    final theme = FluxTheme.of(context);
     // thread 面板:标题固定"消息串",副标题带频道名
     if (widget.threadId != null) {
       final channelTitle = channel?.title?.isNotEmpty == true
@@ -1381,14 +1399,8 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              context.l10n.chat_threadTitle,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            Text(context.l10n.chat_threadTitle),
             if (channelTitle.isNotEmpty)
               Text(
                 channelTitle,
@@ -1402,19 +1414,23 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         ),
       );
     }
-    if (channel == null) return const SizedBox.shrink();
+    if (channel == null) return Text(context.l10n.chat_title);
     final title = channel.title?.isNotEmpty == true
         ? channel.title!
         : channel.dmUsers.map((u) => u.username).join(', ');
-    return InkWell(
+    return FluxPressable(
       // 标题统一进会话详情页(成员管理/退出;1:1 里再跳资料)
       onTap: () => Navigator.push(
         context,
         InteractionPageRoute(
-          builder: (_) => ChatChannelInfoPage(channelId: widget.channelId),
+          builder: (_) => ChatChannelInfoPage(
+            channelId: widget.channelId,
+            initialChannel: channel,
+            streamKey: _streamKey,
+          ),
         ),
       ),
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(10),
       ),
       child: Padding(
@@ -1433,11 +1449,8 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
                   ),
-                  _buildSubtitle(theme, channel),
+                  _buildSubtitle(theme, channel, syncing: syncing),
                 ],
               ),
             ),
@@ -1449,7 +1462,11 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
 
   /// 顶栏副标题:有人输入时显示"xxx 正在输入…"(主色+动画点),
   /// 空闲回落成员数;1:1 DM 空闲无副标题
-  Widget _buildSubtitle(ThemeData theme, ChatChannel channel) {
+  Widget _buildSubtitle(
+    FluxThemeData theme,
+    ChatChannel channel, {
+    required bool syncing,
+  }) {
     final typingUsers = widget.threadId == null
         ? ref.watch(chatTypingProvider(widget.channelId))
         : const <TypingUser>[];
@@ -1460,6 +1477,14 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
             : context.l10n.chat_typingMany(typingUsers.length),
         style: theme.textTheme.labelSmall!.copyWith(
           color: theme.colorScheme.primary,
+        ),
+      );
+    }
+    if (syncing && channel.isPublicChannel) {
+      return Text(
+        context.l10n.chat_syncingChannel,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
         ),
       );
     }
@@ -1475,19 +1500,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     return const SizedBox.shrink();
   }
 
-  Widget _buildMessageList(ThemeData theme, ChatMessagesState state) {
-    if (state.messages.isEmpty) {
-      return Center(
-        child: Text(
-          context.l10n.chat_noMessages,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      );
-    }
-
-    final currentUserId = ref.watch(currentUserProvider).value?.id;
+  Widget _buildMessageList(ChatMessagesState state, int? currentUserId) {
     final messages = state.messages;
     _remapTargetMessage(messages);
 
@@ -1501,6 +1514,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
           !_jumpLock &&
           !_positioningMessage,
       messages: messages,
+      topInset: _messageTopInset,
       composerHeight: _composerHeight,
       itemBuilder: (context, i) {
         final message = messages[i];
@@ -1560,15 +1574,14 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                   clustered: clustered && !showDayDivider && !showUnreadDivider,
                   scrolling: _scrolling,
                   highlighted: _highlightedMessageId == message.id,
-                  onMenuRequested:
-                      (bubbleRect, bubbleBuilder, anchorPosition) =>
-                          _onMessageMenu(
-                            message,
-                            isSelf,
-                            bubbleRect: bubbleRect,
-                            bubbleBuilder: bubbleBuilder,
-                            anchorPosition: anchorPosition,
-                          ),
+                  onMenuRequested: (source, press, bubbleBuilder) =>
+                      _onMessageMenu(
+                        message,
+                        isSelf,
+                        source,
+                        press,
+                        bubbleBuilder,
+                      ),
                   onQuickReply: () => _startReply(message),
                   onQuickReact: (emoji) => _onQuickReact(message, emoji),
                   onReactionTap: (emoji) => _onQuickReact(message, emoji),
@@ -1593,7 +1606,9 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                     try {
                       await _notifier.toggleBookmark(message.id);
                     } catch (e) {
-                      ToastService.showError(e.toString());
+                      if (mounted) {
+                        showChatActionError(e, S.current.chat_bookmarkFailed);
+                      }
                     }
                   },
                   deletedRunCount: deletedRunCount,
@@ -1625,7 +1640,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     if (!_selecting) return bubble;
     final selectable = !message.isStaged && !message.isDeleted;
     final selected = _selectedIds.contains(message.id);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: selectable ? () => _toggleSelected(message.id) : null,
@@ -1634,8 +1649,8 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Icon(
-              selected ? Symbols.check_circle_rounded : Symbols.circle_rounded,
+            child: AppIcon(
+              selected ? AppIcons.checkCircle : AppIcons.radioButtonOff,
               fill: selected ? 1 : 0,
               size: 22,
               color: selected

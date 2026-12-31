@@ -1,14 +1,14 @@
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 节日图案：按 24×24 栅格设计的线稿，描边粗细与 Material Symbols 一致，
 /// 颜色取主题（描边强调色、浅色填充、点缀第三色），明暗主题下都协调。
 ///
 /// 每个图案有自己的一段循环动画：
 /// - [phase]：循环进度，取小数部分，0 与 1 首尾相接；
-/// - [intensity]：动效强度，0 为静止图案，1 为完整动画。加载时恒为 1，
-///   点一下播一遍时由调用方先升后降，首尾都能平滑回到静止。
+/// - [intensity]：动效强度，0 为静止图案，1 为完整动画。刷新时恒为 1。
 class FestivalMotif extends StatelessWidget {
   const FestivalMotif({
     super.key,
@@ -24,21 +24,9 @@ class FestivalMotif extends StatelessWidget {
   final double phase;
   final double intensity;
 
-  /// 有自绘图案的节日
-  static const ids = [
-    'spring',
-    'lantern',
-    'dragonboat',
-    'qixi',
-    'midautumn',
-    'chongyang',
-    'laba',
-    'winter',
-  ];
-
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return SizedBox.square(
       dimension: size,
       child: CustomPaint(

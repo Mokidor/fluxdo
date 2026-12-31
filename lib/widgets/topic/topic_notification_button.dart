@@ -1,5 +1,7 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/topic.dart';
@@ -21,7 +23,7 @@ class TopicNotificationButton extends StatelessWidget {
   final bool isLoading;
   final TopicNotificationButtonStyle style;
 
-  static IconData getIcon(TopicNotificationLevel level) =>
+  static AppIconSpec getIcon(TopicNotificationLevel level) =>
       notificationLevelIcon(level.value);
 
   @override
@@ -39,7 +41,7 @@ class TopicNotificationButton extends StatelessWidget {
 
   /// AI 摘要卡片内的胶囊样式订阅入口。
   Widget _buildChip(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isWatching =
         level == TopicNotificationLevel.watching ||
         level == TopicNotificationLevel.tracking;
@@ -51,11 +53,11 @@ class TopicNotificationButton extends StatelessWidget {
 
     final fgColor = theme.colorScheme.primary;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: onChanged != null ? () => _showSheet(context) : null,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ), // 统一圆角为 8
         child: AnimatedContainer(
@@ -71,7 +73,7 @@ class TopicNotificationButton extends StatelessWidget {
               side: BorderSide(
                 color: isWatching
                     ? theme.colorScheme.primary
-                    : Colors.transparent,
+                    : FluxSwatches.transparent,
                 width: 1,
               ),
             ),
@@ -79,7 +81,12 @@ class TopicNotificationButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(getIcon(level), size: 16, color: fgColor),
+              AppIcon(
+                getIcon(level),
+                size: 16,
+                color: fgColor,
+                fill: isWatching ? 1 : 0,
+              ),
               const SizedBox(width: 6),
               Text(
                 level.label,
@@ -145,7 +152,7 @@ class CategoryNotificationButton extends StatelessWidget {
   );
 }
 
-IconData getCategoryNotificationIcon(CategoryNotificationLevel level) =>
+AppIconSpec getCategoryNotificationIcon(CategoryNotificationLevel level) =>
     notificationLevelIcon(level.value);
 
 /// 分类详情页与侧栏共用的订阅选择入口。

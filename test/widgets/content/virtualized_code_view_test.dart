@@ -1,23 +1,26 @@
 import 'dart:typed_data';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/highlighter_service.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/widgets/content/code_block_card.dart';
 import 'package:fluxdo/widgets/content/virtualized_code_view.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/app_icon_finder.dart';
 
 Widget _wrapApp(Widget child, {ScrollController? outerController}) {
   LocaleSettings.setLocaleRawSync('zh');
   return TranslationProvider(
-    child: MaterialApp(
-      theme: ThemeData(
+    child: AppWindow(
+      theme: FluxThemeData.standard(
         extensions: [AppColors.material(Brightness.light)],
       ),
-      home: Scaffold(
+      home: FluxScaffold(
         body: SingleChildScrollView(
           controller: outerController,
           child: Padding(
@@ -262,7 +265,7 @@ void main() {
       expect(gutterBefore.lastPaintedLineCountForTesting, greaterThan(0));
 
       // 开启自动换行：行号栏不消失、数字正常绘制，且折行后内容总高度大于非换行高度
-      await tester.tap(find.byIcon(Symbols.wrap_text_rounded));
+      await tester.tap(findAppIcon(AppIcons.wrapText));
       await tester.pumpAndSettle();
       expect(find.byType(VirtualizedLineNumberGutter), findsOneWidget);
       final gutterWrapped = tester
@@ -281,7 +284,7 @@ void main() {
       expect(wrapBoxes.length, greaterThan(1));
 
       // 关闭自动换行：无需滚动，行号数字当帧立即恢复绘制且无 ScrollController 异常
-      await tester.tap(find.byIcon(Symbols.wrap_text_rounded));
+      await tester.tap(findAppIcon(AppIcons.wrapText));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final gutterRestored = tester

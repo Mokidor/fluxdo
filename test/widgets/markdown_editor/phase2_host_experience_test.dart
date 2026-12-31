@@ -1,15 +1,20 @@
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/models/user.dart';
+import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/emoji_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -17,6 +22,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/content/plugin_block_preview.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_object_toolbar.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/composer_context_toolbar_coordinator.dart';
@@ -27,8 +33,10 @@ import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_composer_edito
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
-    show CalloutKind, CodeBlockNode, ImageRun, LinkRun, MathBlockNode;
+    show CalloutKind, CodeBlockNode, ImageRun, LinkRun, MathBlockNode, PluginBlockNode;
 import 'package:fluxdo_render/semantic_editor.dart';
+
+import 'diagram_test_utils.dart';
 
 class _TestUser extends CurrentUserNotifier {
   @override
@@ -87,7 +95,8 @@ class _Phase2SemanticCodec extends SemanticComposerCodec {
         ),
       );
     }
-    if (trimmed.startsWith('<') && trimmed.endsWith('>')) {
+    if ((trimmed.startsWith('<') && trimmed.endsWith('>')) ||
+        PluginBlockNode.fromSource('test', trimmed) != null) {
       return ComposerImportResult.success(
         SemanticNode(
           'doc',
@@ -169,16 +178,15 @@ Future<void> _pumpHost(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.windows : TargetPlatform.android,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7)),
           ),
-          home: Scaffold(resizeToAvoidBottomInset: false, body: child),
+          home: FluxScaffold(resizeToAvoidBottomInset: false, body: child),
         ),
       ),
     ),
@@ -620,9 +628,9 @@ void main() {
         dismiss: () => dismissed = true,
         after: () {},
         // 故意置 null 作为禁用主操作按钮，验证 Roving 自动跳过
-        primary: const ComposerObjectAction('已禁用', Icons.block_rounded, null),
+        primary: ComposerObjectAction('已禁用', AppIcons.block, null),
         actions: [
-          ComposerObjectAction('复制链接', Icons.link_rounded, () {}),
+          ComposerObjectAction('复制链接', AppIcons.link, () {}),
         ],
       );
 
@@ -681,7 +689,9 @@ void main() {
       // 裸 Tab 送焦点进入首个可操作按钮（「退出选中」）
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
-      expect(isFocusedFinder(find.byTooltip('退出选中')), isTrue);
+      expect(isFocusedFinder(find.byWidgetPredicate(
+          (widget) => widget is FluxIconButton && widget.label == '退出选中',
+        )), isTrue);
 
       // 按 → 跳过文本标签和禁用主按钮，直接落到「在后面输入」
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -817,10 +827,11 @@ void main() {
         isTrue,
       );
       expect(editor.selection!.isCollapsed, isFalse);
-      final boldBtn = tester.widget<IconButton>(
+      final boldBtn = tester.widget<FluxIconButton>(
         find.byKey(const ValueKey('selection-format-bold')),
       );
-      expect(boldBtn.isSelected, isTrue);
+      expect(boldBtn.selected, isTrue);
+      expect((boldBtn.icon as AppIcon).fill, 1);
 
       // 点击「清除格式」：移除粗体
       await tester.tap(
@@ -833,6 +844,11 @@ void main() {
         blockCleared.content.marks.any((m) => m.kind == MarkKind.strong),
         isFalse,
       );
+
+      final clearedBoldBtn = tester.widget<FluxIconButton>(
+        find.byKey(const ValueKey('selection-format-bold')),
+      );
+      expect((clearedBoldBtn.icon as AppIcon).fill, 0);
 
       // 按 Esc 立即收起气泡条
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -956,7 +972,7 @@ void main() {
 
       // 绝不弹出 CalloutEditDialog
       expect(find.text('标注(Callout)'), findsNothing);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
 
       // 当前块已原地包装为 CalloutFrame(note)，光标落在首行 offset 0，可直接续打正文
       final calloutBlock = editor.blocks.first as TextBlock;
@@ -1034,6 +1050,104 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    testWidgets('点正文脚注编号打开就近编辑，点击旁边的文字不会误触', (tester) async {
+      final doc = footnoteFragment([
+        SemanticNode('paragraph', content: [SemanticNode('text', text: '说明')]),
+      ]);
+      final first = doc.content.first;
+      final source = doc.copy(
+        content: [
+          first.copy(
+            content: [
+              SemanticNode('text', text: '正文位置'),
+              ...first.content,
+              SemanticNode('text', text: '继续输入'),
+            ],
+          ),
+          doc.content.last,
+        ],
+      );
+      final controller = TextEditingController(text: 'init');
+      addTearDown(controller.dispose);
+      await _pumpHost(tester, RichComposerEditor(
+        controller: controller,
+        semanticCodec: _Phase2SemanticCodec(initialDoc: source),
+      ), desktop: true);
+      final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
+      final label = find.text('[1]').first;
+      final rect = tester.getRect(label);
+      await tester.tapAt(rect.centerRight + const Offset(10, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxdoEditor), findsOneWidget);
+      await tester.tapAt(rect.center);
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxdoEditor), findsNWidgets(2));
+      final noteEditor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor).last).state;
+      expect(noteEditor.exportMarkdown(), '说明');
+      noteEditor.insertText('补充');
+      await tester.pump();
+      await tester.tap(find.text(S.current.common_confirm));
+      await tester.pumpAndSettle();
+      expect(editor.exportMarkdown(), '正文位置^[说明补充]继续输入');
+      editor.undo();
+      expect(editor.exportMarkdown(), '正文位置^[说明]继续输入');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('群组时区只读，日历可直接打开预填表单并撤销修改', (tester) async {
+      const zones = '[timezones group="staff" size="auto"]\n[/timezones]';
+      const calendar = '[calendar defaultTimezone="Asia/Shanghai" hiddenDays="3"]\n[/calendar]';
+      final controller = TextEditingController(text: '$zones\n\n$calendar');
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      await _pumpHost(
+        tester,
+        RichComposerEditor(
+          controller: controller,
+          focusNode: focus,
+          semanticCodec: _Phase2SemanticCodec(
+            initialDoc: SemanticNode('doc', content: [
+              for (final raw in [zones, calendar])
+                SemanticNode('html_block', content: [SemanticNode('text', text: raw)]),
+            ]),
+          ),
+        ),
+        desktop: true,
+      );
+      final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
+      expect(find.byType(PluginBlockPreview), findsNWidgets(2));
+      expect(find.textContaining('@staff'), findsOneWidget);
+      expect(find.textContaining('[calendar'), findsNothing);
+      expect(find.byKey(kPreviewSourceTextFieldKey), findsNothing);
+      expect(find.byTooltip(S.current.editor_calendarEdit), findsOneWidget);
+      final group = editor.blocks.whereType<IslandBlock>().first;
+      focus.requestFocus();
+      editor.updateSelection(EditorSelection(
+        base: EditorPosition(blockId: group.id, offset: 0),
+        extent: EditorPosition(blockId: group.id, offset: 1),
+      ));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxAlertDialog), findsNothing);
+      await tester.tap(find.byTooltip(S.current.editor_calendarEdit));
+      await tester.pumpAndSettle();
+      final input = find.descendant(of: find.byType(FluxAlertDialog), matching: find.byType(FluxTextField)).first;
+      expect(tester.widget<FluxTextField>(input).controller!.text, 'Asia/Shanghai');
+      expect(find.text('编辑源码'), findsNothing);
+      await tester.enterText(input, 'Asia/Tokyo');
+      await tester.tap(find.text(S.current.common_confirm));
+      await tester.pumpAndSettle();
+      List<String?> sources() => editor.blocks.whereType<IslandBlock>()
+          .map((b) => (b.node as PluginBlockNode).source).toList();
+      expect(sources(), [zones, calendar.replaceFirst('Asia/Shanghai', 'Asia/Tokyo')]);
+      editor.undo();
+      await tester.pumpAndSettle();
+      expect(sources(), [zones, calendar]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('公式 / Mermaid / HTML 岛原地预览源码双态编辑并无损替换，不弹编辑源码对话框', (
       tester,
     ) async {
@@ -1068,7 +1182,18 @@ void main() {
           semanticCodec: _Phase2SemanticCodec(initialDoc: doc),
         ),
         desktop: true,
+        settle: false,
       );
+      final chart = mermaidWithLabel('A');
+      await waitForDiagram(tester, chart);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(chart);
+      await tester.tap(chart);
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(chart, findsOneWidget);
 
       final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
       expect(editor.blocks.whereType<IslandBlock>().length, 3);
@@ -1092,7 +1217,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       expect(find.byKey(kPreviewSourceTextFieldKey), findsOneWidget);
       expect(find.byKey(kPreviewSourceFrozenPreviewKey), findsOneWidget);
 
@@ -1119,6 +1244,8 @@ void main() {
         mermaidIsland,
         '```mermaid\ngraph LR\nX-->Y\n```',
       );
+      await waitForDiagram(tester, mermaidWithLabel('X'));
+      expect(mermaidWithLabel('A'), findsNothing);
       await tester.pumpAndSettle();
       expect(mermaidCommitted, isTrue);
       final updatedMermaid = editor.blocks
@@ -1191,7 +1318,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 日期对话框弹出，且原段落未被拆成两段
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(FluxAlertDialog), findsOneWidget);
       expect(editor.blocks.length, 1);
       expect((editor.blocks.first as TextBlock).content.text, '截止日期 ');
 
@@ -1405,7 +1532,7 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
-        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.byType(FluxAlertDialog), findsOneWidget);
         await tester.tap(find.text('取消'));
         await tester.pumpAndSettle();
 

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -161,9 +162,7 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
           ref.read(scrollToTopProvider.notifier).trigger();
           break;
         case NavAction.refresh:
-          ref.read(scrollToTopProvider.notifier).trigger();
-          ref.read(fabRefreshSignalProvider.notifier).trigger();
-          ref.resetNavScrollProgress(NavEntryIds.home);
+          refreshHomeTopics(ref);
           break;
       }
     });
@@ -220,10 +219,6 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
                 !_showEmbeddedSearch &&
                 (!selectedTopic.hasSelection ||
                     MasterDetailLayout.canShowBothPanesFor(context)),
-            onRefresh: () {
-              ref.read(scrollToTopProvider.notifier).trigger();
-              ref.read(fabRefreshSignalProvider.notifier).trigger();
-            },
             onCreateTopic: () => _createTopic(context, ref),
             onOpenDrafts: () => _openDrafts(context),
             onPrepareCreateTopic: _prepareCreateTopic,
@@ -495,13 +490,13 @@ class _PaneActiveIndicatorState extends ConsumerState<_PaneActiveIndicator>
       }
     });
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final label = widget.pane == ActivePane.master
         ? context.l10n.shortcuts_navigation
         : context.l10n.shortcuts_content;
     final icon = widget.pane == ActivePane.master
-        ? Symbols.list_rounded
-        : Symbols.article_rounded;
+        ? AppIcons.listView
+        : AppIcons.article;
 
     return Stack(
       children: [
@@ -527,7 +522,7 @@ class _PaneActiveIndicatorState extends ConsumerState<_PaneActiveIndicator>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
+                      AppIcon(
                         icon,
                         size: 18,
                         color: theme.colorScheme.onInverseSurface,

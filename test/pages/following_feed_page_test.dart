@@ -3,14 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
@@ -19,6 +20,7 @@ import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/models/following_feed.dart';
 import 'package:fluxdo/navigation/nav_action_bus.dart';
+import 'package:fluxdo/navigation/navigation_activity_scope.dart';
 import 'package:fluxdo/pages/following_feed_page.dart';
 import 'package:fluxdo/pages/follow_list_page.dart';
 import 'package:fluxdo/pages/user_profile_page.dart';
@@ -40,6 +42,7 @@ import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:fluxdo/widgets/user/activity_post_card.dart';
 import 'package:fluxdo/widgets/user/user_profile_skeleton.dart';
 
+import '../helpers/app_icon_finder.dart';
 import '../helpers/preview_fonts.dart';
 
 class _User extends CurrentUserNotifier {
@@ -48,8 +51,15 @@ class _User extends CurrentUserNotifier {
 }
 
 class _FollowService extends Fake implements DiscourseService {
+  _FollowService(this.users);
+
+  final List<FollowUser> users;
+
   @override
-  Future<List<FollowUser>> getFollowing(String username, {bool isSilent = false}) async => [];
+  Future<List<FollowUser>> getFollowing(
+    String username, {
+    bool isSilent = false,
+  }) async => users;
 
   @override
   Future<List<FollowUser>> getFollowers(String username) async => [];
@@ -87,8 +97,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('从追觅到关注动态'), findsOneWidget);
-    expect(find.byType(AppSheetScaffold), findsOneWidget);
-    expect(find.byIcon(Symbols.info_rounded), findsNothing);
+    expect(find.byType(FluxSheetScaffold), findsOneWidget);
+    expect(findAppIcon(AppIcons.about), findsNothing);
     expect(container.read(followingFeedMigrationProvider).showGuide, false);
 
     await tester.tap(find.text('查看旧名单'));
@@ -96,7 +106,7 @@ void main() {
     expect(find.text('旧追觅名单'), findsOneWidget);
     expect(find.text('bob'), findsOneWidget);
     expect(find.text('从追觅到关注动态'), findsNothing);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.text('暂无关注动态'), findsOneWidget);
 
@@ -105,7 +115,7 @@ void main() {
     expect(find.byType(FollowListPage), findsOneWidget);
     await tester.tap(find.text('旧追觅名单'));
     await tester.pumpAndSettle();
-    expect(find.byType(AppSheetScaffold), findsOneWidget);
+    expect(find.byType(FluxSheetScaffold), findsOneWidget);
     expect(find.text('bob'), findsOneWidget);
     await tester.tap(find.text('bob'));
     await tester.idle();
@@ -120,7 +130,7 @@ void main() {
 
     container.invalidate(followingFeedMigrationProvider);
     await tester.pumpAndSettle();
-    expect(find.byType(AppSheetScaffold), findsNothing);
+    expect(find.byType(FluxSheetScaffold), findsNothing);
     expect(find.text('暂无关注动态'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -146,17 +156,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(requests, 0);
       expect(container.read(followingFeedMigrationProvider).showGuide, true);
-      expect(find.byType(AppSheetScaffold), findsNothing);
+      expect(find.byType(FluxSheetScaffold), findsNothing);
       active.value = true;
       await tester.pumpAndSettle();
       expect(requests, 1);
-      expect(find.byType(AppSheetScaffold), findsOneWidget);
+      expect(find.byType(FluxSheetScaffold), findsOneWidget);
       expect(find.text('查看旧名单'), findsNothing);
       switch (close) {
         case '开始浏览':
           await tester.tap(find.text(close));
         case '关闭':
-          await tester.tap(find.byIcon(Symbols.close_rounded));
+          await tester.tap(findAppIcon(AppIcons.close));
         case '返回':
           await tester.binding.handlePopRoute();
         case '遮罩':
@@ -169,8 +179,8 @@ void main() {
       await tester.pump();
       active.value = true;
       await tester.pumpAndSettle();
-      expect(find.byType(AppSheetScaffold), findsNothing);
-      expect(find.byIcon(Symbols.info_rounded), findsNothing);
+      expect(find.byType(FluxSheetScaffold), findsNothing);
+      expect(findAppIcon(AppIcons.about), findsNothing);
       expect(
         container
             .read(sharedPreferencesProvider)
@@ -191,13 +201,13 @@ void main() {
   ]) {
     testWidgets('引导与长名单适配 $width/$height/$scale/$dark/$locale', (tester) async {
       final state = ThemeState(
-        mode: ThemeMode.system,
-        seedColor: Colors.blue,
+        mode: FluxThemeMode.system,
+        seedColor: FluxSwatches.blue,
         themeId: 'material',
       );
       final resolved = ThemeResolver.resolve(
         spec: state.themeSpec,
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         black: false,
         seed: state.seedColor,
         variant: state.schemeVariant,
@@ -241,7 +251,7 @@ void main() {
         },
       );
       await tester.pumpAndSettle();
-      final l10n = tester.element(find.byType(AppSheetScaffold)).l10n;
+      final l10n = tester.element(find.byType(FluxSheetScaffold)).l10n;
       expect(
         find.text(l10n.followingFeed_migrationContinue).hitTestable(),
         findsOneWidget,
@@ -279,7 +289,7 @@ void main() {
       await tester.tap(find.text(l10n.followingFeed_copyLegacyUsers));
       await tester.pumpAndSettle();
       expect(copied?.split('\n'), List.generate(40, (index) => 'member_$index'));
-      expect(find.byType(AppSheetScaffold), findsOneWidget);
+      expect(find.byType(FluxSheetScaffold), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       await capture('legacy');
@@ -287,7 +297,7 @@ void main() {
         find.text('member_39'),
         350,
         scrollable: find.descendant(
-          of: find.byType(AppSheetScaffold),
+          of: find.byType(FluxSheetScaffold),
           matching: find.byType(Scrollable),
         ),
       );
@@ -295,9 +305,9 @@ void main() {
       expect(find.text('member_39').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await capture('legacy_end');
-      await tester.tap(find.byIcon(Symbols.close_rounded));
+      await tester.tap(findAppIcon(AppIcons.close));
       await tester.pumpAndSettle();
-      expect(find.byType(AppSheetScaffold), findsNothing);
+      expect(find.byType(FluxSheetScaffold), findsNothing);
       await capture('feed');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -314,8 +324,8 @@ void main() {
     testWidgets('新用户和已确认用户直接进入动态 $preferences', (tester) async {
       await _pumpFeed(tester, preferences: preferences);
       await tester.pumpAndSettle();
-      expect(find.byType(AppSheetScaffold), findsNothing);
-      expect(find.byIcon(Symbols.info_rounded), findsNothing);
+      expect(find.byType(FluxSheetScaffold), findsNothing);
+      expect(findAppIcon(AppIcons.about), findsNothing);
       expect(find.text('暂无关注动态'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -338,6 +348,58 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  for (final (legacy, contrast) in [
+    (false, false),
+    (false, true),
+    (true, false),
+  ]) {
+    testWidgets('关注列表与刷新只避让一次顶栏，旧名单=$legacy 高对比=$contrast', (tester) async {
+      await _pumpFeed(
+        tester,
+        users: [
+          for (var i = 0; i < 24; i++) FollowUser(id: i, username: 'user$i'),
+        ],
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              padding: const EdgeInsets.only(top: 26),
+              highContrast: contrast,
+            ),
+            child: FollowListPage(
+              username: legacy ? 'alice' : 'bob',
+              isFollowing: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final barBottom = tester.getBottomLeft(find.byType(FluxPageBar)).dy;
+      final list = find.byType(ListView);
+      final top = tester.getTopLeft(list).dy;
+      final row = find.byType(FluxCard).first;
+      final offset = tester
+          .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
+          .edgeOffset;
+      if (legacy) {
+        expect(top, greaterThan(barBottom));
+        expect(find.text('旧追觅名单').hitTestable(), findsOneWidget);
+        expect(offset, 0);
+      } else {
+        expect(top, contrast ? barBottom : 0);
+        expect(top + offset, barBottom);
+      }
+      expect(tester.getTopLeft(row).dy, top + offset + 16);
+      await tester.drag(list, const Offset(0, -150));
+      await tester.pumpAndSettle();
+      if (legacy) {
+        expect(find.text('旧追觅名单').hitTestable(), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('真实 extras 分页响应：滚到底部自动请求并追加第二页', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -382,10 +444,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const FollowingFeedPage(),
           ),
@@ -406,11 +467,10 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final expressive in [true, false]) {
-    for (final hasPosts in [true, false]) {
-      testWidgets('首屏骨架屏、刷新单指示器并保留内容 M3E=$expressive 有动态=$hasPosts', (
-        tester,
-      ) async {
+  for (final hasPosts in [true, false]) {
+    testWidgets(
+      '首屏骨架屏、刷新单指示器并保留内容 有动态=$hasPosts',
+      (tester) async {
         var pending = Completer<FollowingFeedResponse>();
         var requests = 0;
         final response = FollowingFeedResponse(
@@ -430,7 +490,6 @@ void main() {
         );
         final container = await _pumpFeed(
           tester,
-          expressive: expressive,
           load: (_) {
             requests++;
             return pending.future;
@@ -455,14 +514,11 @@ void main() {
         void expectSingleRefresh({bool retrying = false}) {
           expect(container.read(followingFeedProvider('alice')).loading, true);
           expect(find.byType(UserActionListSkeleton), findsNothing);
-          expect(
-            find.byType(LoadingSpinner),
-            expressive ? findsOneWidget : findsNothing,
-          );
-          expect(
-            find.byType(RefreshProgressIndicator),
-            expressive ? findsNothing : findsOneWidget,
-          );
+          expect(find.byType(FluxSpinner), findsOneWidget);
+          final refresh = find.byType(AppRefreshProgress);
+          expect(refresh, findsOneWidget);
+          expect(tester.widget<AppRefreshProgress>(refresh).refreshing, isTrue);
+          expect(find.descendant(of: refresh, matching: find.byType(FluxSpinner)), findsOneWidget);
           if (!hasPosts) {
             expect(
               find.text('暂无关注动态'),
@@ -529,8 +585,8 @@ void main() {
           expect(requests, i + 2);
           pending.complete(response);
           await tester.pumpAndSettle();
-          expect(find.byType(LoadingSpinner), findsNothing);
-          expect(find.byType(RefreshProgressIndicator), findsNothing);
+          expect(find.byType(FluxSpinner), findsNothing);
+          expect(find.byType(AppRefreshProgress), findsNothing);
           if (hasPosts) {
             expect(scroll!.offset, action.resetsToTop ? 0.0 : offset);
           }
@@ -555,8 +611,8 @@ void main() {
         expect(find.byType(ErrorView), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
-      });
-    }
+      },
+    );
   }
 
   testWidgets('卡片展示动作图标、回复正文优先、分类、屏蔽过滤、滚动进度与底部留白', (
@@ -621,7 +677,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 不再显示多余的独立「加载更多」按钮
-    expect(find.byType(TextButton), findsNothing);
+    expect(findFluxButton(FluxButtonVariant.plain), findsNothing);
     // 列表底部避让悬浮底栏高度
     final listView = tester.widget<ListView>(find.byType(ListView).first);
     expect((listView.padding as EdgeInsets).bottom, greaterThanOrEqualTo(92));
@@ -631,9 +687,9 @@ void main() {
     final cards = tester
         .widgetList<ActivityPostCard>(find.byType(ActivityPostCard))
         .toList();
-    expect(cards[0].actionIcon, Symbols.article_rounded);
+    expect(cards[0].actionIcon, AppIcons.article);
     expect(cards[0].bodyFirst, false);
-    expect(cards[1].actionIcon, Symbols.reply_rounded);
+    expect(cards[1].actionIcon, AppIcons.reply);
     expect(cards[1].bodyFirst, true);
 
     // 滚动上报进度到 navScrollProgressProvider
@@ -686,8 +742,8 @@ void main() {
       false,
     );
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: ActivityPostCard(
             position: (index: 0, count: 1),
             highlighted: true,
@@ -704,13 +760,54 @@ void main() {
     expect(frame.highlighted, true);
   });
 
+  testWidgets('同一动态页在栏目起始对齐，进入新路由后按普通页居中', (tester) async {
+    late ModalRoute<dynamic> tabRoute;
+    await _pumpFeed(
+      tester,
+      home: Builder(
+        builder: (context) {
+          tabRoute = ModalRoute.of(context)!;
+          return NavigationActivityScope(
+            active: true,
+            tabRoute: tabRoute,
+            child: const FollowingFeedPage(),
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bar = find.byType(FluxPageBar);
+    final title = find.descendant(
+      of: bar,
+      matching: find.text(S.current.followingFeed_title),
+    );
+    expect(
+      tester.getTopLeft(title).dx,
+      tester.getTopLeft(bar).dx + FluxSpacing.medium,
+    );
+
+    // 模拟栏目的内嵌路由，继承了相同的栏目身份，但已经不在根页。
+    navigatorKey.currentState!.push(
+      InteractionPageRoute(
+        builder: (_) => NavigationActivityScope(
+          active: true,
+          tabRoute: tabRoute,
+          child: const FollowingFeedPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(title).dx, closeTo(tester.getCenter(bar).dx, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('未登录时使用统一空态组件展示', (tester) async {
     await _pumpFeed(
       tester,
       loggedIn: false,
     );
     await tester.pumpAndSettle();
-    expect(find.byType(AppEmptyState), findsOneWidget);
+    expect(find.byType(FluxEmptyState), findsOneWidget);
     expect(find.text('登录后查看关注动态'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -725,7 +822,7 @@ class _NullUser extends CurrentUserNotifier {
 Future<ProviderContainer> _pumpFeed(
   WidgetTester tester, {
   FollowingFeedLoader? load,
-  bool expressive = true,
+  List<FollowUser> users = const [],
   bool loggedIn = true,
   double bottomPadding = 0,
   Map<int, Category> categories = const {},
@@ -737,7 +834,7 @@ Future<ProviderContainer> _pumpFeed(
   NavigatorObserver? observer,
   Size size = const Size(390, 844),
   double scale = 1,
-  ThemeData? theme,
+  FluxThemeData? theme,
   Locale locale = const Locale('zh'),
 }) async {
   tester.view.physicalSize = size;
@@ -758,7 +855,7 @@ Future<ProviderContainer> _pumpFeed(
       currentUserProvider.overrideWith(
         loggedIn ? _User.new : _NullUser.new,
       ),
-      discourseServiceProvider.overrideWithValue(_FollowService()),
+      discourseServiceProvider.overrideWithValue(_FollowService(users)),
       categoryMapProvider.overrideWithValue(AsyncValue.data(categories)),
       followingFeedProvider('alice').overrideWith(
         (ref) =>
@@ -771,10 +868,9 @@ Future<ProviderContainer> _pumpFeed(
     UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          theme:
-              theme ?? ThemeData(extensions: [M3eFlags(enabled: expressive)]),
+          theme: theme,
           locale: locale,
           debugShowCheckedModeBanner: false,
           builder: (context, child) {
@@ -790,7 +886,6 @@ Future<ProviderContainer> _pumpFeed(
               ),
             );
           },
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           navigatorObservers: [?observer],
           home: home,

@@ -1,5 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
@@ -50,30 +50,30 @@ class TopicFilterControls {
       isTopLevelMode ||
       isNestedMode;
 
-  (IconData, String) active(BuildContext context) {
+  (AppIconSpec, String) active(BuildContext context) {
     final l10n = context.l10n;
     if (isSummaryMode) {
-      return (Symbols.local_fire_department_rounded, l10n.topicDetail_hotOnly);
+      return (AppIcons.hot, l10n.topicDetail_hotOnly);
     }
     if (isActivityMode) {
-      return (Symbols.history_rounded, l10n.topicDetail_sortByActivity);
+      return (AppIcons.history, l10n.topicDetail_sortByActivity);
     }
     if (isAuthorOnlyMode) {
       if (isOtherUserFilter &&
           usernameFilter != null &&
           usernameFilter!.isNotEmpty) {
         return (
-          Symbols.person_search_rounded,
+          AppIcons.searchUser,
           l10n.topicDetail_userOnly(usernameFilter!),
         );
       }
-      return (Symbols.person_rounded, l10n.topicDetail_authorOnly);
+      return (AppIcons.profile, l10n.topicDetail_authorOnly);
     }
     if (isTopLevelMode) {
-      return (Symbols.account_tree_rounded, l10n.topicDetail_topLevelOnly);
+      return (AppIcons.topLevelOnly, l10n.topicDetail_topLevelOnly);
     }
-    if (isNestedMode) return (Symbols.forum_rounded, l10n.nested_title);
-    return (Symbols.filter_list_rounded, l10n.topicDetail_filter);
+    if (isNestedMode) return (AppIcons.nestedView, l10n.nested_title);
+    return (AppIcons.filter, l10n.topicDetail_filter);
   }
 }
 
@@ -97,60 +97,62 @@ class TopicFilterButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final c = controls;
     if (onOpenPanel != null && !showLabel) {
       final (icon, label) = c.active(context);
-      return IconButton(
+      return FluxIconButton(
         onPressed: onOpenPanel,
-        tooltip: c.hasActiveFilter
+        label: c.hasActiveFilter
             ? label
             : context.l10n.topicDetail_moreOptions,
-        icon: Icon(
+        icon: AppIcon(
           icon,
+          fill: c.hasActiveFilter ? 1 : 0,
           color: c.hasActiveFilter ? context.emphasis.accent : null,
         ),
         style: c.hasActiveFilter
-            ? IconButton.styleFrom(
+            ? FluxButtonStyle.fixed(
                 backgroundColor: theme.colorScheme.primaryContainer,
               )
             : null,
-        visualDensity: VisualDensity.compact,
+        density: FluxDensity.compact,
       );
     }
     if (c.hasActiveFilter) {
       final (icon, label) = c.active(context);
       final onPressed = c.isLoading ? null : c.onCancelFilter;
       if (showLabel) {
-        return FilledButton.tonalIcon(
+        return FluxButton(
+          variant: FluxButtonVariant.tonal,
           onPressed: onPressed,
-          icon: Icon(icon, size: 18),
-          label: Row(
+          icon: AppIcon(icon, size: 18, fill: 1),
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
               const SizedBox(width: 6),
-              const Icon(Symbols.close_rounded, size: 16),
+              AppIcon(AppIcons.close, size: 16),
             ],
           ),
         );
       }
-      return IconButton(
+      return FluxIconButton(
         onPressed: onPressed,
-        tooltip: label,
-        icon: Icon(icon, color: context.emphasis.accent),
-        style: IconButton.styleFrom(
+        label: label,
+        icon: AppIcon(icon, fill: 1, color: context.emphasis.accent),
+        style: FluxButtonStyle.fixed(
           backgroundColor: theme.colorScheme.primaryContainer,
         ),
-        visualDensity: VisualDensity.compact,
+        density: FluxDensity.compact,
       );
     }
 
-    return SwipeDismissiblePopupMenuButton<String>(
+    return FluxMenuButton<String>(
       openOnPress: openOnPress,
       enabled: !c.isLoading,
-      style: IconButton.styleFrom(visualDensity: VisualDensity.compact),
-      icon: showLabel ? null : const Icon(Symbols.filter_list_rounded),
+      style: FluxButtonStyle.fixed(density: FluxDensity.compact),
+      icon: showLabel ? null : AppIcon(AppIcons.filter),
       iconColor: theme.colorScheme.onSurfaceVariant,
       tooltip: context.l10n.topicDetail_filter,
       onSelected: (value) {
@@ -172,33 +174,33 @@ class TopicFilterButton extends StatelessWidget {
           _menuItem(
             theme,
             'activity',
-            Symbols.history_rounded,
+            AppIcons.history,
             context.l10n.topicDetail_sortByActivity,
           ),
         if (c.hasSummary)
           _menuItem(
             theme,
             'hot',
-            Symbols.local_fire_department_rounded,
+            AppIcons.hot,
             context.l10n.topicDetail_hotOnly,
           ),
         _menuItem(
           theme,
           'author',
-          Symbols.person_rounded,
+          AppIcons.profile,
           context.l10n.topicDetail_authorOnly,
         ),
         _menuItem(
           theme,
           'top_level',
-          Symbols.account_tree_rounded,
+          AppIcons.topLevelOnly,
           context.l10n.topicDetail_topLevelOnly,
         ),
-        const PopupMenuDivider(),
+        const FluxMenuDivider(),
         _menuItem(
           theme,
           'nested',
-          Symbols.forum_rounded,
+          AppIcons.nestedView,
           context.l10n.nested_title,
         ),
       ],
@@ -208,8 +210,8 @@ class TopicFilterButton extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Symbols.filter_list_rounded,
+                  AppIcon(
+                    AppIcons.filter,
                     size: 18,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -227,18 +229,18 @@ class TopicFilterButton extends StatelessWidget {
     );
   }
 
-  PopupMenuItem<String> _menuItem(
-    ThemeData theme,
+  FluxMenuItem<String> _menuItem(
+    FluxThemeData theme,
     String value,
-    IconData icon,
+    AppIconSpec icon,
     String label,
   ) {
-    return PopupMenuItem(
+    return FluxMenuItem(
       value: value,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 20, color: theme.colorScheme.onSurface),
+          AppIcon(icon, size: 20, color: theme.colorScheme.onSurface),
           const SizedBox(width: 12),
           Text(label),
         ],

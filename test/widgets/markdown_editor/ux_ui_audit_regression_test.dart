@@ -1,10 +1,15 @@
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/app_theme.dart' show AppThemeBridge;
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -25,6 +30,7 @@ import 'package:fluxdo/widgets/markdown_editor/composer_block_hover.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_block_picker.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_desktop_layout.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_object_toolbar.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_shortcuts.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_table_panel.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tool_style.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
@@ -291,19 +297,18 @@ Future<void> _pumpAuditHost(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
+          builder: (context, child) => AppThemeBridge(child: child!),
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.windows : TargetPlatform.android,
-            brightness: dark ? Brightness.dark : Brightness.light,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7), brightness: dark ? Brightness.dark : Brightness.light),
           ),
-          home: Scaffold(
+          home: FluxScaffold(
             resizeToAvoidBottomInset: false,
-            appBar: AppBar(title: const Text('回归验证')),
+            appBar: FluxPageBar(title: const Text('回归验证')),
             body: child,
           ),
         ),
@@ -461,14 +466,18 @@ void main() {
       await tester.pump();
 
       // 点桌面工具栏「粗体」按钮应被禁用拦截，不得修改背后正文 pendingMarks。
-      final boldBtn = find.byTooltip('粗体 (Ctrl+B)');
+      final boldBtn = find.byTooltip(
+        '${S.current.toolPanel_bold}${composerShortcutHint('bold')}',
+      );
       expect(boldBtn, findsOneWidget);
       await tester.tap(boldBtn, warnIfMissed: false);
       await tester.pump();
       expect(editor.pendingMarks, isNull);
 
       // 点桌面工具栏「撤销」按钮：应先撤销格内修改回到 'H1'，绝不删掉背后正文「追加」。
-      final undoBtn = find.byTooltip('${S.current.toolbar_undo} (Ctrl+Z)');
+      final undoBtn = find.byTooltip(
+        '${S.current.toolbar_undo}${composerShortcutHint('undo')}',
+      );
       expect(undoBtn, findsOneWidget);
       await tester.tap(undoBtn);
       await tester.pump();
@@ -509,7 +518,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
 
-      final rowAfterBtn = tester.widget<TextButton>(
+      final rowAfterBtn = tester.widget<FluxButton>(
         find.byKey(const ValueKey('table-action-rowAfter')),
       );
       expect(rowAfterBtn.onPressed, isNotNull);
@@ -692,7 +701,7 @@ void main() {
       await tester.pump();
       final sourceField = find.descendant(
         of: find.byType(EditorPreviewSourceBlock),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
       expect(sourceField, findsOneWidget);
       await tester.enterText(sourceField, '   ');
@@ -709,7 +718,7 @@ void main() {
       await tester.pump();
       final langField = find.descendant(
         of: find.byType(EditorCodeBlock),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       ).first;
       await tester.enterText(langField, 'mermaid');
       await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -846,12 +855,11 @@ void main() {
 
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
             navigatorKey: navigatorKey,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Builder(
                 builder: (ctx) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -881,7 +889,7 @@ void main() {
       editor.insertText('ile:');
       editor.sealHistory();
       coordinator.updateOnDocChanged(
-        tester.element(find.byType(Scaffold)),
+        tester.element(find.byType(FluxScaffold)),
         editor,
       );
       expect(
@@ -991,7 +999,7 @@ void main() {
       // 右侧操作区全为 TextButton.icon（查看 / 续写 / 更多），无孤立裸 IconButton。
       final objectBar = find.byKey(const ValueKey('composer-object-toolbar'));
       expect(
-        find.descendant(of: objectBar, matching: find.byType(IconButton)),
+        find.descendant(of: objectBar, matching: find.byType(FluxIconButton)),
         findsNothing,
       );
       expect(find.text('续写'), findsOneWidget);
@@ -1129,13 +1137,13 @@ void main() {
       );
       expect(fading.scrollDirection, Axis.vertical);
       expect(fading.fadeRight, isTrue);
-      final scrollbarTheme = tester.widget<ScrollbarTheme>(
+      final scrollbar = tester.widget<FluxScrollbar>(
         find.descendant(
           of: find.byType(ComposerBlockPicker),
-          matching: find.byType(ScrollbarTheme),
+          matching: find.byType(FluxScrollbar),
         ),
       );
-      final thumbColor = scrollbarTheme.data.thumbColor?.resolve(const {});
+      final thumbColor = scrollbar.thumbColor;
       expect(thumbColor, isNotNull);
       expect(thumbColor!.a, greaterThanOrEqualTo(0.55));
 
@@ -1181,13 +1189,13 @@ void main() {
 
       // 验证暗色下 ComposerToolbarDivider 对比度 >= 0.65。
       await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(brightness: Brightness.dark),
-          home: const Scaffold(body: Center(child: ComposerToolbarDivider())),
+        AppWindow(
+          theme: FluxThemeData.standard(brightness: Brightness.dark),
+          home: const FluxScaffold(body: Center(child: ComposerToolbarDivider())),
         ),
       );
-      final vDivider = tester.widget<VerticalDivider>(
-        find.byType(VerticalDivider),
+      final vDivider = tester.widget<FluxDivider>(
+        find.byType(FluxDivider),
       );
       expect(vDivider.color!.a, closeTo(0.7, 0.02));
 
@@ -1274,11 +1282,10 @@ void main() {
     ) async {
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1302,7 +1309,7 @@ void main() {
         tester,
         Builder(
           builder: (ctx) => Center(
-            child: ElevatedButton(
+            child: FluxButton(
               onPressed: () {
                 showComposerObjectMenu(
                   ctx,
@@ -1312,10 +1319,10 @@ void main() {
                     dismiss: () {},
                     after: () {},
                     actions: [
-                      ComposerObjectAction('复制', Icons.copy, () {}),
+                      ComposerObjectAction('复制', AppIcons.copy, () {}),
                       ComposerObjectAction(
                         '删除段落',
-                        Icons.delete_outline,
+                        AppIcons.trash,
                         () {},
                         destructive: true,
                       ),
@@ -1371,7 +1378,7 @@ void main() {
         find.byKey(const ValueKey('composer-context-row')),
       );
       expect(ctxRow.height, 32.0);
-      final divider = tester.widget<Divider>(find.byType(Divider));
+      final divider = tester.widget<FluxDivider>(find.byType(FluxDivider));
       expect(divider.color!.a, closeTo(0.54, 0.02));
     });
   });

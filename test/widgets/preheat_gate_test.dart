@@ -1,8 +1,10 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart'
     show PlatformViewLayer, PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -17,7 +19,6 @@ import 'package:fluxdo/widgets/preheat_gate.dart';
 import 'package:fluxdo/widgets/common/cf_startup_verification.dart';
 import 'package:fluxdo/widgets/common/cf_verification_dialog.dart';
 import 'package:fluxdo/widgets/preheat_logo.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -54,7 +55,7 @@ class _CountPaint extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     onPaint();
-    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.blue);
+    canvas.drawRect(Offset.zero & size, Paint()..color = FluxSwatches.blue);
   }
 
   @override
@@ -92,11 +93,11 @@ void main() {
 
   Future<CfTestPlatform> installWebView() async {
     final platform = CfTestPlatform();
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     await platform.initialize();
     addTearDown(() async {
       await platform.reset();
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     return platform;
   }
@@ -114,7 +115,7 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: home ?? const PreheatGate(child: _HomeProbe()),
           ),
@@ -128,7 +129,7 @@ void main() {
   testWidgets('加载背景遮住网页时依然绘制原生视图，人工操作使用同一图层', (tester) async {
     final controller = _SurfaceController();
     final host = CfStartupVerificationHost()
-      ..loadingBackground = Colors.white
+      ..loadingBackground = FluxSwatches.white
       ..layoutViewport(const Size(300, 360), coveredTop: 140);
     addTearDown(host.dispose);
     await tester.pumpWidget(
@@ -188,12 +189,12 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
-    final browser = find.byType(InAppWebView, skipOffstage: false);
-    final original = tester.state(browser);
+    final browser = find.byType(WebView, skipOffstage: false);
+    final original = tester.element(browser);
     final waitingBounds = tester.getRect(browser);
     final controller = platform.controller;
     final page = platform.webView!.params;
-    page.onWebViewCreated!(controller.wrapped);
+    page.onWebViewCreated!(controller);
     controller.documentHtml = '<html><body id="challenge-stage"></body></html>';
     expect(browser.hitTestable(), findsNothing);
     expect(find.byType(PreheatLogo), findsOneWidget);
@@ -227,13 +228,13 @@ void main() {
     expect(browser.hitTestable(), findsNothing);
     expect(skip.hitTestable(), findsOneWidget);
     expect(find.byType(PreheatLogo), findsOneWidget);
-    expect(tester.state(browser), same(original));
+    expect(tester.element(browser), same(original));
 
     await controller.widgetEvent('interactiveBegin');
     await tester.pump();
     expect(tester.getRect(browser.hitTestable()), area);
     await controller.widgetEvent('interactiveEnd');
-    page.onLoadStart!(controller.wrapped, WebUri(controller.documentUrl));
+    page.onLoadStart!(controller, Uri.parse(controller.documentUrl));
     await tester.pump();
     final checking = find.text(gate.l10n.cf_panelCheckingResult);
     final logo = find.byType(PreheatLogo);
@@ -244,12 +245,12 @@ void main() {
       greaterThan(tester.getBottomLeft(logo).dy),
     );
     expect(tester.getRect(skip), skipPosition);
-    expect(tester.state(browser), same(original));
+    expect(tester.element(browser), same(original));
 
     page.onReceivedHttpError!(
-      controller.wrapped,
+      controller,
       WebResourceRequest(
-        url: WebUri(controller.documentUrl),
+        url: Uri.parse(controller.documentUrl),
         isForMainFrame: true,
       ),
       WebResourceResponse(
@@ -275,14 +276,14 @@ void main() {
     await tester.pump();
     await tester.pump();
     final controller = platform.controller;
-    platform.webView!.params.onWebViewCreated!(controller.wrapped);
+    platform.webView!.params.onWebViewCreated!(controller);
     await controller.widgetEvent('interactiveBegin');
     await tester.pump();
     expect(find.text(gate.l10n.common_skip).hitTestable(), findsOneWidget);
     await tester.tap(find.text(gate.l10n.common_skip));
     await tester.pump();
     expect((await result)?.stage, CfVerificationStage.cancelled);
-    expect(find.byType(InAppWebView).hitTestable(), findsNothing);
+    expect(find.byType(WebView).hitTestable(), findsNothing);
     cf.resetCooldown();
     await tester.pump(const Duration(seconds: 2));
   });
@@ -298,14 +299,14 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
-    final browser = find.byType(InAppWebView, skipOffstage: false);
-    final original = tester.state(browser);
+    final browser = find.byType(WebView, skipOffstage: false);
+    final original = tester.element(browser);
     final controller = platform.controller;
     final page = platform.webView!.params;
-    final url = WebUri('https://linux.do/challenge');
-    page.onWebViewCreated!(controller.wrapped);
+    final url = Uri.parse('https://linux.do/challenge');
+    page.onWebViewCreated!(controller);
     controller.documentHtml = '<html><body id="challenge-stage"></body></html>';
-    page.onPageCommitVisible!(controller.wrapped, url);
+    page.onPageCommitVisible!(controller, url);
     for (var seconds = 0; seconds < 3; seconds++) {
       await tester.pump(const Duration(seconds: 1));
     }
@@ -327,12 +328,12 @@ void main() {
     );
     expect(find.text('FluxDO'), findsOneWidget);
     expect(find.byType(CfVerificationDialog), findsNothing);
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(tester.state(browser), same(original));
+    expect(find.byType(FluxAlertDialog), findsNothing);
+    expect(tester.element(browser), same(original));
     await tester.tapAt(full.topLeft + const Offset(20, 32));
     expect(controller.pointers, [const Offset(20, 32)]);
     page.onReceivedHttpError!(
-      controller.wrapped,
+      controller,
       WebResourceRequest(url: url, isForMainFrame: true),
       WebResourceResponse(
         statusCode: 404,
@@ -360,12 +361,12 @@ void main() {
         valueListenable: launching,
         builder: (_, value, _) => value
             ? const PreheatGate(child: _HomeProbe())
-            : const Scaffold(body: SizedBox.shrink()),
+            : const FluxScaffold(body: SizedBox.shrink()),
       ),
     );
     final cf = CfChallengeService();
     final result = cf.verifyPage(
-      context: tester.element(find.byType(Scaffold)),
+      context: tester.element(find.byType(FluxScaffold)),
       userInitiated: true,
     );
     await tester.pump();
@@ -373,9 +374,7 @@ void main() {
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
     expect(find.byType(CfVerificationDialog), findsOneWidget);
     expect(navigator.canPop(), isTrue);
-    final original = tester.state(
-      find.byType(InAppWebView, skipOffstage: false),
-    );
+    final original = tester.element(find.byType(WebView, skipOffstage: false));
 
     launching.value = true;
     await tester.pump();
@@ -384,7 +383,7 @@ void main() {
     expect(find.byType(CfVerificationDialog), findsNothing);
     expect(navigator.canPop(), isFalse);
     expect(
-      tester.state(find.byType(InAppWebView, skipOffstage: false)),
+      tester.element(find.byType(WebView, skipOffstage: false)),
       same(original),
     );
     await tester.pump(const Duration(seconds: 11));
@@ -411,7 +410,7 @@ void main() {
         valueListenable: launching,
         builder: (_, value, _) => value
             ? const PreheatGate(child: _HomeProbe())
-            : const Scaffold(body: SizedBox.shrink()),
+            : const FluxScaffold(body: SizedBox.shrink()),
       ),
     );
     final cf = CfChallengeService();
@@ -422,20 +421,20 @@ void main() {
     await tester.pump();
     await tester.pump();
     final controller = platform.controller;
-    platform.webView!.params.onWebViewCreated!(controller.wrapped);
+    platform.webView!.params.onWebViewCreated!(controller);
     await controller.widgetEvent('interactiveBegin');
     await tester.pump();
-    final browser = find.byType(InAppWebView).hitTestable();
-    final original = tester.state(browser);
+    final browser = find.byType(WebView).hitTestable();
+    final original = tester.element(browser);
     launching.value = false;
     await tester.pump();
     await tester.pump();
     expect(find.byType(CfVerificationDialog), findsOneWidget);
-    expect(tester.state(browser), same(original));
+    expect(tester.element(browser), same(original));
     platform.webView!.params.onReceivedHttpError!(
-      controller.wrapped,
+      controller,
       WebResourceRequest(
-        url: WebUri(controller.documentUrl),
+        url: Uri.parse(controller.documentUrl),
         isForMainFrame: true,
       ),
       WebResourceResponse(

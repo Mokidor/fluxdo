@@ -3,7 +3,8 @@ import 'dart:math' as math;
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/browser_navigation.dart';
@@ -77,7 +78,7 @@ class BrowserDesktopToolbar extends StatelessWidget
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     String label(BrowserTabSession page) {
       final current = page == active;
       if (current ? startPage : page.isStartPage) return l10n.webview_startPage;
@@ -88,12 +89,12 @@ class BrowserDesktopToolbar extends StatelessWidget
       return host.isEmpty ? l10n.webview_newPage : host;
     }
 
-    return Material(
+    return FluxSurface(
       key: const ValueKey('browser-desktop-toolbar'),
       color: colors.surface,
       child: SafeArea(
         bottom: false,
-        child: TopBarIconScope(
+        child: FluxBarActions(
           child: LayoutBuilder(
             builder: (context, bounds) {
               final roomy = bounds.maxWidth >= Breakpoints.mobile;
@@ -107,24 +108,25 @@ class BrowserDesktopToolbar extends StatelessWidget
                         children: [
                           const SizedBox(width: 6),
                           if (roomy)
-                            TextButton.icon(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               key: const ValueKey('browser-desktop-return'),
                               onPressed: onReturn,
-                              icon: const Icon(
-                                Symbols.keyboard_backspace_rounded,
+                              icon: AppIcon(
+                                AppIcons.returnToSource,
                                 size: 18,
                               ),
-                              label: Text(returnLabel),
+                              child: Text(returnLabel),
                             )
                           else
                             _button(
                               returnLabel,
-                              Symbols.keyboard_backspace_rounded,
+                              AppIcons.returnToSource,
                               onReturn,
                               key: const ValueKey('browser-desktop-return'),
                             ),
                           const SizedBox(width: 4),
-                          VerticalDivider(
+                          FluxDivider.vertical(
                             width: 1,
                             indent: 11,
                             endIndent: 11,
@@ -144,18 +146,15 @@ class BrowserDesktopToolbar extends StatelessWidget
                               onMenu: onTabMenu,
                             ),
                           ),
-                          SwipeDismissiblePopupMenuButton<BrowserTabSession>(
+                          FluxMenuButton<BrowserTabSession>(
                             key: const ValueKey('browser-tabs-button'),
                             tooltip: l10n.webview_openPages,
-                            position: PopupMenuPosition.under,
-                            icon: const Icon(
-                              Symbols.expand_more_rounded,
-                              size: 20,
-                            ),
+                            position: FluxMenuPosition.under,
+                            icon: AppIcon(AppIcons.unfold, size: 20),
                             onSelected: onSwitch,
                             itemBuilder: (_) => [
                               for (final page in pages)
-                                CheckedPopupMenuItem(
+                                FluxCheckedMenuItem(
                                   value: page,
                                   checked: page == active,
                                   child: Text(
@@ -175,30 +174,25 @@ class BrowserDesktopToolbar extends StatelessWidget
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Row(
                         children: [
-                          _button(
-                            l10n.webview_goBack,
-                            Symbols.arrow_back_rounded,
-                            onBack,
-                          ),
+                          _button(l10n.webview_goBack, AppIcons.back, onBack),
                           _button(
                             l10n.webview_goForward,
-                            Symbols.arrow_forward_rounded,
+                            AppIcons.forward,
                             onForward,
                           ),
                           _button(
                             loading
                                 ? l10n.webview_stopLoading
                                 : l10n.common_refresh,
-                            loading
-                                ? Symbols.close_rounded
-                                : Symbols.refresh_rounded,
+                            loading ? AppIcons.close : AppIcons.reload,
                             startPage ? null : onReload,
                           ),
                           if (roomy)
                             _button(
                               l10n.webview_startPage,
-                              Symbols.home_rounded,
+                              AppIcons.home,
                               onHome,
+                              fill: startPage ? 1 : 0,
                             ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -220,22 +214,18 @@ class BrowserDesktopToolbar extends StatelessWidget
                               bookmarked
                                   ? l10n.webview_removeBookmark
                                   : l10n.webview_addBookmark,
-                              bookmarked
-                                  ? Symbols.star_rounded
-                                  : Symbols.star_outline_rounded,
+                              AppIcons.star,
                               startPage ? null : onBookmark,
+                              fill: bookmarked ? 1 : 0,
                             ),
                           SizedBox.square(
                             dimension: 36,
-                            child: SwipeDismissiblePopupMenuButton<String>(
+                            child: FluxMenuButton<String>(
                               key: const ValueKey('browser-menu'),
                               tooltip: l10n.common_more,
-                              icon: const Icon(
-                                Symbols.more_horiz_rounded,
-                                size: 19,
-                              ),
+                              icon: AppIcon(AppIcons.moreHoriz, size: 19),
                               padding: EdgeInsets.zero,
-                              position: PopupMenuPosition.under,
+                              position: FluxMenuPosition.under,
                               onOpened: editing ? onDismiss : null,
                               itemBuilder: (context) => browserToolMenuEntries(
                                 context,
@@ -253,11 +243,11 @@ class BrowserDesktopToolbar extends StatelessWidget
                   SizedBox(
                     height: 2,
                     child: loading && !startPage
-                        ? LinearProgressIndicator(
+                        ? FluxLinearProgress(
                             value: progress.clamp(0.0, 1.0),
                             minHeight: 2,
                           )
-                        : const Divider(height: 1, thickness: 1),
+                        : const FluxDivider(height: 1, thickness: 1),
                   ),
                 ],
               );
@@ -270,16 +260,17 @@ class BrowserDesktopToolbar extends StatelessWidget
 
   static Widget _button(
     String label,
-    IconData icon,
+    AppIconSpec icon,
     VoidCallback? action, {
     Key? key,
-  }) => IconButton(
+    double? fill,
+  }) => FluxIconButton(
     key: key,
-    tooltip: label,
+    label: label,
     onPressed: action,
     constraints: const BoxConstraints.tightFor(width: 36, height: 36),
     padding: EdgeInsets.zero,
-    icon: Icon(icon, size: 19),
+    icon: AppIcon(icon, size: 19, fill: fill),
   );
 }
 
@@ -356,7 +347,7 @@ class _DesktopTabsState extends State<_DesktopTabs> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      final colors = Theme.of(context).colorScheme;
+      final colors = FluxTheme.of(context).colorScheme;
       final viewport = math.max(0.0, bounds.maxWidth - 36);
       final extent = math.min(
         viewport,
@@ -369,12 +360,11 @@ class _DesktopTabsState extends State<_DesktopTabs> {
             width: math.min(viewport, extent * widget.pages.length),
             child: Listener(
               onPointerSignal: _onWheel,
-              child: ReorderableListView.builder(
+              child: ReorderableList(
                 key: const PageStorageKey('browser-desktop-tab-strip'),
                 scrollDirection: Axis.horizontal,
-                scrollController: _scroll,
+                controller: _scroll,
                 padding: EdgeInsets.zero,
-                buildDefaultDragHandles: false,
                 itemExtent: extent,
                 itemCount: widget.pages.length,
                 onReorderItem: (from, to) =>
@@ -386,7 +376,7 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                     padding: const EdgeInsetsDirectional.only(end: 3, top: 3),
                     child: Semantics(
                       selected: tab == widget.active,
-                      child: Material(
+                      child: FluxSurface(
                         color: tab == widget.active
                             ? colors.surface
                             : colors.surfaceContainerLow,
@@ -400,7 +390,7 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                               Expanded(
                                 child: ReorderableDragStartListener(
                                   index: index,
-                                  child: InkWell(
+                                  child: FluxPressable(
                                     borderRadius: context.shapes.borderRadius(
                                       9,
                                     ),
@@ -408,12 +398,13 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                                     child: Row(
                                       children: [
                                         const SizedBox(width: 10),
-                                        Icon(
+                                        AppIcon(
                                           (tab == widget.active
                                                   ? widget.activeIsStart
                                                   : tab.isStartPage)
-                                              ? Symbols.explore_rounded
-                                              : Symbols.language_rounded,
+                                              ? AppIcons.compass
+                                              : AppIcons.network,
+                                          fill: tab == widget.active ? 1 : 0,
                                           size: 16,
                                           color: tab == widget.active
                                               ? context.emphasis.selected
@@ -421,13 +412,13 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                                         ),
                                         const SizedBox(width: 8),
                                         Expanded(
-                                          child: Tooltip(
+                                          child: FluxTooltip(
                                             message: widget.label(tab),
                                             child: Text(
                                               widget.label(tab),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(context)
+                                              style: FluxTheme.of(context)
                                                   .textTheme
                                                   .labelLarge,
                                             ),
@@ -438,8 +429,8 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                                   ),
                                 ),
                               ),
-                              IconButton(
-                                tooltip: context.l10n.webview_closeNamedPage(
+                              FluxIconButton(
+                                label: context.l10n.webview_closeNamedPage(
                                   widget.label(tab),
                                 ),
                                 onPressed: () => widget.onClose(tab),
@@ -448,10 +439,7 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                                   width: 30,
                                   height: 32,
                                 ),
-                                icon: const Icon(
-                                  Symbols.close_rounded,
-                                  size: 15,
-                                ),
+                                icon: AppIcon(AppIcons.close, size: 15),
                               ),
                             ],
                           ),
@@ -465,7 +453,7 @@ class _DesktopTabsState extends State<_DesktopTabs> {
           ),
           BrowserDesktopToolbar._button(
             context.l10n.webview_newPage,
-            Symbols.add_rounded,
+            AppIcons.add,
             widget.onNew,
             key: const ValueKey('browser-desktop-new'),
           ),
@@ -523,7 +511,7 @@ class _DesktopAddressState extends State<_DesktopAddress> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return TapRegion(
       groupId: widget.focus,
       onTapOutside: widget.editing ? (_) => widget.onDismiss() : null,
@@ -557,7 +545,7 @@ class _DesktopAddressState extends State<_DesktopAddress> {
                 child: TapRegion(
                   groupId: widget.focus,
                   child: TextFieldTapRegion(
-                    child: Material(
+                    child: FluxSurface(
                       key: const ValueKey('browser-desktop-suggestions'),
                       elevation: 5,
                       borderRadius: context.shapes.borderRadius(12),
@@ -576,7 +564,7 @@ class _DesktopAddressState extends State<_DesktopAddress> {
         },
         child: SizedBox(
           height: 36,
-          child: InputFieldShell(
+          child: FluxInputShell(
             key: const ValueKey('browser-address-capsule'),
             radius: 10,
             color: theme.colorScheme.surfaceContainerLow,
@@ -588,7 +576,7 @@ class _DesktopAddressState extends State<_DesktopAddress> {
                     onSubmit: widget.onSubmit,
                     onTap: widget.onEdit,
                   )
-                : InkWell(
+                : FluxPressable(
                     key: const ValueKey('browser-address-display'),
                     mouseCursor: SystemMouseCursors.text,
                     onTap: widget.onEdit,
@@ -597,12 +585,12 @@ class _DesktopAddressState extends State<_DesktopAddress> {
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       child: Row(
                         children: [
-                          Icon(
+                          AppIcon(
                             widget.startPage
-                                ? Symbols.search_rounded
+                                ? AppIcons.magnifier
                                 : Uri.tryParse(widget.url)?.scheme == 'https'
-                                ? Symbols.lock_rounded
-                                : Symbols.info_rounded,
+                                ? AppIcons.topicClosed
+                                : AppIcons.about,
                             size: 16,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),

@@ -2,8 +2,7 @@ name: Build and Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
     branches:
       - 'release/*'
       - 'feat/multi-account-release'
@@ -35,32 +34,36 @@ concurrency:
   group: build-release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
-env:
-  FLUTTER_VERSION: '3.50.2'
-  ANDROID_NDK_VERSION: '27.3.13750724'
+permissions:
+  contents: read
 
 jobs:
   release_metadata:
     runs-on: ubuntu-latest
     outputs:
-      tag_name: ${{ steps.meta.outputs.tag_name }}
-      version: ${{ steps.meta.outputs.version }}
-      core_version: ${{ steps.meta.outputs.core_version }}
-      is_stable: ${{ steps.meta.outputs.is_stable }}
-      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
-      force_prerelease: ${{ steps.meta.outputs.force_prerelease }}
-      ensure_tag: ${{ steps.meta.outputs.ensure_tag }}
-      platform: ${{ steps.meta.outputs.platform }}
-      run_native_matrix: ${{ steps.meta.outputs.run_native_matrix }}
-      run_linux_flatpak: ${{ steps.meta.outputs.run_linux_flatpak }}
-      matrix_json: ${{ steps.meta.outputs.matrix_json }}
-      telegram_enabled: ${{ steps.meta.outputs.telegram_enabled }}
+      tag_name: ${{ steps.plan.outputs.tag_name }}
+      version: ${{ steps.plan.outputs.version }}
+      core_version: ${{ steps.plan.outputs.core_version }}
+      channel: ${{ steps.plan.outputs.channel }}
+      platform: ${{ steps.plan.outputs.platform }}
+      ensure_tag: ${{ steps.plan.outputs.ensure_tag }}
+      force_prerelease: ${{ steps.plan.outputs.force_prerelease }}
+      android: ${{ steps.plan.outputs.android }}
+      macos: ${{ steps.plan.outputs.macos }}
+      telegram: ${{ steps.plan.outputs.telegram }}
+      sparkle_enabled: ${{ steps.plan.outputs.sparkle_enabled }}
+      flutter: ${{ steps.tools.outputs.flutter }}
+      rust: ${{ steps.tools.outputs.rust }}
+      java: ${{ steps.tools.outputs.java }}
+      distribution: ${{ steps.tools.outputs.distribution }}
     steps:
       - uses: actions/checkout@v4
-      - name: Test release publication
-        run: python3 -m unittest discover -s scripts/ci -p test_publish_release.py
-      - name: Resolve release metadata and build matrix
-        id: meta
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: tools
+        run: node tool/ci/versions.mjs
+      - id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
@@ -73,8 +76,9 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          python3 - <<'PY'
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json
           import os
           from pathlib import Path
@@ -82,14 +86,14 @@ jobs:
           import sys
 
           sys.path.insert(0, "scripts/ci")
-          import publish_release
+          import release
 
           def read_pubspec_version() -> str:
               text = Path("pubspec.yaml").read_text(encoding="utf-8")
               match = re.search(r"^version:\s*([^\s+#]+)", text, re.MULTILINE)
               if not match:
                   raise SystemExit("无法从 pubspec.yaml 解析版本号")
-              return match.group(1).strip()
+              return match.group(1).strip().split("+", 1)[0]
 
           event_name = os.environ["EVENT_NAME"]
           ref = os.environ["REF"]
@@ -110,18 +114,16 @@ jobs:
               if raw_ver:
                   tag_name = raw_ver if raw_ver.startswith("v") else f"v{raw_ver}"
               else:
-                  pub_ver = read_pubspec_version()
-                  if want_pre and "-" not in pub_ver:
-                      pub_ver = f"{pub_ver}-beta.{run_number}"
-                  tag_name = f"v{pub_ver}"
+                  core_pub = read_pubspec_version().split("-", 1)[0]
+                  tag_name = f"v{core_pub}-beta.{run_number}" if want_pre else f"v{core_pub}"
               ensure_tag = True
               is_prerelease = want_pre or ("-" in tag_name)
               force_prerelease = is_prerelease
           else:
-              # push to release/* branch -> automatic prerelease build
+              # 推送至 release/* 或指定开发分支 -> 自动预发布构建
               suffix = ref_name.split("/", 1)[1] if "/" in ref_name else ""
               candidate = suffix if suffix.startswith("v") else (f"v{suffix}" if suffix else "")
-              if candidate and publish_release.Version.from_tag(candidate) is not None:
+              if candidate and release.Version.from_tag(candidate) is not None:
                   tag_name = candidate if "-" in candidate else f"{candidate}-rc.{run_number}"
               else:
                   core_pub = read_pubspec_version().split("-", 1)[0]
@@ -130,109 +132,64 @@ jobs:
               is_prerelease = True
               force_prerelease = True
 
-          parsed = publish_release.Version.from_tag(tag_name)
-          if parsed is None:
-              raise SystemExit(f"无效的应用版本标签: {tag_name}")
-
-          core_version = ".".join(map(str, parsed.core))
-          version = tag_name.removeprefix("v")
-          is_stable = not is_prerelease
-
-          all_native_items = [
-              {
-                  "platform": "android",
-                  "os": "ubuntu-latest",
-                  "arch": "arm64-v8a",
-                  "rust-target": "aarch64-linux-android",
-                  "flutter-target": "android-arm64",
-              },
-              {
-                  "platform": "android",
-                  "os": "ubuntu-latest",
-                  "arch": "armeabi-v7a",
-                  "rust-target": "armv7-linux-androideabi",
-                  "flutter-target": "android-arm",
-              },
-              {
-                  "platform": "android",
-                  "os": "ubuntu-latest",
-                  "arch": "x86_64",
-                  "rust-target": "x86_64-linux-android",
-                  "flutter-target": "android-x64",
-              },
-              {
-                  "platform": "ios",
-                  "os": "macos-latest",
-              },
-              {
-                  "platform": "macos",
-                  "os": "macos-latest",
-                  "arch": "arm64",
-                  "excluded-arch": "x86_64",
-              },
-              {
-                  "platform": "macos",
-                  "os": "macos-latest",
-                  "arch": "x86_64",
-                  "excluded-arch": "arm64",
-              },
-              {
-                  "platform": "windows",
-                  "os": "windows-2022",
-                  "arch": "x86_64",
-              },
-          ]
-
-          if platform == "all":
-              selected_native = all_native_items
-              run_linux_flatpak = True
-          elif platform == "linux":
-              selected_native = []
-              run_linux_flatpak = True
-          else:
-              selected_native = [item for item in all_native_items if item["platform"] == platform]
-              run_linux_flatpak = False
-
-          telegram_enabled = all(
-              os.environ.get(key, "").strip()
-              for key in ("TELEGRAM_API_ID", "TELEGRAM_API_HASH", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+          plan = release.metadata(tag_name)
+          plan["tag_name"] = tag_name
+          plan["channel"] = "prerelease" if is_prerelease else "stable"
+          plan["platform"] = platform
+          plan["ensure_tag"] = "true" if ensure_tag else "false"
+          plan["force_prerelease"] = "true" if force_prerelease else "false"
+          telegram_ready = all(
+              os.environ.get(name, "").strip()
+              for name in (
+                  "TELEGRAM_API_ID",
+                  "TELEGRAM_API_HASH",
+                  "TELEGRAM_BOT_TOKEN",
+                  "TELEGRAM_CHAT_ID",
+              )
+          )
+          plan["telegram"] = "true" if telegram_ready else "false"
+          plan["sparkle_enabled"] = (
+              "true" if os.environ.get("SPARKLE_PRIVATE_KEY", "").strip() else "false"
           )
 
-          outputs = {
-              "tag_name": tag_name,
-              "version": version,
-              "core_version": core_version,
-              "is_stable": str(is_stable).lower(),
-              "is_prerelease": str(is_prerelease).lower(),
-              "force_prerelease": str(force_prerelease).lower(),
-              "ensure_tag": str(ensure_tag).lower(),
-              "platform": platform,
-              "run_native_matrix": str(bool(selected_native)).lower(),
-              "run_linux_flatpak": str(run_linux_flatpak).lower(),
-              "matrix_json": json.dumps({"include": selected_native}, separators=(",", ":")),
-              "telegram_enabled": str(telegram_enabled).lower(),
-          }
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              for key, value in outputs.items():
-                  out.write(f"{key}={value}\n")
+          for key, value in plan.items():
+              print(f"{key}={value if isinstance(value, str) else json.dumps(value)}")
           PY
+      - name: 检查发布流程
+        run: python3 -m unittest discover -s scripts/ci
+      - uses: taiki-e/install-action@v2
+        continue-on-error: true
+        with:
+          tool: git-cliff
+      - name: 生成 GitHub、Telegram 和 AltStore 发布说明
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash scripts/ci/release_notes.sh "${{ steps.plan.outputs.tag_name }}" "${{ steps.plan.outputs.channel }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release_notes*
+          overwrite: true
+          if-no-files-found: error
 
-  build:
+  android:
     needs: release_metadata
-    if: needs.release_metadata.outputs.run_native_matrix == 'true'
-    runs-on: ${{ matrix.os }}
+    if: needs.release_metadata.outputs.platform == 'all' || needs.release_metadata.outputs.platform == 'android'
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.release_metadata.outputs.matrix_json) }}
-
+      matrix: ${{ fromJSON(needs.release_metadata.outputs.android) }}
+    env:
+      BUILD_ARCH: ${{ matrix.arch }}
+      ANDROID_NDK_VERSION: '27.3.13750724'
     steps:
       # ubuntu-latest 可用空间仅 ~14GB,Flutter+NDK+Rust 缓存+Gradle 产物会把盘写满,
       # 先删掉本构建用不到的预装组件,约可腾出 25GB+
       - name: Free disk space
-        if: startsWith(matrix.platform, 'android')
         run: |
           echo "清理前:" && df -h /
           sudo rm -rf \
@@ -246,374 +203,259 @@ jobs:
             /usr/local/share/chromium
           sudo docker image prune --all --force > /dev/null 2>&1 || true
           echo "清理后:" && df -h /
-
-      - name: Checkout
+      - &checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
-
-      - name: Setup Java
-        if: startsWith(matrix.platform, 'android')
-        uses: actions/setup-java@v4
+          persist-credentials: false
+      - uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: '21'
-
-      # Git for Windows 2.56+ 移除了自带的 unzip.exe，导致 subosito/flutter-action@v2
-      # 在 Windows 未命中缓存解压 Flutter SDK 时失败。
-      - name: Ensure unzip on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
-            choco install unzip -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          }
-
-      - name: Setup Flutter
+          distribution: ${{ needs.release_metadata.outputs.distribution }}
+          java-version: ${{ needs.release_metadata.outputs.java }}
+      - &flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          flutter-version: ${{ needs.release_metadata.outputs.flutter }}
           cache: true
-
-      # 先应用第三方 pub 包本地补丁，再解析依赖；flutterw 导入的 CLI 界面依赖 dart_console。
-      - name: Install Flutter dependencies
+      - run: dart tool/bridge/check_hosts.dart android
+      - &dependencies
+        name: 准备补丁与 Flutter 依赖
         run: |
           dart tool/package_patch.dart
           flutter pub get
-
-      - name: Setup Rust
-        if: startsWith(matrix.platform, 'android') || matrix.platform == 'macos' || matrix.platform == 'ios' || matrix.platform == 'windows'
+      - &rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build
-        if: startsWith(matrix.platform, 'android') || matrix.platform == 'macos' || matrix.platform == 'ios' || matrix.platform == 'windows'
+        with:
+          toolchain: ${{ needs.release_metadata.outputs.rust }}
+      - &rust-cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-          key: ${{ matrix.platform }}-${{ matrix.arch || matrix.flutter-target }}
-
-      - name: Setup iOS Rust targets
-        if: matrix.platform == 'ios'
-        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-
-      - name: Setup macOS Rust targets
-        if: matrix.platform == 'macos'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-
-      - name: Setup Android build environment
-        if: startsWith(matrix.platform, 'android')
-        run: |
-          rustup target add ${{ matrix.rust-target }}
-          cargo install cargo-ndk
-          sudo apt-get update && sudo apt-get install -y cmake
-
-      - name: Setup Android NDK
-        if: startsWith(matrix.platform, 'android')
-        uses: android-actions/setup-android@v3
+          key: ${{ github.job }}-${{ env.BUILD_ARCH }}
+      - uses: android-actions/setup-android@v3
         with:
           packages: 'ndk;${{ env.ANDROID_NDK_VERSION }}'
-
-      - name: Configure Android NDK path
-        if: startsWith(matrix.platform, 'android')
+      - name: 准备 Android 原生工具链
         run: |
-          ndk_path="${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}"
-          test -d "${ndk_path}"
-          echo "ANDROID_NDK_HOME=${ndk_path}" >> "${GITHUB_ENV}"
-          echo "ANDROID_NDK_ROOT=${ndk_path}" >> "${GITHUB_ENV}"
-
-      - name: Setup Android Signing and Firebase config
-        if: startsWith(matrix.platform, 'android')
+          rustup target add "${{ matrix.rust }}"
+          cargo install cargo-ndk --locked
+          sudo apt-get update && sudo apt-get install -y cmake
+          ndk_path="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          test -d "$ndk_path"
+          {
+            echo "ANDROID_NDK_HOME=$ndk_path"
+            echo "ANDROID_NDK_ROOT=$ndk_path"
+          } >> "$GITHUB_ENV"
+      - name: 配置 Android 签名与可选 Firebase
         id: android_secrets
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+          GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
           GCP_SA_EMAIL: ${{ secrets.GCP_SA_EMAIL }}
+          FIREBASE_ANDROID_APP_ID: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
         run: |
-          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${ANDROID_KEY_PROPERTIES}" ]; then
-            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > android/app/upload-keystore.jks
-            printf '%s\n' "${ANDROID_KEY_PROPERTIES}" > android/key.properties
-            echo "::notice::已写入 Android release 签名配置"
+          if [[ -n "$KEYSTORE" && -n "$PROPERTIES" ]]; then
+            printf '%s' "$KEYSTORE" | base64 -d > android/app/upload-keystore.jks
+            printf '%s\n' "$PROPERTIES" > android/key.properties
           else
-            rm -f android/app/upload-keystore.jks android/key.properties
             echo "::notice::未配置 ANDROID_KEYSTORE_BASE64 / ANDROID_KEY_PROPERTIES，回退至 debug 签名"
           fi
-
-          firebase_app_id=""
-          if [ -n "${GOOGLE_SERVICES_JSON}" ]; then
-            printf '%s' "${GOOGLE_SERVICES_JSON}" | base64 -d > android/app/google-services.json
-            firebase_app_id=$(python3 - <<'PY'
+          firebase_app_id="${FIREBASE_ANDROID_APP_ID:-}"
+          if [[ -n "$GOOGLE_SERVICES" ]]; then
+            printf '%s' "$GOOGLE_SERVICES" | base64 -d > android/app/google-services.json
+            if [[ -z "$firebase_app_id" ]]; then
+              firebase_app_id=$(python3 - <<'PY'
           import json
           from pathlib import Path
-
-          path = Path("android/app/google-services.json")
-          try:
-              data = json.loads(path.read_text(encoding="utf-8"))
-          except Exception:
-              print("")
-              raise SystemExit(0)
-
-          fallback = ""
-          for client in data.get("client", []):
-              info = client.get("client_info", {})
-              app_id = (info.get("mobilesdk_app_id") or "").strip()
-              if not app_id:
-                  continue
-              if not fallback:
-                  fallback = app_id
-              pkg = info.get("android_client_info", {}).get("package_name")
-              if pkg == "com.github.lingyan000.fluxdo":
-                  fallback = app_id
-                  break
-          print(fallback)
+          data = json.loads(Path("android/app/google-services.json").read_text(encoding="utf-8"))
+          clients = data.get("client") or []
+          if clients:
+              print((clients[0].get("client_info") or {}).get("mobilesdk_app_id", ""))
           PY
-            )
+              )
+            fi
           else
-            rm -f android/app/google-services.json
             echo "::notice::未配置 GOOGLE_SERVICES_JSON，跳过 Google Services 与 Crashlytics 插件"
           fi
-
-          if [ -n "${firebase_app_id}" ] && [ -n "${GCP_WIF_PROVIDER}" ] && [ -n "${GCP_SA_EMAIL}" ]; then
-            echo "crashlytics_upload=true" >> "$GITHUB_OUTPUT"
-            echo "firebase_app_id=${firebase_app_id}" >> "$GITHUB_OUTPUT"
+          if [[ -n "$GCP_WIF_PROVIDER" && -n "$GCP_SA_EMAIL" && -n "$firebase_app_id" ]]; then
+            echo "upload_symbols=true" >> "$GITHUB_OUTPUT"
+            echo "firebase_app_id=$firebase_app_id" >> "$GITHUB_OUTPUT"
           else
-            echo "crashlytics_upload=false" >> "$GITHUB_OUTPUT"
+            echo "upload_symbols=false" >> "$GITHUB_OUTPUT"
             echo "::notice::未完整配置 GCP_WIF_PROVIDER / GCP_SA_EMAIL / GOOGLE_SERVICES_JSON，跳过 Crashlytics 符号上传"
           fi
-
-      - name: Configure Git for CocoaPods
-        if: matrix.platform == 'ios' || matrix.platform == 'macos'
-        run: git config --global url."https://x-access-token:${{ github.token }}@github.com/".insteadOf "https://github.com/"
-
-      - name: Configure macOS package authentication
-        if: matrix.platform == 'macos'
+      - name: 构建 Android APK
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/macos/setup_package_auth.sh
-
-      - name: Build Android
-        if: startsWith(matrix.platform, 'android')
-        run: |
-          version="${{ needs.release_metadata.outputs.version }}"
-          dart tool/flutterw.dart build apk --release \
-            --target-platform ${{ matrix.flutter-target }} \
-            --build-name="$version" \
-            --dart-define="FLUXDO_RELEASE_VERSION=$version" \
-            --dart-define="FLUXDO_UPDATE_REPO=${{ github.repository }}" \
-            --split-debug-info=build/symbols
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep "lib/${{ matrix.arch }}/libfluxdo_core.so"
-          cmp -s core/net_core/certs/ca.der android/app/src/main/res/raw/proxy_ca.der
-          cmp -s core/net_core/certs/ca.crt assets/certs/proxy_ca.pem
-          mkdir -p dist
-          mv build/app/outputs/flutter-apk/app-release.apk dist/fluxdo-${{ matrix.arch }}.apk
-
+          FLUXDO_RELEASE_VERSION: ${{ needs.release_metadata.outputs.version }}
+          FLUXDO_UPDATE_REPO: ${{ github.repository }}
+        run: bash scripts/ci/android/build.sh "${{ matrix.arch }}" "${{ matrix.flutter }}"
       - name: Authenticate to Google Cloud
-        if: startsWith(matrix.platform, 'android') && steps.android_secrets.outputs.crashlytics_upload == 'true'
+        if: steps.android_secrets.outputs.upload_symbols == 'true'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SA_EMAIL }}
-
       - name: Upload Dart symbols to Crashlytics
-        if: startsWith(matrix.platform, 'android') && steps.android_secrets.outputs.crashlytics_upload == 'true'
+        if: steps.android_secrets.outputs.upload_symbols == 'true'
         run: |
           npx -y firebase-tools@latest crashlytics:symbols:upload \
             --app="${{ steps.android_secrets.outputs.firebase_app_id }}" \
             build/symbols
-
       - name: Archive Dart symbols
-        if: startsWith(matrix.platform, 'android')
         uses: actions/upload-artifact@v4
         with:
           name: dart-symbols-${{ matrix.arch }}
           path: build/symbols
           retention-days: 90
           if-no-files-found: error
+      - &upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-${{ github.job }}${{ env.BUILD_ARCH && format('-{0}', env.BUILD_ARCH) || '' }}
+          path: dist
+          overwrite: true
+          if-no-files-found: error
 
-      - name: Build iOS
-        if: matrix.platform == 'ios'
-        run: |
-          version="${{ needs.release_metadata.outputs.version }}"
-          core_version="${{ needs.release_metadata.outputs.core_version }}"
-          dart tool/flutterw.dart build ios --release --no-codesign \
-            --build-name="$core_version" \
-            --dart-define="FLUXDO_RELEASE_VERSION=$version" \
-            --dart-define="FLUXDO_UPDATE_REPO=${{ github.repository }}"
-          nm -gU build/ios/iphoneos/Runner.app/Runner | grep "_fluxdo_net_request_start"
-          mkdir -p dist
-          cd build/ios/iphoneos
-          mkdir Payload
-          cp -r Runner.app Payload/
-          zip -r fluxdo-unsigned.ipa Payload
-          mv fluxdo-unsigned.ipa ../../../dist/
+  ios:
+    needs: release_metadata
+    if: needs.release_metadata.outputs.platform == 'all' || needs.release_metadata.outputs.platform == 'ios'
+    runs-on: macos-latest
+    steps:
+      - *checkout
+      - *flutter
+      - run: dart tool/bridge/check_hosts.dart ios
+      - *dependencies
+      - *rust
+      - *rust-cache
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - &cocoapods
+        name: 配置 CocoaPods 仓库访问
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: git config --global url."https://x-access-token:$GH_TOKEN@github.com/".insteadOf "https://github.com/"
+      - name: 构建 iOS 无签名 IPA
+        env:
+          FLUXDO_UPDATE_REPO: ${{ github.repository }}
+        run: bash scripts/ci/ios/build.sh "${{ needs.release_metadata.outputs.version }}"
+      - *upload
 
-      - name: Install macOS dependencies
-        if: matrix.platform == 'macos'
-        run: npm install -g appdmg
-
-      # 自签代码签名:与本地开发共用同一张证书,保证升级版本后钥匙串
-      # (flutter_secure_storage)ACL 按证书持续授信,不重复弹窗。
-      # secrets 缺失时(如 fork)整步跳过,回退 AppInfo.xcconfig 默认 adhoc 签名。
+  macos:
+    needs: release_metadata
+    if: needs.release_metadata.outputs.platform == 'all' || needs.release_metadata.outputs.platform == 'macos'
+    runs-on: macos-latest
+    env:
+      BUILD_ARCH: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.release_metadata.outputs.macos) }}
+    steps:
+      - *checkout
+      - *flutter
+      - *dependencies
+      - *rust
+      - *rust-cache
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - *cocoapods
+      - name: 配置 macOS 包认证
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/macos/setup_package_auth.sh
+      - run: npm install -g appdmg
       - name: Setup macOS code signing
-        if: matrix.platform == 'macos'
         env:
           P12_BASE64: ${{ secrets.MACOS_CODESIGN_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.MACOS_CODESIGN_P12_PASSWORD }}
         run: bash scripts/ci/macos/setup_signing.sh
-
-      - name: Test macOS updater bridge
-        if: matrix.platform == 'macos'
-        # 更新器单测只验证接口调用，跳过测试资源包的 SVG 并发转换。
-        run: dart tool/flutterw.dart test test/services/macos_update_service_test.dart --no-test-assets
-
-      - name: Build macOS
-        if: matrix.platform == 'macos'
+      - run: dart tool/flutterw.dart test test/services/macos_update_service_test.dart --no-test-assets
+      - name: 构建应用并校验签名
         timeout-minutes: 60
         env:
           FLUXDO_MACOS_ARCH: ${{ matrix.arch }}
-          FLUTTER_XCODE_EXCLUDED_ARCHS: ${{ matrix.excluded-arch }}
-          P12_BASE64_CHECK: ${{ secrets.MACOS_CODESIGN_P12_BASE64 }}
-        run: |
-          version="${{ needs.release_metadata.outputs.version }}"
-          core_version="${{ needs.release_metadata.outputs.core_version }}"
-          dart tool/flutterw.dart build macos --release --verbose \
-            --build-name="$core_version" \
-            --dart-define="FLUXDO_RELEASE_VERSION=$version" \
-            --dart-define="FLUXDO_UPDATE_REPO=${{ github.repository }}"
-          mkdir -p dist
-          APP_PATH="build/macos/Build/Products/Release/fluxdo.app"
-          test -f "$APP_PATH/Contents/Frameworks/libfluxdo_core.dylib"
-          lipo -archs "$APP_PATH/Contents/MacOS/fluxdo" | grep -qw "${{ matrix.arch }}"
-          lipo -archs "$APP_PATH/Contents/Frameworks/libfluxdo_core.dylib" | grep -qw "${{ matrix.arch }}"
-          codesign --verify --deep --strict "$APP_PATH"
-          # 有证书时校验产物确实用自签证书签名(而非静默回退 adhoc)
-          if [ -n "$P12_BASE64_CHECK" ]; then
-            codesign -dvv "$APP_PATH" 2>&1 | grep "Authority=FluxDO Code Signing"
-            if codesign -dv "$APP_PATH" 2>&1 | grep -q "flags=0x2(adhoc)"; then
-              echo "error: 产物仍是 adhoc 签名" >&2
-              exit 1
-            fi
-          fi
-
-      - name: Package macOS DMG
-        if: matrix.platform == 'macos'
-        run: |
-          cat > dmg-config.json << 'DMGEOF'
-          {
-            "title": "Fluxdo",
-            "contents": [
-              { "x": 448, "y": 344, "type": "link", "path": "/Applications" },
-              { "x": 192, "y": 344, "type": "file", "path": "build/macos/Build/Products/Release/fluxdo.app" }
-            ],
-            "window": {
-              "size": { "width": 660, "height": 500 }
-            }
-          }
-          DMGEOF
-          appdmg dmg-config.json "dist/fluxdo-macos-${{ matrix.arch }}.dmg"
-
-      - name: Check Sparkle signing configuration
-        if: matrix.platform == 'macos'
-        id: sparkle_config
+          FLUTTER_XCODE_EXCLUDED_ARCHS: ${{ matrix.exclude_arch }}
+          HAS_CODESIGN_CERT: ${{ secrets.MACOS_CODESIGN_P12_BASE64 != '' }}
+          FLUXDO_UPDATE_REPO: ${{ github.repository }}
+        run: bash scripts/ci/macos/build.sh "${{ needs.release_metadata.outputs.version }}"
+      - name: 签名 DMG 并生成 Sparkle 更新文件
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          if [ -n "${SPARKLE_PRIVATE_KEY}" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          if [[ -z "${SPARKLE_PRIVATE_KEY:-}" ]]; then
             echo "::notice::未配置 SPARKLE_PRIVATE_KEY，跳过 Sparkle 签名与 appcast 生成"
+            exit 0
           fi
-
-      - name: Sign macOS update and generate Sparkle appcast
-        if: matrix.platform == 'macos' && steps.sparkle_config.outputs.enabled == 'true'
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
           python3 scripts/ci/macos/generate_appcast.py \
             --app build/macos/Build/Products/Release/fluxdo.app \
             --dmg "dist/fluxdo-macos-${{ matrix.arch }}.dmg" \
             --arch "${{ matrix.arch }}" \
-            --tag "${{ needs.release_metadata.outputs.tag_name }}" \
-            --repo "${{ github.repository }}"
+            --tag "${{ needs.release_metadata.outputs.tag_name }}"
+      - *upload
 
-      - name: Setup NuGet
-        if: matrix.platform == 'windows'
-        uses: nuget/setup-nuget@v2
+  windows:
+    needs: release_metadata
+    if: needs.release_metadata.outputs.platform == 'all' || needs.release_metadata.outputs.platform == 'windows'
+    runs-on: windows-2022
+    env:
+      BUILD_ARCH: x86_64
+    steps:
+      - *checkout
+      - run: ./scripts/ci/windows/ensure_unzip.ps1
+      - *flutter
+      - *dependencies
+      - *rust
+      - *rust-cache
+      - uses: nuget/setup-nuget@v2
+      - uses: ilammy/setup-nasm@v1
+      - run: dart tool/flutterw.dart test test/services/windows_update_service_test.dart --no-test-assets
+      - name: 构建 Windows 安装包与绿色包
+        env:
+          FLUXDO_UPDATE_REPO: ${{ github.repository }}
+        run: ./scripts/ci/windows/build.ps1 -Version "${{ needs.release_metadata.outputs.version }}"
+      - *upload
 
-      - name: Setup NASM
-        if: matrix.platform == 'windows'
-        uses: ilammy/setup-nasm@v1
-
-      - name: Test Windows updater
-        if: matrix.platform == 'windows'
-        # 更新器单测只验证接口与下载校验，跳过测试资源包的 SVG 并发转换。
-        run: dart tool/flutterw.dart test test/services/windows_update_service_test.dart --no-test-assets
-
-      - name: Build Windows
-        if: matrix.platform == 'windows'
-        run: |
-          $version = "${{ needs.release_metadata.outputs.version }}"
-          $coreVersion = "${{ needs.release_metadata.outputs.core_version }}"
-          dart tool/flutterw.dart build windows --release `
-            --build-name="$coreVersion" `
-            --dart-define="FLUXDO_RELEASE_VERSION=$version" `
-            --dart-define="FLUXDO_UPDATE_REPO=${{ github.repository }}"
-          $releaseDir = "build\\windows\\x64\\runner\\Release"
-          if (-not (Test-Path "$releaseDir\\native\\fluxdo_core.dll")) { throw "Missing fluxdo_core.dll" }
-          mkdir dist
-
-      - name: Package Windows ZIP
-        if: matrix.platform == 'windows'
-        run: |
-          cd build\windows\x64\runner\Release
-          7z a -tzip "..\..\..\..\..\dist\fluxdo-windows-x86_64.zip" .
-
-      - name: Build Windows Installer (exe)
-        if: matrix.platform == 'windows'
-        run: |
-          $version = "${{ needs.release_metadata.outputs.version }}"
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=$version windows\setup.iss
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: artifact-${{ matrix.platform }}${{ matrix.arch && format('-{0}', matrix.arch) }}
-          path: ./dist
-          overwrite: true
+  linux:
+    needs: release_metadata
+    if: needs.release_metadata.outputs.platform == 'all' || needs.release_metadata.outputs.platform == 'linux'
+    runs-on: ubuntu-24.04
+    env:
+      BUILD_ARCH: x86_64
+    steps:
+      - *checkout
+      - *flutter
+      - *dependencies
+      - *rust
+      - *rust-cache
+      - run: bash scripts/ci/linux/install_dependencies.sh build
+      - name: 构建 Linux DEB 与 RPM
+        env:
+          FLUXDO_RELEASE_VERSION: ${{ needs.release_metadata.outputs.version }}
+          FLUXDO_UPDATE_REPO: ${{ github.repository }}
+        run: bash scripts/ci/linux/build.sh "${{ needs.release_metadata.outputs.tag_name }}"
+      - *upload
 
   flatpak_prepare_sources:
     needs: release_metadata
-    if: needs.release_metadata.outputs.run_linux_flatpak == 'true'
+    if: needs.release_metadata.outputs.platform == 'all' || needs.release_metadata.outputs.platform == 'linux'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      - *checkout
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          flutter-version: ${{ needs.release_metadata.outputs.flutter }}
           # 离线沙箱依赖整份 SDK 与 flutter_tools 依赖一并打进源树；命中缓存时
           # flutter_tools 的依赖不在暂存的 pub cache 里，沙箱内会触发联网解析而失败。
           cache: false
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - *rust
 
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-          key: flatpak
+      - *rust-cache
 
-      - name: Test offline Rust toolchain staging
-        run: python3 scripts/ci/flatpak/test_stage_rust_toolchain.py
+      - name: Test offline Flatpak staging
+        run: python3 -m unittest discover -s scripts/ci/flatpak
 
       - name: Prepare Flatpak source tree
         env:
@@ -630,99 +472,14 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  ensure_flatpak_wpe_layer:
-    needs: release_metadata
-    if: needs.release_metadata.outputs.run_linux_flatpak == 'true'
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
-      options: --privileged
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Read WPE layer version
-        id: layer
-        run: |
-          version="$(tr -d '\r\n' < flatpak/wpe-layer.version)"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Try downloading prebuilt WPE layer
-        id: fetch
-        run: |
-          mkdir -p dist
-          asset="fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst"
-          base_url="https://github.com/${{ github.repository }}/releases/download/flatpak-wpe-layer-${{ steps.layer.outputs.version }}"
-          if curl -fsIL "${base_url}/${asset}" > /dev/null; then
-            curl -fL "${base_url}/${asset}" -o "dist/${asset}"
-            curl -fL "${base_url}/${asset}.sha256" -o "dist/${asset}.sha256"
-            (
-              cd dist
-              sha256sum -c "${asset}.sha256"
-            )
-            echo "hit=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "hit=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build WPE layer on cache miss
-        if: steps.fetch.outputs.hit != 'true'
-        run: |
-          flatpak --system remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          xvfb-run --auto-servernum flatpak-builder \
-            --repo=repo \
-            --disable-rofiles-fuse \
-            --install-deps-from=flathub \
-            --force-clean \
-            --default-branch=stable \
-            --arch=x86_64 \
-            --ccache \
-            --verbose \
-            flatpak_wpe_layer \
-            flatpak/com.github.lingyan000.fluxdo.wpe-layer.yml
-          bash scripts/ci/flatpak/package_wpe_layer.sh \
-            flatpak_wpe_layer \
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst
-
-      - name: Publish WPE layer release on cache miss
-        if: steps.fetch.outputs.hit != 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: flatpak-wpe-layer-${{ steps.layer.outputs.version }}
-          name: Flatpak WPE Layer ${{ steps.layer.outputs.version }}
-          body: |
-            Prebuilt Flatpak WPE dependency layer for Fluxdo.
-          prerelease: true
-          make_latest: false
-          files: |
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst.sha256
-          fail_on_unmatched_files: true
-          overwrite_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload WPE layer workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: flatpak-wpe-layer-current
-          path: |
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst.sha256
-          if-no-files-found: error
-          overwrite: true
-
   flatpak_package:
     needs:
       - release_metadata
       - flatpak_prepare_sources
-      - ensure_flatpak_wpe_layer
-    if: needs.release_metadata.outputs.run_linux_flatpak == 'true'
+    if: needs.release_metadata.outputs.platform == 'all' || needs.release_metadata.outputs.platform == 'linux'
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
       - name: Checkout
@@ -734,12 +491,6 @@ jobs:
           name: flatpak-source-tree-internal
           path: .artifacts/flatpak
 
-      - name: Download WPE layer artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: flatpak-wpe-layer-current
-          path: flatpak/stage/wpe-layer
-
       - name: Extract Flatpak source tree
         run: |
           echo "解包前:" && df -h /
@@ -748,7 +499,7 @@ jobs:
           tar -xzf .artifacts/flatpak/fluxdo-flatpak-source-tree.tar.gz -C flatpak/stage/source-tree
           rm -rf .artifacts/flatpak
           ls -la flatpak/stage/source-tree
-          du -sh flatpak/stage/source-tree flatpak/stage/wpe-layer || true
+          du -sh flatpak/stage/source-tree || true
           echo "解包并清理源包后:" && df -h /
 
       - name: Build Flatpak bundle
@@ -770,149 +521,71 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  upload:
-    needs:
-      - release_metadata
-      - build
-      - flatpak_package
+  publish:
+    needs: [release_metadata, android, ios, macos, windows, linux, flatpak_package]
     if: >-
       always() &&
       needs.release_metadata.result == 'success' &&
-      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      (needs.android.result == 'success' || needs.android.result == 'skipped') &&
+      (needs.ios.result == 'success' || needs.ios.result == 'skipped') &&
+      (needs.macos.result == 'success' || needs.macos.result == 'skipped') &&
+      (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
+      (needs.linux.result == 'success' || needs.linux.result == 'skipped') &&
       (needs.flatpak_package.result == 'success' || needs.flatpak_package.result == 'skipped') &&
-      (needs.build.result == 'success' || needs.flatpak_package.result == 'success')
-    runs-on: ubuntu-latest
+      (
+        needs.android.result == 'success' ||
+        needs.ios.result == 'success' ||
+        needs.macos.result == 'success' ||
+        needs.windows.result == 'success' ||
+        needs.linux.result == 'success' ||
+        needs.flatpak_package.result == 'success'
+      )
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     concurrency:
       group: github-release-${{ needs.release_metadata.outputs.core_version }}
       cancel-in-progress: false
-      # 保留排队中的发布任务，避免连续推标签时取消尚未执行的版本。
+      # 同一核心版本按顺序发布，不能取消仍在排队的标签。
       queue: max
-    permissions:
-      contents: write
     outputs:
       published: ${{ steps.release.outputs.published }}
-
+      ipa_size: ${{ steps.release.outputs.ipa_size }}
     steps:
-      - name: Checkout
+      - &source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      - name: Download all artifacts
+          persist-credentials: false
+      - &downloads
         uses: actions/download-artifact@v4
         with:
-          path: ./dist/
           pattern: artifact-*
           merge-multiple: true
-
-      - name: List artifacts
-        run: ls -la ./dist/
-
-      - name: Install git-cliff
-        uses: taiki-e/install-action@v2
+          path: dist
+      - &notes
+        uses: actions/download-artifact@v4
         with:
-          tool: git-cliff
-
-      - name: Generate release notes (cliff)
-        id: cliff_notes
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: release-notes
+      - name: 生成 Homebrew、WinGet 和 AUR 清单
+        if: needs.release_metadata.outputs.channel == 'stable' && needs.release_metadata.outputs.platform == 'all'
         run: |
-          TAG="${{ needs.release_metadata.outputs.tag_name }}"
-          if git rev-parse --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
-            TARGET_REF="${TAG}"
-          else
-            TARGET_REF="HEAD"
-          fi
-          if [[ "${{ needs.release_metadata.outputs.is_stable }}" == "true" ]]; then
-            # stable：基准 = 拓扑上一个 stable tag（跳过 beta），再用 --ignore-tags 把整个 beta 周期折叠进来
-            PREV=$(git describe --tags --abbrev=0 --exclude='*-*' "${TARGET_REF}^" 2>/dev/null || true)
-            EXTRA=(--ignore-tags '.*-(alpha|beta|rc).*')
-          else
-            # beta：基准 = 拓扑上一个 tag（含 beta），只显示本次相对上次发布的增量
-            PREV=$(git describe --tags --abbrev=0 "${TARGET_REF}^" 2>/dev/null || true)
-            EXTRA=()
-          fi
-          if [ -n "$PREV" ]; then RANGE="${PREV}..${TARGET_REF}"; else RANGE="${TARGET_REF}"; fi
-          echo "::notice::release notes 范围 = ${RANGE} (tag=${TAG})"
-          # GH Release body + TG 文本源（带 markdown 链接、分组、PR、贡献者）
-          git cliff "$RANGE" --tag "$TAG" "${EXTRA[@]}" --strip header --output release_notes.md
-          # AltStore localizedDescription 用的 plain 文本（无 markdown 链接）
-          git cliff "$RANGE" --tag "$TAG" "${EXTRA[@]}" --strip all \
-            --body "$(cat .github/cliff-plain.tera)" \
-            --output release_notes.txt
-
-      - name: Fallback - Generate release notes (legacy bash)
-        if: steps.cliff_notes.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          bash scripts/ci/linux/install_dependencies.sh manifests
+          python3 scripts/ci/generate_distribution_manifests.py \
+            --version "${{ needs.release_metadata.outputs.version }}" \
+            --repo "${{ github.repository }}" \
+            --aur-srcinfo
+      - name: 生成 SHA-256 校验文件
+        working-directory: dist
         run: |
-          echo "::warning::git-cliff 失败，回退到 legacy bash"
-          preTag=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name' 2>/dev/null || echo "")
-          out="release_notes.md"
-          > "$out"
-          if [ -n "$preTag" ] && git rev-parse --verify "refs/tags/${preTag}" >/dev/null 2>&1; then
-            range="${preTag}..HEAD"
-          else
-            range="HEAD"
-          fi
-          git log --no-merges --pretty=format:"- %s" "$range" | \
-            grep -v 'Update changelog' | \
-            grep -v 'Co-Authored-By: Release Script' | \
-            grep -v '^- chore: bump version to ' >> "$out" || true
-          echo "" >> "$out"
-          cp release_notes.md release_notes.txt
-
-      - name: Compose release notes (highlights + folded detail)
-        run: |
-          python3 scripts/ci/compose_release_notes.py \
-            --tag "${{ needs.release_metadata.outputs.tag_name }}" \
-            --stable "${{ needs.release_metadata.outputs.is_stable }}"
-
-      - name: Append release template
-        env:
-          TARGET_REPO: ${{ github.repository }}
-          TARGET_VERSION: ${{ needs.release_metadata.outputs.version }}
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-
-          template = Path(".github/release_template.md").read_text(encoding="utf-8")
-          rendered = (
-              template
-              .replace("REPO", os.environ["TARGET_REPO"])
-              .replace("VERSION", os.environ["TARGET_VERSION"])
-          )
-          with Path("release_notes.md").open("a", encoding="utf-8") as notes:
-              notes.write(rendered)
-          PY
-
-      - name: Generate Homebrew and WinGet manifests
-        if: needs.release_metadata.outputs.is_stable == 'true'
-        run: |
-          if [ -f "./dist/fluxdo-macos-arm64.dmg" ] && \
-             [ -f "./dist/fluxdo-macos-x86_64.dmg" ] && \
-             [ -f "./dist/fluxdo-windows-x86_64-setup.exe" ]; then
-            python3 scripts/ci/generate_distribution_manifests.py \
-              --version "${{ needs.release_metadata.outputs.version }}" \
-              --repo "${{ github.repository }}"
-          else
-            echo "::notice::当前为部分平台构建，跳过全量包管理器分发清单生成"
-          fi
-
-      - name: Generate SHA256 checksums
-        run: |
-          cd ./dist
-          for file in $(find . -type f -not -name "*.sha256" | sort); do
-            sha256sum "$file" > "${file}.sha256"
+          for file in ./*; do
+            sha256sum "$file" > "$file.sha256"
           done
-
-      - name: Publish release for core version
+      - name: 核对完整产物并发布
         id: release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           args=(
             --tag "${{ needs.release_metadata.outputs.tag_name }}"
@@ -921,204 +594,93 @@ jobs:
           if [[ "${{ needs.release_metadata.outputs.ensure_tag }}" == "true" ]]; then
             args+=(--ensure-tag --target-commitish "${{ github.sha }}")
           fi
-          if [[ "${{ needs.release_metadata.outputs.platform }}" != "all" ]]; then
-            args+=(--keep-existing-assets)
-          fi
           if [[ "${{ needs.release_metadata.outputs.force_prerelease }}" == "true" ]]; then
             args+=(--force-prerelease)
           fi
+          if [[ "${{ needs.release_metadata.outputs.sparkle_enabled }}" != "true" ]]; then
+            args+=(--allow-missing-appcast)
+          fi
+          if [[ "${{ needs.release_metadata.outputs.platform }}" != "all" ]]; then
+            args+=(--allow-partial --keep-existing-assets)
+          fi
           python3 scripts/ci/publish_release.py "${args[@]}"
 
-      - name: Upload Telegram release notes snapshot
-        if: needs.release_metadata.outputs.telegram_enabled == 'true' && steps.release.outputs.published == 'true'
-        uses: actions/upload-artifact@v4
+  altstore:
+    needs: [release_metadata, publish]
+    if: >-
+      needs.publish.outputs.published == 'true' &&
+      needs.release_metadata.outputs.channel == 'stable' &&
+      needs.release_metadata.outputs.platform == 'all' &&
+      needs.publish.outputs.ipa_size != ''
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: altstore-gh-pages
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+      - *notes
+      - name: 更新 AltStore 版本历史
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/ci/altstore.py --tag "${{ needs.release_metadata.outputs.tag_name }}" --size "${{ needs.publish.outputs.ipa_size }}"
+      - uses: peaceiris/actions-gh-pages@v4
         with:
-          name: release-notes-telegram-internal
-          path: |
-            release_notes_tg.md
-            release_notes_detail.md
-          retention-days: 1
-          if-no-files-found: ignore
-          overwrite: true
-
-      - name: Update AltStore Source
-        id: altstore
-        if: needs.release_metadata.outputs.is_stable == 'true' && steps.release.outputs.published == 'true'
-        run: |
-          if [ ! -f "./dist/fluxdo-unsigned.ipa" ]; then
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::未包含 iOS IPA 产物，跳过 AltStore 与 GitHub Pages 更新"
-            exit 0
-          fi
-          VERSION="${{ needs.release_metadata.outputs.version }}"
-          TAG="${{ needs.release_metadata.outputs.tag_name }}"
-          VERSION_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/fluxdo-unsigned.ipa"
-          IPA_SIZE=$(stat -c%s "./dist/fluxdo-unsigned.ipa" 2>/dev/null || stat -f%z "./dist/fluxdo-unsigned.ipa")
-          # 从 plain 版本按段落边界截断到 1500 字符以内，避免硬截到段落中间
-          VERSION_DESC=$(awk 'BEGIN{RS=""; ORS="\n\n"; n=0} {n+=length($0)+2; if(n>1500) exit; print}' release_notes.txt)
-
-          # 尝试从 gh-pages 获取已有的 source.json（保留历史版本）
-          EXISTING_SOURCE=""
-          if git fetch origin gh-pages 2>/dev/null; then
-            EXISTING_SOURCE=$(git show origin/gh-pages:source.json 2>/dev/null || echo "")
-          fi
-
-          if [ -n "$EXISTING_SOURCE" ]; then
-            echo "$EXISTING_SOURCE" | jq \
-              --arg ver "$VERSION" \
-              --arg date "$VERSION_DATE" \
-              --arg url "$DOWNLOAD_URL" \
-              --argjson size "$IPA_SIZE" \
-              --arg desc "$VERSION_DESC" \
-              '.apps[0].versions = [{
-                "version": $ver,
-                "date": $date,
-                "downloadURL": $url,
-                "size": $size,
-                "localizedDescription": $desc
-              }] + [.apps[0].versions[] | select(.version != $ver)]' \
-              > altstore/source.json
-          else
-            jq \
-              --arg ver "$VERSION" \
-              --arg date "$VERSION_DATE" \
-              --arg url "$DOWNLOAD_URL" \
-              --argjson size "$IPA_SIZE" \
-              --arg desc "$VERSION_DESC" \
-              '.apps[0].versions = [{
-                "version": $ver,
-                "date": $date,
-                "downloadURL": $url,
-                "size": $size,
-                "localizedDescription": $desc
-              }]' \
-              altstore/source.json > altstore/source_tmp.json
-            mv altstore/source_tmp.json altstore/source.json
-          fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare GitHub Pages
-        if: needs.release_metadata.outputs.is_stable == 'true' && steps.release.outputs.published == 'true' && steps.altstore.outputs.ready == 'true'
-        run: |
-          mkdir -p gh-pages-deploy
-          cp altstore/source.json gh-pages-deploy/
-          icon_src=$(ls ios/Runner/Assets.xcassets/AppIcon.appiconset/*1024* 2>/dev/null | grep -iv dark | head -n1)
-          if [ -z "$icon_src" ]; then
-            echo "::error::未找到 1024 App Icon，无法生成 gh-pages icon.png"
-            exit 1
-          fi
-          cp "$icon_src" gh-pages-deploy/icon.png
-
-      - name: Deploy to GitHub Pages
-        if: needs.release_metadata.outputs.is_stable == 'true' && steps.release.outputs.published == 'true' && steps.altstore.outputs.ready == 'true'
-        continue-on-error: true
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+          github_token: ${{ github.token }}
           publish_dir: ./gh-pages-deploy
           keep_files: false
 
   changelog:
-    needs:
-      - release_metadata
-      - upload
-    runs-on: ubuntu-latest
+    needs: [release_metadata, publish]
     if: >-
-      needs.release_metadata.outputs.is_stable == 'true' &&
-      needs.upload.outputs.published == 'true' &&
+      needs.publish.outputs.published == 'true' &&
+      needs.release_metadata.outputs.channel == 'stable' &&
       needs.release_metadata.outputs.platform == 'all'
     continue-on-error: true
+    runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: changelog-main
+      queue: max
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: refs/heads/main
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify tag is reachable from main
-        id: check_main
-        run: |
-          git fetch --tags --force
-          tag="${{ needs.release_metadata.outputs.tag_name }}"
-          if git merge-base --is-ancestor "${tag}^{commit}" HEAD 2>/dev/null; then
-            echo "can_update=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "can_update=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::标签 ${tag} 不在 main 分支历史内，跳过回写 main 的 CHANGELOG.md"
-          fi
-
-      - name: Install git-cliff
-        if: steps.check_main.outputs.can_update == 'true'
-        uses: taiki-e/install-action@v2
+          ref: main
+      - uses: taiki-e/install-action@v2
         with:
           tool: git-cliff
-
-      - name: Generate CHANGELOG.md (cliff, beta folded into stable)
-        if: steps.check_main.outputs.can_update == 'true'
-        id: cliff
-        continue-on-error: true
+      - name: 更新主分支日志
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.release_metadata.outputs.tag_name }}
         run: |
-          git cliff \
-            --tag "${{ needs.release_metadata.outputs.tag_name }}" \
-            --ignore-tags '.*-(alpha|beta|rc).*' \
-            --output CHANGELOG.md
-
-      - name: Fallback - Generate Changelog (legacy bash)
-        if: steps.check_main.outputs.can_update == 'true' && steps.cliff.outcome == 'failure'
-        run: |
-          echo "::warning::git-cliff 失败，回退到 legacy bash 拼接"
-          last_ver=$(grep -m1 '^## ' CHANGELOG.md 2>/dev/null | sed 's/^## //' || echo "")
-
-          tags=($(git tag --merged HEAD --sort=-creatordate))
-
-          temp="NEW_CHANGELOG.md"
-          > "$temp"
-
-          for i in "${!tags[@]}"; do
-              curr="${tags[i]}"
-              [[ "$curr" == "$last_ver" ]] && break
-
-              prev="${tags[i+1]}"
-              range="${prev:+$prev..}$curr"
-
-              echo -e "## $curr\n" >> "$temp"
-              git log --no-merges --pretty=format:"- %s" "$range" | \
-                grep -v 'Update changelog' | \
-                grep -v 'Co-Authored-By: Release Script' | \
-                grep -v '^- chore: bump version to ' >> "$temp" || true
-              echo "" >> "$temp"
-          done
-
-          [ -f CHANGELOG.md ] && cat CHANGELOG.md >> "$temp"
-          mv "$temp" CHANGELOG.md
-
-      - name: Commit Changelog
-        if: steps.check_main.outputs.can_update == 'true'
-        run: |
+          git fetch --tags --force
+          if ! git merge-base --is-ancestor "${TAG_NAME}^{commit}" HEAD 2>/dev/null; then
+            echo "::notice::标签 ${TAG_NAME} 不在 main 分支历史内，跳过回写 main 的 CHANGELOG.md"
+            exit 0
+          fi
+          latest=$(git describe --tags --match 'v[0-9]*' --exclude='*-*' --abbrev=0 HEAD 2>/dev/null || echo "")
+          if [[ "$latest" != "$TAG_NAME" ]]; then
+            echo "主分支最新标签为 $latest，跳过旧版日志写回"
+            exit 0
+          fi
+          bash scripts/ci/release_notes.sh "$TAG_NAME" changelog
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           git add CHANGELOG.md
           if ! git diff --cached --quiet; then
-            git commit -m "chore(changelog): regenerate for ${{ needs.release_metadata.outputs.tag_name }} [skip ci]"
+            git commit -m "chore(changelog): 更新 $TAG_NAME 的发布日志 [skip ci]"
             git push || echo "::warning::回写 main 分支 CHANGELOG.md 失败（可能启用了分支保护），已跳过且不影响 Release 发布"
           fi
 
   telegram:
-    needs:
-      - release_metadata
-      - upload
-    if: >-
-      needs.release_metadata.outputs.telegram_enabled == 'true' &&
-      needs.upload.outputs.published == 'true'
+    needs: [release_metadata, publish]
+    if: needs.publish.outputs.published == 'true' && needs.release_metadata.outputs.telegram == 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     services:
       telegram-bot-api:
         image: aiogram/telegram-bot-api:latest
@@ -1128,27 +690,20 @@ jobs:
         ports:
           - 8081:8081
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download release artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: ./dist/
-          pattern: artifact-*
-          merge-multiple: true
-
-      - name: Download Telegram release notes
-        uses: actions/download-artifact@v4
-        with:
-          name: release-notes-telegram-internal
-          path: .
-
+      - *source
+      - name: 确认此标签仍在公开发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.release_metadata.outputs.tag_name }}
+        run: gh release view "$TAG_NAME" --json isDraft --jq '.isDraft' | grep -qx false
+      - *notes
+      - *downloads
+      - run: python -m pip install requests
       - name: Wait for telegram-bot-api
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
-          for i in {1..20}; do
+          for _ in {1..20}; do
             if curl -sf "http://localhost:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
               echo "telegram-bot-api is ready"
               exit 0
@@ -1164,10 +719,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           VERSION: ${{ needs.release_metadata.outputs.version }}
-          IS_PRERELEASE: ${{ needs.release_metadata.outputs.is_prerelease }}
+          IS_PRERELEASE: ${{ needs.release_metadata.outputs.channel == 'prerelease' }}
           TELEGRAM_API_BASE: http://localhost:8081
           RELEASE_NOTES_FILE: release_notes_tg.md
-        run: |
-          python -m pip install --upgrade pip
-          pip install requests
-          python release_telegram.py
+        run: python release_telegram.py

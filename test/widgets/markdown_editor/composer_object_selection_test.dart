@@ -1,9 +1,15 @@
+import '../../helpers/flux_button_finder.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'dart:convert';
 import 'dart:async' show unawaited;
-import 'package:material_ui/material_ui.dart';
+import 'package:fluxdo/theme/app_theme.dart' show AppThemeBridge;
+import 'package:fluxdo/theme/seed_palette.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_block_hover.dart';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -81,17 +87,16 @@ Future<void> _pump(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
+          builder: (context, child) => AppThemeBridge(child: child!),
           scrollBehavior: const DesktopScrollInteractionBehavior(),
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
           navigatorObservers: [if (focusGuard) KeyboardFocusGuard()],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.macOS : TargetPlatform.android,
-            brightness: dark ? Brightness.dark : Brightness.light,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7), brightness: dark ? Brightness.dark : Brightness.light),
           ),
           home: Builder(
             builder: (context) => MediaQuery(
@@ -102,9 +107,9 @@ Future<void> _pump(
               ),
               child: RepaintBoundary(
                 key: const ValueKey('capture-workbench'),
-                child: Scaffold(
+                child: FluxScaffold(
                   resizeToAvoidBottomInset: false,
-                  appBar: AppBar(title: const Text('新话题')),
+                  appBar: FluxPageBar(title: const Text('新话题')),
                   body: child,
                 ),
               ),
@@ -449,7 +454,7 @@ void main() {
     await tester.enterText(search, '标题');
     await tester.pump();
     final titleIds = buttonPicker.results.map((choice) => choice.id).toList();
-    expect(titleIds, ['h1', 'h2', 'h3', 'h4']);
+    expect(titleIds, ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
     expect((editor.state.blocks.first as TextBlock).content.text, isEmpty);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
@@ -467,7 +472,7 @@ void main() {
     editor.state.insertText('标题');
     await tester.pump();
     expect(slashPicker.results.map((choice) => choice.id), titleIds);
-    expect(tester.widget<TextField>(search).controller!.text, '标题');
+    expect(tester.widget<FluxTextField>(search).controller!.text, '标题');
     expect(editor.focusNode!.hasPrimaryFocus, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -694,18 +699,16 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('图片控件是一整个点击区，玻璃开关切换不重建按钮或丢失选中', (tester) async {
+  testWidgets('图片控件是一整个点击区，模糊开关切换不重建按钮或丢失选中', (tester) async {
     final controller = TextEditingController();
-    final settings = ValueNotifier(
-      const GlassSettings(level: GlassEffectLevel.basic),
-    );
+    final settings = ValueNotifier(const BlurSettings());
     await _pump(
       tester,
-      ValueListenableBuilder<GlassSettings>(
+      ValueListenableBuilder<BlurSettings>(
         valueListenable: settings,
         child: RichComposerEditor(controller: controller),
         builder: (_, value, child) =>
-            GlassSettingsScope(settings: value, child: child!),
+            BlurSettingsScope(settings: value, child: child!),
       ),
       desktop: true,
       width: 1200,
@@ -717,26 +720,26 @@ void main() {
     );
     final handle = find.byKey(const ValueKey('composer-block-hover-select'));
     expect(
-      find.descendant(of: surface, matching: find.byType(TextButton)),
+      find.descendant(of: surface, matching: findFluxButton(FluxButtonVariant.plain)),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: surface, matching: find.byType(IconButton)),
+      find.descendant(of: surface, matching: find.byType(FluxIconButton)),
       findsNothing,
     );
-    expect(
-      find.descendant(of: surface, matching: find.byType(BackdropFilter)),
-      findsWidgets,
+    final activeBlur = find.descendant(
+      of: surface,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is BackdropFilter && widget.enabled,
+      ),
     );
+    expect(activeBlur, findsOneWidget);
     final element = tester.element(handle);
     final bounds = tester.getRect(handle);
     final selected = h.state.selection;
-    settings.value = const GlassSettings(enabled: false);
+    settings.value = const BlurSettings(enabled: false);
     await tester.pump();
-    expect(
-      find.descendant(of: surface, matching: find.byType(BackdropFilter)),
-      findsNothing,
-    );
+    expect(activeBlur, findsNothing);
     expect(tester.element(handle), same(element));
     expect(tester.getRect(handle), bounds);
     expect(h.state.selection, selected);
@@ -783,7 +786,8 @@ void main() {
     await tester.pump();
     final document = tester.getRect(find.byType(FluxdoEditor));
     expect(document.left, closeTo(630 - document.right, .1));
-    expect(document.left, lessThanOrEqualTo(48));
+    // 窄窗把手与页头返回键共用边栏，正文两侧不额外重复留白。
+    expect(document.left, ComposerBlockHover.gutterFor(630, desktop: true));
     final handle = find.byKey(const ValueKey('composer-block-hover-select'));
     expect(tester.getSize(handle).width, 32);
     await tester.tap(handle, kind: PointerDeviceKind.mouse);
@@ -1167,7 +1171,7 @@ void main() {
   });
 
   for (final desktop in [false, true]) {
-    testWidgets('空白正文点画布即聚焦首行，末行有内容才显示续写入口 desktop=$desktop', (tester) async {
+    testWidgets('空文档点击画布聚焦首行，文末有空行时复用且不显示续写提示 desktop=$desktop', (tester) async {
       final controller = TextEditingController();
       await _pump(
         tester,
@@ -1210,10 +1214,19 @@ void main() {
       expect(editor.state.textBlockById(first)!.content.text, '正文');
       expect(hint, findsNothing);
       expect(tail, findsOneWidget);
+      expect(find.text('点击此处继续输入'), findsNothing);
 
       editor.state.insertText('\n  ');
       await tester.pump();
       expect(tail, findsNothing);
+      final revision = editor.state.docRevision;
+      await tester.tapAt(
+        point,
+        kind: desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch,
+      );
+      await tester.pump();
+      expect(editor.state.docRevision, revision);
+      expect(editor.state.selection!.extent.offset, '正文\n  '.length);
       editor.state.insertText('下一行');
       await tester.pump();
       expect(tail, findsOneWidget);
@@ -1276,7 +1289,18 @@ void main() {
         initialCount,
         reason: '预留续写行不属于已保存的文档',
       );
-      await tester.tap(tail);
+      expect(find.text('点击此处继续输入'), findsNothing);
+      final blank = tester.getRect(find.byType(FluxdoEditor)).bottomCenter -
+          const Offset(0, 36);
+      expect(blank.dy, greaterThan(tester.getBottomLeft(tail).dy));
+      final kind = desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
+      final drag = await tester.startGesture(blank, kind: kind);
+      await drag.moveBy(const Offset(0, -80));
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+      expect(editor.state.blocks.length, initialCount, reason: '拖动不能触发续写');
+      await tester.tapAt(blank, kind: kind);
       await tester.pump();
       await tester.pump();
       expect(editor.state.blocks.length, initialCount + 1);
@@ -1286,8 +1310,10 @@ void main() {
       expect(editor.state.selection!.extent.blockId, last.id);
       expect(tail, findsNothing);
       final revision = editor.state.docRevision;
-      editor.state.continueAfterDocument();
+      await tester.tapAt(blank, kind: kind);
+      await tester.pump();
       expect(editor.state.docRevision, revision, reason: '重复续写只聚焦已有空段');
+      expect(editor.state.selection!.extent.blockId, last.id);
       editor.state.undo();
       await tester.pump();
       expect(editor.state.blocks.length, initialCount);
@@ -2041,10 +2067,22 @@ void main() {
     state.pastePlainText(text);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.longPress(find.text(text));
+    // 段落会铺满正文宽度，中心点可能已在行末空白。长按实际字形。
+    final paragraph = tester.renderObject<RenderParagraph>(find.text(text));
+    final glyph = paragraph.getBoxesForSelection(
+      const TextSelection(baseOffset: 2, extentOffset: 3),
+    ).first.toRect();
+    await tester.longPressAt(paragraph.localToGlobal(glyph.center));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(const ValueKey('composer-object-toolbar')), findsNothing);
+    expect(state.selection!.isCollapsed, isFalse);
+    expect(state.selection!.extent.offset - state.selection!.base.offset, lessThan(text.length));
+    final more = find.byKey(StandardComponentType.moreButton.key).hitTestable();
+    if (more.evaluate().isNotEmpty) {
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+    }
     expect(find.text('块操作').hitTestable(), findsOneWidget);
     await tester.tap(find.text('块操作'));
     await tester.pump();

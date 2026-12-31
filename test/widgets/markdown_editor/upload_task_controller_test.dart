@@ -1,13 +1,17 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/upload_task_panel.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/task_controller.dart';
+import '../../helpers/app_icon_finder.dart';
 
 UploadResult result() =>
     UploadResult(shortUrl: 'upload://example', originalFilename: '图片.png');
@@ -30,8 +34,8 @@ void main() {
     await tester.pump();
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: Align(
               alignment: Alignment.bottomCenter,
               child: SizedBox(
@@ -44,9 +48,9 @@ void main() {
       ),
     );
     expect(tester.getSize(find.byType(ChatUploadStrip)).height, 88);
-    expect(find.byType(ListTile), findsNothing);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-    await tester.tap(find.byType(IconButton));
+    expect(find.byType(FluxListRow), findsNothing);
+    expect(findAppIcon(AppIcons.check), findsOneWidget);
+    await tester.tap(find.byType(FluxIconButton));
     await tester.pump();
     expect(controller.tasks, isEmpty);
     expect(tester.takeException(), isNull);
@@ -56,12 +60,12 @@ void main() {
     final controller = UploadTaskController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(
-      MaterialApp(home: UploadTaskPanel(controller: controller)),
+      AppWindow(home: UploadTaskPanel(controller: controller)),
     );
-    expect(find.byType(ListTile), findsNothing);
+    expect(find.byType(FluxListRow), findsNothing);
     controller.add(request((_, _) async => result()));
     await tester.pump();
-    expect(find.byType(ListTile), findsNothing);
+    expect(find.byType(FluxListRow), findsNothing);
     controller.clearSucceeded();
     expect(controller.tasks, isEmpty);
   });

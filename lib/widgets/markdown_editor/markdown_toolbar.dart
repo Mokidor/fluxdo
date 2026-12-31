@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart'
     show
         observeModifierKeyEvent,
         primaryModifierHeldForReversibleAction,
         shiftModifierHeld;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -36,6 +37,12 @@ import 'cursor_swipe_control.dart';
 import 'composer_shortcuts.dart';
 import 'ai_content_block.dart';
 import 'editor_tools.dart';
+import 'composer_target.dart';
+import 'composer_elements.dart';
+import 'composer_element_dialog.dart';
+import 'calendar_source.dart';
+import 'source_list_edit.dart';
+import 'source_image_group.dart';
 import 'emoji_popover.dart';
 import 'media_upload_helper.dart';
 import 'live_photo_upload.dart';
@@ -43,14 +50,12 @@ import 'uploads/task_controller.dart';
 import 'uploads/upload_task_panel.dart';
 import 'uploads/markdown_insertion_anchor.dart';
 import 'voice_recorder_sheet.dart';
-import 'image_upload_dialog.dart';
 import 'content_actions_button.dart';
 import 'content_actions_providers.dart';
 import 'link_insert_dialog.dart';
 import 'poll_builder_dialog.dart';
 import 'template_insert_dialog.dart';
 
-import 'package:common_ui/common_ui.dart';
 
 import '../../../../../l10n/s.dart';
 
@@ -394,6 +399,86 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     }
   }
 
+  void clearInlineFormatting() {
+    clearInlineFormattingInController(widget.controller);
+    widget.focusNode?.requestFocus();
+  }
+
+  void applyLineAction(SourceLineAction action) {
+    widget.controller.value = editSourceLines(widget.controller.value, action);
+    widget.focusNode?.requestFocus();
+  }
+
+  void applyStyle(ComposerStyle style) {
+    if (style == ComposerStyle.underline) return insertUnderline();
+    wrapSelection(
+      '<${style.tag}>',
+      '</${style.tag}>',
+      placeholder: style.label(context.l10n),
+    );
+    widget.focusNode?.requestFocus();
+  }
+
+  Future<void> insertElement(
+    ComposerElement element, {
+    bool fromCommand = false,
+  }) async {
+    if (!composerToolAvailable(context, element.name)) return;
+    if (element.wrapsImages) {
+      return wrapImagesInGrid(carousel: element == ComposerElement.carousel);
+    }
+    final range = _uploadAnchors.captureRange();
+    try {
+      if (element == ComposerElement.calendar && !fromCommand) {
+        final existing = await CalendarSource.find(widget.controller.text);
+        if (!mounted) return;
+        if (existing != null) {
+          await existing.editDraft(context, widget.controller);
+          return;
+        }
+      }
+      final selected = fromCommand
+          ? ''
+          : widget.controller.text.substring(range.start, range.end);
+      final snippet = await composeElement(context, element, selected);
+      if (snippet == null || !mounted) return;
+      final text = widget.controller.text;
+      final start = range.start;
+      final end = range.rangeDirty ? start : range.end;
+      final inline =
+          element.inline ||
+          (element == ComposerElement.wrap && !snippet.contains('\n'));
+      final prefix = inline || start == 0 || text[start - 1] == '\n'
+          ? ''
+          : '\n\n';
+      final suffix = inline
+          ? ''
+          : end == text.length
+          ? '\n'
+          : '\n\n';
+      final placeholder = selected.isNotEmpty
+          ? null
+          : switch (element) {
+              ComposerElement.footnote => context.l10n.editor_footnote,
+              ComposerElement.excerpt => context.l10n.editor_excerptPlaceholder,
+              _ => null,
+            };
+      _uploadAnchors.replaceRange(
+        range,
+        '$prefix$snippet$suffix',
+        selectionBuilder: placeholder == null ? null : (start, _) {
+          final offset = start + prefix.length + snippet.indexOf(placeholder);
+          return TextSelection(baseOffset: offset, extentOffset: offset + placeholder.length);
+        },
+      );
+    } catch (_) {
+      if (mounted) _showToast(context.l10n.editor_insertFailed);
+    } finally {
+      _uploadAnchors.releaseRange(range);
+      if (mounted) widget.focusNode?.requestFocus();
+    }
+  }
+
   /// 插入文本到光标位置
   void insertText(String text) {
     final selection = widget.controller.selection;
@@ -558,61 +643,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     );
   }
 
-  static final _headingPrefixRe = RegExp(r'^#{1,6}[ \t]+');
-
-  /// 清除当前行或选中各行的 Markdown 标题前缀（`Cmd/Ctrl+Alt+0`）。
-  void clearHeadingPrefix() {
-    final selection = widget.controller.selection;
-    final text = widget.controller.text;
-    if (!selection.isValid) return;
-
-    final lines = _selectedLineRanges(text, selection);
-    final edits = <(int start, int removeLen)>[];
-    final buffer = StringBuffer();
-    var pos = 0;
-    for (final (lineStart, lineEnd) in lines) {
-      if (lineStart > pos) {
-        buffer.write(text.substring(pos, lineStart));
-      }
-      final line = text.substring(lineStart, lineEnd);
-      final match = _headingPrefixRe.firstMatch(line);
-      if (match != null) {
-        final removeLen = match.end;
-        buffer.write(line.substring(removeLen));
-        edits.add((lineStart, removeLen));
-      } else {
-        buffer.write(line);
-      }
-      pos = lineEnd;
-    }
-    if (edits.isEmpty) return;
-    if (pos < text.length) {
-      buffer.write(text.substring(pos));
-    }
-    final newText = buffer.toString();
-
-    int mapOffset(int offset) {
-      var mapped = offset;
-      for (final (editStart, removeLen) in edits) {
-        if (offset >= editStart + removeLen) {
-          mapped -= removeLen;
-        } else if (offset > editStart) {
-          mapped -= offset - editStart;
-        }
-      }
-      return mapped.clamp(0, newText.length);
-    }
-
-    final base = selection.baseOffset.clamp(0, text.length);
-    final extent = selection.extentOffset.clamp(0, text.length);
-    widget.controller.value = TextEditingValue(
-      text: newText,
-      selection: TextSelection(
-        baseOffset: mapOffset(base),
-        extentOffset: mapOffset(extent),
-      ),
-    );
-  }
+  /// 清除当前行或选中各行的 Markdown 标题前缀。
+  void clearHeadingPrefix() =>
+      clearHeadingPrefixInController(widget.controller);
 
   /// 插入下划线标记 `[u]...[/u]`。
   void insertUnderline() {
@@ -865,127 +898,22 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     widget.focusNode?.requestFocus();
   }
 
-  /// 将选中的图片包裹为网格
-  /// 如果没有选中，则查找光标附近的连续图片
-  void wrapImagesInGrid() {
-    final text = widget.controller.text;
-    final selection = widget.controller.selection;
-    if (!selection.isValid) return;
-
-    // 图片 markdown 正则：![alt](url) 或 ![alt](url "title")
-    final imageRegex = RegExp(r'!\[[^\]]*\]\([^)]+\)');
-
-    // 如果有选中文本，检查是否包含图片
-    if (selection.start != selection.end) {
-      final selectedText = text.substring(selection.start, selection.end);
-      final images = imageRegex.allMatches(selectedText).toList();
-
-      if (images.length >= 2) {
-        // 选中区域包含多张图片，直接包裹
-        final wrappedText = '[grid]\n$selectedText\n[/grid]';
-        final newText = text.replaceRange(
-          selection.start,
-          selection.end,
-          wrappedText,
-        );
-
-        widget.controller.value = TextEditingValue(
-          text: newText,
-          selection: TextSelection.collapsed(
-            offset: selection.start + wrappedText.length,
-          ),
-        );
-        widget.focusNode?.requestFocus();
-        return;
-      }
-    }
-
-    // 没有选中或选中区域图片不足，查找所有连续图片块
-    final allImages = imageRegex.allMatches(text).toList();
-    if (allImages.length < 2) {
-      // 图片数量不足
-      _showToast(S.current.toolbar_gridMinImages);
-      return;
-    }
-
-    // 查找光标所在位置附近的连续图片块
-    final cursorPos = selection.start;
-
-    // 找到包含光标位置的连续图片组
-    int? groupStart;
-    int? groupEnd;
-    int consecutiveStart = 0;
-
-    for (int i = 0; i < allImages.length; i++) {
-      final match = allImages[i];
-
-      // 检查是否与前一个图片连续（之间只有空白）
-      if (i == 0) {
-        consecutiveStart = i;
-      } else {
-        final prevMatch = allImages[i - 1];
-        final between = text.substring(prevMatch.end, match.start);
-        if (between.trim().isNotEmpty) {
-          // 不连续，开始新组
-          consecutiveStart = i;
-        }
-      }
-
-      // 检查光标是否在这个图片附近
-      if (cursorPos >= allImages[consecutiveStart].start &&
-          cursorPos <= match.end + 10) {
-        groupStart = allImages[consecutiveStart].start;
-        groupEnd = match.end;
-
-        // 继续查找后续连续的图片
-        for (int j = i + 1; j < allImages.length; j++) {
-          final nextMatch = allImages[j];
-          final between = text.substring(allImages[j - 1].end, nextMatch.start);
-          if (between.trim().isEmpty) {
-            groupEnd = nextMatch.end;
-          } else {
-            break;
-          }
-        }
-        break;
-      }
-    }
-
-    if (groupStart == null || groupEnd == null) {
-      // 找不到光标附近的图片组，使用所有图片
-      groupStart = allImages.first.start;
-      groupEnd = allImages.last.end;
-    }
-
-    // 检查选中的图片数量
-    final groupText = text.substring(groupStart, groupEnd);
-    final groupImages = imageRegex.allMatches(groupText).toList();
-
-    if (groupImages.length < 2) {
-      _showToast(S.current.toolbar_gridNeedConsecutive);
-      return;
-    }
-
-    // 检查是否已经在 grid 内
-    final beforeGroup = text.substring(0, groupStart);
-    final afterGroup = text.substring(groupEnd);
-    if (beforeGroup.trimRight().endsWith('[grid]') &&
-        afterGroup.trimLeft().startsWith('[/grid]')) {
+  /// 对选区或相邻的图片切换布局。空光标处允许直接选择并上传一批图片。
+  Future<void> wrapImagesInGrid({bool carousel = false}) async {
+    final value = widget.controller.value;
+    final updated = sourceImageGroup(value, carousel: carousel);
+    if (updated == value) {
       _showToast(S.current.toolbar_imagesAlreadyInGrid);
-      return;
+    } else if (updated != null) {
+      widget.controller.value = updated;
+      widget.focusNode?.requestFocus();
+    } else if (value.selection.isCollapsed) {
+      await pickAndUploadImages(
+        groupOpening: imageGroupOpening(carousel: carousel),
+      );
+    } else {
+      _showToast(S.current.toolbar_gridNeedConsecutive);
     }
-
-    // 包裹图片
-    final wrappedText = '[grid]\n$groupText\n[/grid]';
-    final newText = text.replaceRange(groupStart, groupEnd, wrappedText);
-
-    widget.controller.value = TextEditingValue(
-      text: newText,
-      selection: TextSelection.collapsed(
-        offset: groupStart + wrappedText.length,
-      ),
-    );
-    widget.focusNode?.requestFocus();
   }
 
   void _showToast(String message) {
@@ -996,13 +924,18 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   Future<void> insertTemplate(BuildContext context) async {
     final range = _uploadAnchors.captureRange();
     try {
+      final target = ComposerTarget.of(context);
       final template = await showTemplateInsertDialog(context);
       if (!mounted) return;
       if (template == null) {
         widget.focusNode?.requestFocus();
         return;
       }
-      _uploadAnchors.replaceRange(range, template.content);
+      final resolved = await target.resolve(template);
+      if (!mounted) return;
+      if (_uploadAnchors.replaceRange(range, resolved.content)) {
+        target.applyTemplateTitle(resolved.title);
+      }
       widget.focusNode?.requestFocus();
     } finally {
       _uploadAnchors.releaseRange(range);
@@ -1118,6 +1051,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     required bool image,
     PreparedMediaUpload? media,
     UploadDisposed? onDispose,
+    ValueChanged<String>? onInserted,
   }) {
     _uploads.add(
       UploadTaskRequest(
@@ -1139,17 +1073,16 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                     onProgress: progress,
                   ),
         onCompleted: (task, result) {
-          if (!mounted || !_uploads.isDeliveryActive(task.id, task.generation)) {
+          if (!mounted ||
+              !_uploads.isDeliveryActive(task.id, task.generation)) {
             return;
           }
           _seedUploadCache(result);
-          _uploadAnchors.insertBlock(
-            anchor,
-            media?.markdown(result) ??
-                (image
-                    ? result.toMarkdown(alt: name)
-                    : result.toAutoMarkdown()),
-          );
+          final markdown =
+              media?.markdown(result) ??
+              (image ? result.toMarkdown(alt: name) : result.toAutoMarkdown());
+          _uploadAnchors.insertBlock(anchor, markdown);
+          onInserted?.call(markdown);
         },
       ),
     );
@@ -1162,169 +1095,87 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     MarkdownInsertionAnchor? insertionAnchor,
     PickedPhotoLease? photoLease,
     List<String> extraOwnedTempPaths = const <String>[],
-  }) async {
-    final anchor = insertionAnchor ?? _uploadAnchors.capture();
-    var registered = false;
-    PickedPhotoLease? localLease;
-    ImageUploadResult? confirmed;
-    PreparedLivePhotoUpload? live;
-    _uploadingCount++;
-    try {
-      if (!mounted) return;
-      final PickedPhoto photo;
-      if (photoLease != null) {
-        photo = photoLease.photo;
-      } else if (motionPath != null) {
-        photo = PickedPhoto(
-          path: imagePath,
-          name: imageName,
-          motionPath: motionPath,
+  }) => _uploadImages(
+    insertionAnchor: insertionAnchor,
+    loadInitial: () async {
+      try {
+        final lease =
+            photoLease ??
+            PickedPhotoLease(
+              motionPath == null
+                  ? await LivePhotoPicker.fromPath(imagePath, imageName)
+                  : PickedPhoto(
+                      path: imagePath,
+                      name: imageName,
+                      motionPath: motionPath,
+                    ),
+            );
+        return (
+          lease: lease,
+          tempPaths: List<String>.unmodifiable(extraOwnedTempPaths),
         );
-      } else {
-        photo = await LivePhotoPicker.fromPath(imagePath, imageName);
-        localLease = PickedPhotoLease(photo);
+      } catch (_) {
+        await _deleteOwnedTempFiles(extraOwnedTempPaths);
+        rethrow;
       }
-      final activeLease = photoLease ?? localLease;
-      if (!mounted) return;
-      final result = await showImageUploadDialog(
-        context,
-        imagePath: photo.path,
-        imageName: imageName,
-        motionPath: photo.motionPath,
-      );
-      confirmed = result;
-      if (result == null || !mounted) return;
-      live = result.motionPath == null
-          ? null
-          : await prepareLivePhotoUpload(context, result);
-      if (!mounted || (result.motionPath != null && live == null)) return;
-      final preparedLive = live;
-      final ownedExtras = List<String>.unmodifiable(extraOwnedTempPaths);
-      final needsDispose =
-          (activeLease != null && activeLease.photo.hasOwnedTemp) ||
-          preparedLive != null ||
-          result.ownedTempPaths.isNotEmpty ||
-          ownedExtras.isNotEmpty;
-      final UploadDisposed? onDispose = needsDispose
-          ? () async {
-              await activeLease?.release();
-              if (preparedLive != null) {
-                await preparedLive.releaseOwnedFiles();
-              } else {
-                await result.releaseOwnedFiles();
-              }
-              if (ownedExtras.isNotEmpty) {
-                await _deleteOwnedTempFiles(ownedExtras);
-              }
-            }
-          : null;
-      _enqueueUpload(
-        path: result.path,
-        name: result.originalName,
-        anchor: anchor,
-        image: true,
-        media: preparedLive,
-        onDispose: onDispose,
-      );
-      activeLease?.markClaimed();
-      live = null;
-      confirmed = null;
-      registered = true;
-    } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
-    } finally {
-      _uploadingCount--;
-      if (!registered) {
-        _uploadAnchors.release(anchor);
-        if (live != null) {
-          unawaited(live.releaseOwnedFiles());
-        } else if (confirmed != null) {
-          unawaited(confirmed.releaseOwnedFiles());
-        }
-        if (extraOwnedTempPaths.isNotEmpty) {
-          unawaited(_deleteOwnedTempFiles(extraOwnedTempPaths));
-        }
-      }
-      if (localLease != null) {
-        unawaited(localLease.releaseIfUnclaimed());
-      }
-    }
-  }
+    },
+  );
+
+  Future<void> pickAndUploadImages({String? groupOpening}) =>
+      _uploadImages(groupOpening: groupOpening);
 
   /// 在选择器打开前捕获位置，不以网络完成时的光标为准。
-  Future<void> pickAndUploadImages() async {
-    final anchor = _uploadAnchors.capture();
+  Future<void> _uploadImages({
+    String? groupOpening,
+    MarkdownInsertionAnchor? insertionAnchor,
+    Future<EditorPhotoInput> Function()? loadInitial,
+  }) async {
+    final anchors = _uploadAnchors;
+    final anchor = insertionAnchor ?? anchors.capture();
     _uploadingCount++;
-    var leases = <PickedPhotoLease>[];
-    List<ImageUploadResult>? multiResults;
-    final enqueuedResults = <ImageUploadResult>{};
     try {
-      final images = await LivePhotoPicker.pickImages();
-      leases = [for (final image in images) PickedPhotoLease(image)];
-      if (!mounted || leases.isEmpty) return;
-      if (leases.length == 1 ||
-          leases.any((lease) => lease.photo.motionPath != null)) {
-        for (final lease in leases) {
-          if (!mounted) return;
-          await uploadImageFromPath(
-            imagePath: lease.photo.path,
-            imageName: lease.photo.name,
-            motionPath: lease.photo.motionPath,
-            insertionAnchor: _uploadAnchors.fork(anchor),
-            photoLease: lease,
-          );
-        }
-        return;
-      }
-      final results = await showMultiImageUploadDialog(
+      await pickEditorPhotos(
         context,
-        imagePaths: leases.map((e) => e.photo.path).toList(),
-        imageNames: leases.map((e) => e.photo.name).toList(),
+        loadInitial: loadInitial,
+        isCurrent: () => mounted && identical(anchors, _uploadAnchors),
+        showGridHint: groupOpening == imageGroupOpening(carousel: false),
+        enqueue: (uploads) {
+          // 动态短片是独立媒体，不能包进仅支持静态图片的图片组。
+          final batch =
+              groupOpening != null &&
+                  uploads.length >= 2 &&
+                  uploads.every((item) => item.live == null)
+              ? SourceImageBatch(anchors, anchor, uploads.length, groupOpening)
+              : null;
+          for (final (index, upload) in uploads.indexed) {
+            final target = batch?.images[index] ?? anchors.fork(anchor);
+            _enqueueUpload(
+              path: upload.image.path,
+              name: upload.image.originalName,
+              anchor: target,
+              image: true,
+              media: upload.live,
+              onInserted: batch == null
+                  ? null
+                  : (raw) => batch.delivered(index, raw),
+              onDispose: () async {
+                if (batch == null) {
+                  anchors.release(target);
+                } else {
+                  batch.release(index);
+                }
+                await upload.release();
+              },
+            );
+            upload.markEnqueued();
+          }
+        },
       );
-      multiResults = results;
-      if (!mounted || results == null || results.isEmpty) return;
-      // 先创建全部锚点，完成顺序不影响正文中的原始选择顺序。
-      final anchors = [for (final _ in results) _uploadAnchors.fork(anchor)];
-      for (var i = 0; i < results.length; i++) {
-        final result = results[i];
-        final lease =
-            result.sourceIndex >= 0 && result.sourceIndex < leases.length
-            ? leases[result.sourceIndex]
-            : null;
-        final needsDispose =
-            (lease != null && lease.photo.hasOwnedTemp) ||
-            result.ownedTempPaths.isNotEmpty;
-        final UploadDisposed? onDispose = needsDispose
-            ? () async {
-                await lease?.release();
-                await result.releaseOwnedFiles();
-              }
-            : null;
-        _enqueueUpload(
-          path: result.path,
-          name: result.originalName,
-          anchor: anchors[i],
-          image: true,
-          onDispose: onDispose,
-        );
-        enqueuedResults.add(result);
-        lease?.markClaimed();
-      }
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
       _uploadingCount--;
-      _uploadAnchors.release(anchor);
-      if (multiResults != null) {
-        for (final result in multiResults) {
-          if (!enqueuedResults.contains(result)) {
-            unawaited(result.releaseOwnedFiles());
-          }
-        }
-      }
-      if (leases.isNotEmpty) {
-        unawaited(LivePhotoPicker.releaseUnclaimed(leases));
-      }
+      anchors.release(anchor);
     }
   }
 
@@ -1540,17 +1391,19 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     if (ids == null) {
       return [
         for (final tool in editorTools)
-          _buildToolButton(tool, anchored: anchored),
+          if (!tool.definition.legacy &&
+              tool.definition.visible(context, richMode: false))
+            _buildToolButton(tool, anchored: anchored),
       ];
     }
-    final byId = {for (final tool in editorTools) tool.id: tool};
     final undo = widget.undoController;
     return [
       for (final id in ids.toSet())
         if (anchored && undo != null && (id == 'undo' || id == 'redo'))
           _buildPinnedHistoryButton(undo, redo: id == 'redo')
-        else if (byId[id] != null)
-          _buildToolButton(byId[id]!, anchored: anchored),
+        else if (sourceToolForPin(id) case final tool?)
+          if (tool.definition.visible(context, richMode: false))
+            _buildToolButton(tool, anchored: anchored),
     ];
   }
 
@@ -1561,9 +1414,12 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     valueListenable: undo,
     builder: (context, value, _) {
       final enabled = redo ? value.canRedo : value.canUndo;
-      return IconButton(
-        tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
-        icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+      return FluxIconButton(
+        label: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
+        icon: AppIcon(
+          redo ? AppIcons.redoAction : AppIcons.undoAction,
+          size: 19,
+        ),
         style: composerToolButtonStyle(context),
         onPressed: enabled ? (redo ? undo.redo : undo.undo) : null,
       );
@@ -1579,8 +1435,8 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     final tooltip = '${tool.label(s)}${hint ?? ''}';
 
     if (tool.hasMenu) {
-      final theme = Theme.of(context);
-      return SwipeDismissiblePopupMenuButton<String>(
+      final theme = FluxTheme.of(context);
+      return FluxMenuButton<String>(
         requestFocus: PlatformUtils.isDesktop,
         icon: IconTheme.merge(
           data: IconThemeData(
@@ -1590,7 +1446,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
           child: icon,
         ),
         tooltip: tooltip,
-        itemBuilder: (context) => tool.menuItems!(s),
+        itemBuilder: tool.visibleMenuItems,
         onSelected: (value) => anchored
             ? tool.onMenuSelected!(this, value)
             : _desktopAction(() => tool.onMenuSelected!(this, value)),
@@ -1610,20 +1466,20 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     );
   }
 
-  Widget _buildEmojiButton(ThemeData theme, {bool compact = false}) {
-    final showKeyboard = widget.isEmojiPanelVisible && widget.emojiPopover == null;
-    final button = IconButton(
-      icon: Icon(
-        showKeyboard
-            ? Symbols.keyboard_rounded
-            : Symbols.sentiment_satisfied_rounded,
+  Widget _buildEmojiButton(FluxThemeData theme, {bool compact = false}) {
+    final showKeyboard =
+        widget.isEmojiPanelVisible && widget.emojiPopover == null;
+    final button = FluxIconButton(
+      icon: AppIcon(
+        showKeyboard ? AppIcons.keyboard : AppIcons.smile,
+        fill: widget.isEmojiPanelVisible ? 1 : 0,
         size: 20,
       ),
-      tooltip: showKeyboard
+      label: showKeyboard
           ? S.current.topicDetail_quickReplyKeyboard
           : S.current.emoji_tab,
       onPressed: widget.onToggleEmoji,
-      isSelected: widget.isEmojiPanelVisible,
+      selected: widget.isEmojiPanelVisible,
       style: composerToolButtonStyle(
         context,
         active: widget.isEmojiPanelVisible,
@@ -1665,7 +1521,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     );
   }
 
-  Widget _buildToolsButton(ThemeData theme) => ComposerToolsToggle(
+  Widget _buildToolsButton(FluxThemeData theme) => ComposerToolsToggle(
     anchor: widget.toolsAnchor,
     active: widget.isToolsPanelVisible,
     compact: false,
@@ -1711,7 +1567,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   }
 
   Widget _buildWorkbench(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     if (PlatformUtils.isDesktop &&
         ComposerDesktopViewport.maybeOf(context) != null) {
       final undo = widget.undoController;
@@ -1728,10 +1584,13 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
             for (final redo in [false, true])
               ValueListenableBuilder(
                 valueListenable: undo,
-                builder: (context, value, _) => IconButton(
-                  tooltip:
+                builder: (context, value, _) => FluxIconButton(
+                  label:
                       '${redo ? S.current.toolbar_redo : S.current.toolbar_undo}${composerShortcutHint(redo ? 'redo' : 'undo') ?? ''}',
-                  icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+                  icon: AppIcon(
+                    redo ? AppIcons.redoAction : AppIcons.undoAction,
+                    size: 19,
+                  ),
                   onPressed: (redo ? value.canRedo : value.canUndo)
                       ? () => _desktopAction(redo ? undo.redo : undo.undo)
                       : null,
@@ -1743,6 +1602,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
             ComposerModeButton(rich: false, onPressed: _handleSwitchToRich),
           if (widget.showPreviewButton)
             ComposerPreviewButton(
+              inToolbar: true,
               previewing: widget.isPreview,
               onPressed: widget.onTogglePreview,
             ),
@@ -1769,6 +1629,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
           ComposerModeButton(rich: false, onPressed: _handleSwitchToRich),
         if (widget.showPreviewButton)
           ComposerPreviewButton(
+            inToolbar: true,
             previewing: widget.isPreview,
             onPressed: widget.onTogglePreview,
           ),
@@ -1823,11 +1684,11 @@ class _ToolbarButton extends StatelessWidget {
       child: icon,
     );
 
-    return IconButton(
-      visualDensity: VisualDensity.standard,
+    return FluxIconButton(
+      density: FluxDensity.touch,
       icon: child,
       onPressed: onPressed,
-      tooltip: tooltip,
+      label: tooltip,
       style: composerToolButtonStyle(context, compact: compact),
     );
   }

@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
 
 class ComposerObjectAction {
   const ComposerObjectAction(
@@ -8,7 +9,7 @@ class ComposerObjectAction {
     this.destructive = false,
   });
   final String label;
-  final IconData icon;
+  final AppIconSpec icon;
   final VoidCallback? run;
   final bool destructive;
 }

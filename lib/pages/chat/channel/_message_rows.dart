@@ -12,14 +12,14 @@ class _ThreadEntryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final lastUser = thread.lastReplyUser;
     final participants = thread.participants.take(3).toList();
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.5),
       shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(12)),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
@@ -64,8 +64,8 @@ class _ThreadEntryCard extends StatelessWidget {
                     fallbackText: lastUser.username,
                   )
                 else
-                  Icon(
-                    Symbols.forum_rounded,
+                  AppIcon(
+                    AppIcons.chat,
                     size: 20,
                     color: context.emphasis.accent,
                   ),
@@ -121,8 +121,8 @@ class _ThreadEntryCard extends StatelessWidget {
                       color: theme.colorScheme.outline,
                     ),
                   ),
-                Icon(
-                  Symbols.chevron_right_rounded,
+                AppIcon(
+                  AppIcons.chevronRight,
                   size: 18,
                   color: theme.colorScheme.outline,
                 ),
@@ -153,9 +153,9 @@ class _ReactionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final url = EmojiHandler().getEmojiUrl(reaction.emoji);
-    final chip = Material(
+    final chip = FluxSurface(
       color: reaction.reacted
           ? theme.colorScheme.primary.withValues(alpha: 0.12)
           : theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.6),
@@ -167,10 +167,10 @@ class _ReactionChip extends StatelessWidget {
               : theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
         ),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
         onLongPress: onLongPress,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
         child: Padding(
@@ -181,7 +181,12 @@ class _ReactionChip extends StatelessWidget {
               if (url.isEmpty)
                 Text(reaction.emoji, style: const TextStyle(fontSize: 15))
               else
-                Image(image: emojiImageProvider(url), width: 17, height: 17),
+                Image(
+                  image: emojiImageProvider(url),
+                  frameBuilder: ScrollImageLoader.frame,
+                  width: 17,
+                  height: 17,
+                ),
               const SizedBox(width: 5),
               Text(
                 '${reaction.count}',
@@ -199,7 +204,7 @@ class _ReactionChip extends StatelessWidget {
     );
     if (!PlatformUtils.isDesktop) return chip;
     // 桌面:hover 显示谁点的(官方同款)
-    return Tooltip(
+    return FluxTooltip(
       message: _usersLabel(context),
       waitDuration: const Duration(milliseconds: 350),
       child: chip,
@@ -215,8 +220,8 @@ class _AddReactionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
+    final theme = FluxTheme.of(context);
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.6),
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(8),
@@ -224,15 +229,15 @@ class _AddReactionChip extends StatelessWidget {
           color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
         ),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          child: Icon(
-            Symbols.add_reaction_rounded,
+          child: AppIcon(
+            AppIcons.react,
             size: 17,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -249,13 +254,13 @@ class _DayDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final line = theme.colorScheme.outlineVariant.withValues(alpha: 0.35);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
       child: Row(
         children: [
-          Expanded(child: Divider(height: 1, color: line)),
+          Expanded(child: FluxDivider(height: 1, color: line)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(
@@ -266,7 +271,7 @@ class _DayDivider extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(child: Divider(height: 1, color: line)),
+          Expanded(child: FluxDivider(height: 1, color: line)),
         ],
       ),
     );
@@ -278,13 +283,13 @@ class _UnreadDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
           Expanded(
-            child: Divider(
+            child: FluxDivider(
               color: theme.colorScheme.primary.withValues(alpha: 0.5),
             ),
           ),
@@ -299,7 +304,7 @@ class _UnreadDivider extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Divider(
+            child: FluxDivider(
               color: theme.colorScheme.primary.withValues(alpha: 0.5),
             ),
           ),

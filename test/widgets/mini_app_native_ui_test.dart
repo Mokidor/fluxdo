@@ -2,15 +2,18 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -47,10 +50,11 @@ import 'package:fluxdo/utils/avatar_url.dart';
 import 'package:fluxdo/utils/url_helper.dart';
 import 'package:fluxdo/widgets/keyboard_shortcut_handler.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
 import '../support/cf_test_platform.dart';
+import '../support/webview_test_resources.dart';
 
 class _RuntimePlatform extends CfTestPlatform {
   late final _runtimeController = _RuntimeController(cookies);
@@ -60,6 +64,13 @@ class _RuntimePlatform extends CfTestPlatform {
 
 class _RuntimeController extends CfTestController {
   _RuntimeController(super.cookies);
+  final released = <WebViewKeepAlive>[];
+
+  @override
+  Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {
+    released.add(keepAlive);
+  }
+
   @override
   Future<void> injectCSSCode({required String source}) async {}
 }
@@ -71,8 +82,8 @@ Future<void> _hostDocumentLoaded(
   await tester.pump();
   if (platform.webView != null) {
     platform.webView!.params.onLoadStop!(
-      platform.controller.wrapped,
-      WebUri('https://linux.do/apps/${_app.id}?embed_mode=true'),
+      platform.controller,
+      Uri.parse('https://linux.do/apps/${_app.id}?embed_mode=true'),
     );
   }
   await tester.pumpAndSettle();
@@ -187,14 +198,15 @@ void main() {
   const previewFont = String.fromEnvironment('MINI_APP_PREVIEW_FONT');
   final themes = ThemeResolver.resolve(
     spec: ThemeRegistry.material,
-    mode: ThemeMode.system,
+    mode: FluxThemeMode.system,
     black: false,
-    seed: Colors.blue,
-    variant: DynamicSchemeVariant.tonalSpot,
+    seed: FluxSwatches.blue,
+    variant: SeedVariant.tonalSpot,
   );
   late SharedPreferences prefs;
   late _Api api;
   setUp(() async {
+    await prepareTestWebViewResources();
     PlatformUtils.debugDesktopOverride = false;
     SharedPreferences.setMockInitialValues({'pref_mini_app_engine': 'web'});
     prefs = await SharedPreferences.getInstance();
@@ -207,7 +219,7 @@ void main() {
     Widget child, {
     double scale = 1,
     Brightness brightness = Brightness.light,
-    SegmentedCardMode cardMode = SegmentedCardMode.segmented,
+    FluxListMode cardMode = FluxListMode.segmented,
   }) => ProviderScope(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
@@ -215,29 +227,18 @@ void main() {
       miniAppServiceProvider.overrideWithValue(api),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         debugShowCheckedModeBanner: false,
         navigatorKey: navigatorKey,
         navigatorObservers: [appRouteObserver],
-        theme: ThemeData(
+        theme: FluxThemeData.standard(
           colorScheme: brightness == Brightness.light
               ? themes.light
               : themes.dark,
           fontFamily: previewFont.isEmpty ? null : 'MiniAppPreview',
-          extensions: [
-            const M3eFlags(),
-            SegmentedCardStyle(mode: cardMode),
-          ],
-          searchBarTheme: const SearchBarThemeData(
-            shape: WidgetStatePropertyAll(
-              RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.all(Radius.circular(9999)),
-              ),
-            ),
-          ),
+          extensions: [FluxListGroupStyle(mode: cardMode)],
         ),
         locale: const Locale('zh'),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
@@ -277,9 +278,10 @@ void main() {
       addTearDown(BlobImageCache.configureForTesting);
       await tester.pumpWidget(
         wrap(
-          Scaffold(
+          FluxScaffold(
             body: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => MiniAppDetailPage.show(context, _app.id),
                 child: const Text('详情'),
               ),
@@ -312,7 +314,7 @@ void main() {
       expect(find.byType(MiniAppDetailsSkeleton), findsNothing);
       expect(find.byType(MiniAppDetailsContent), findsOneWidget);
       expect(find.byType(MiniAppCardSurface), findsNothing);
-      expect(find.byType(SegmentedCardItem), findsNothing);
+      expect(find.byType(FluxListItem), findsNothing);
       expect(find.byType(SmartAvatar), findsOneWidget);
       expect(
         tester.widget<SmartAvatar>(find.byType(SmartAvatar)).imageUrl,
@@ -326,8 +328,8 @@ void main() {
       final developer = find.byType(MiniAppDeveloper);
       expect(
         tester
-            .widget<InkWell>(
-              find.descendant(of: developer, matching: find.byType(InkWell)),
+            .widget<FluxPressable>(
+              find.descendant(of: developer, matching: find.byType(FluxPressable)),
             )
             .onTap,
         isNotNull,
@@ -353,12 +355,10 @@ void main() {
       (tester) async {
         PlatformUtils.debugDesktopOverride = desktop;
         addTearDown(() => PlatformUtils.debugDesktopOverride = null);
-        final previousPlatform = InAppWebViewPlatform.instance;
+        final previousPlatform = WebViewPlatform.instance;
         final platform = _RuntimePlatform();
-        InAppWebViewPlatform.instance = platform;
-        if (previousPlatform != null) {
-          addTearDown(() => InAppWebViewPlatform.instance = previousPlatform);
-        }
+        WebViewPlatform.instance = platform;
+        addTearDown(() => WebViewPlatform.instance = previousPlatform);
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
@@ -380,22 +380,18 @@ void main() {
           ),
         );
         await _hostDocumentLoaded(tester, platform);
-        final viewSize = tester.getSize(find.byType(InAppWebView));
-        expect(find.byIcon(Symbols.expand_more_rounded), findsNothing);
+        final viewSize = tester.getSize(find.byType(WebView));
+        expect(findAppIcon(AppIcons.chevronDown), findsNothing);
         for (var i = 0; i < 2; i++) {
-          final blur = i == 0;
-          await ProviderScope.containerOf(
-            tester.element(find.byType(MiniAppRunnerPage)),
-          ).read(preferencesProvider.notifier).setDialogBlur(blur);
           await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
           await tester.pumpAndSettle();
           expect(find.text(S.current.miniApp_rate), findsOneWidget);
-          expect(tester.getSize(find.byType(InAppWebView)), viewSize);
+          expect(tester.getSize(find.byType(WebView)), viewSize);
           if (!desktop) {
             expect(
               find.byType(BackdropFilter),
-              blur ? findsOneWidget : findsNothing,
-              reason: '菜单必须遵循全局模糊开关',
+              findsNothing,
+              reason: '菜单无需采样底层网页',
             );
             expect(
               tester
@@ -406,26 +402,20 @@ void main() {
                   .value
                   ?.a,
               greaterThan(0),
-              reason: '开关两种状态下都保留模态遮罩',
+              reason: '重复打开时都保留模态遮罩',
             );
           }
           await tester.tap(find.text(S.current.miniApp_rate));
           await tester.pumpAndSettle();
           expect(find.byType(MiniAppFeedbackDialog), findsOneWidget);
-          expect(
-            find.byType(BackdropFilter),
-            blur ? findsOneWidget : findsNothing,
-          );
+          expect(find.byType(BackdropFilter), findsNothing);
           await tester.tap(find.text('取消'));
           await tester.pumpAndSettle();
           await tester.tap(find.byTooltip(S.current.miniApp_info));
           await tester.pumpAndSettle();
           expect(find.byType(MiniAppDetailsContent), findsOneWidget);
-          expect(
-            find.byType(BackdropFilter),
-            blur ? findsOneWidget : findsNothing,
-          );
-          expect(tester.getSize(find.byType(InAppWebView)), viewSize);
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(tester.getSize(find.byType(WebView)), viewSize);
           navigatorKey.currentState!.pop();
           await tester.pumpAndSettle();
         }
@@ -451,11 +441,11 @@ void main() {
   });
 
   testWidgets('独立窗口保留客户端菜单和评分面板，返回只关闭当前窗口', (tester) async {
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     final platform = _RuntimePlatform();
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     addTearDown(() {
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     var closed = 0;
     await tester.pumpWidget(
@@ -477,7 +467,7 @@ void main() {
       ),
     );
     await _hostDocumentLoaded(tester, platform);
-    final original = tester.element(find.byType(InAppWebView));
+    final original = tester.element(find.byType(WebView));
     await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
     await tester.pumpAndSettle();
     expect(find.text(S.current.miniApp_separateWindow), findsNothing);
@@ -487,7 +477,7 @@ void main() {
     expect(find.byType(MiniAppFeedbackDialog), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(tester.element(find.byType(InAppWebView)), same(original));
+    expect(tester.element(find.byType(WebView)), same(original));
     expect(closed, 0);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -512,24 +502,24 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     final platform = _RuntimePlatform();
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     addTearDown(() {
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     final uri = 'https://linux.do/apps/${_app.id}?room=42';
-    await tester.pumpWidget(wrap(Scaffold(body: MiniAppEmbedCard(url: uri))));
+    await tester.pumpWidget(wrap(FluxScaffold(body: MiniAppEmbedCard(url: uri))));
     await tester.pumpAndSettle();
     expect(find.text(_app.name), findsOneWidget);
     expect(find.text(_app.description), findsOneWidget);
-    expect(find.byType(InAppWebView), findsNothing);
+    expect(find.byType(WebView), findsNothing);
     await tester.tap(find.text(S.current.miniApp_open));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await _hostDocumentLoaded(tester, platform);
     final runner = find.byType(MiniAppRunnerPage);
-    final view = find.byType(InAppWebView);
+    final view = find.byType(WebView);
     final originalToken = platform.webView!.params.keepAlive;
     expect(originalToken, isNotNull);
     expect(
@@ -573,8 +563,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await _hostDocumentLoaded(tester, platform);
     expect(platform.webView!.params.keepAlive, same(originalToken));
+    expect(platform.controller.released, isEmpty);
     await tester.tap(find.byKey(const ValueKey('mini-app-close')));
     await tester.pumpAndSettle();
+    expect(platform.controller.released, [originalToken]);
     expect(find.text(S.current.miniApp_resumePanel), findsNothing);
     expect(find.text(S.current.miniApp_open), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -595,9 +587,9 @@ void main() {
         calls.add(call);
         return null;
       });
-      final previousPlatform = InAppWebViewPlatform.instance;
+      final previousPlatform = WebViewPlatform.instance;
       final platform = _RuntimePlatform();
-      InAppWebViewPlatform.instance = platform;
+      WebViewPlatform.instance = platform;
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
       tester.view.padding = const FakeViewPadding(top: 44, bottom: 34);
@@ -606,9 +598,7 @@ void main() {
         PlatformUtils.debugDesktopOverride = null;
         debugDefaultTargetPlatformOverride = null;
         PreferencesNotifier.isPortraitLocked = false;
-        if (previousPlatform != null) {
-          InAppWebViewPlatform.instance = previousPlatform;
-        }
+        WebViewPlatform.instance = previousPlatform;
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
         tester.view.resetDevicePixelRatio();
         tester.view.resetPhysicalSize();
@@ -629,7 +619,7 @@ void main() {
         ),
       );
       await _hostDocumentLoaded(tester, platform);
-      final view = find.byType(InAppWebView);
+      final view = find.byType(WebView);
       final originalElement = tester.element(view);
       final originalPlatformView = platform.webView;
       expect(tester.getSize(view), const Size(390, 710));
@@ -665,9 +655,9 @@ void main() {
       expect(tester.getRect(view).overlaps(tester.getRect(dock)), isTrue);
 
       // 网页退出自身全屏不能把用户选择的原生全屏一起关闭。
-      platform.webView!.params.onEnterFullscreen!(platform.controller.wrapped);
+      platform.webView!.params.onEnterFullscreen!(platform.controller);
       await tester.pumpAndSettle();
-      platform.webView!.params.onExitFullscreen!(platform.controller.wrapped);
+      platform.webView!.params.onExitFullscreen!(platform.controller);
       await tester.pumpAndSettle();
       expect(dock, findsOneWidget);
       tester.view.viewInsets = const FakeViewPadding(bottom: 180);
@@ -742,7 +732,15 @@ void main() {
     },
   );
 
-  testWidgets('应用广场切换收藏只在选中后震动，最近使用区变化保留按钮组状态', (tester) async {
+  Future<void> openGallerySearch(WidgetTester tester) async {
+    expect(find.byType(FluxTextField), findsNothing);
+    await tester.tap(find.byTooltip('搜索应用'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxSearchBar), findsOneWidget);
+    expect(find.byType(MiniAppRecentSection), findsNothing);
+  }
+
+  testWidgets('广场原位切换使用分段控件，最近使用区显隐只在选中后反馈', (tester) async {
     final feedback = <String>[];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -763,8 +761,10 @@ void main() {
     container.read(miniAppRecentsProvider).record(_app);
     await tester.pumpAndSettle();
     expect(find.byType(MiniAppRecentSection), findsOneWidget);
-    final group = find.byType(M3eButtonGroup<bool>);
-    final original = tester.state(group);
+    final group = find.byType(FluxSegmentedControl<bool>);
+    final original = tester.element(group);
+    expect(find.byType(FluxTabBar), findsNothing);
+    expect(find.descendant(of: group, matching: find.text('1')), findsNothing);
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('已收藏')),
     );
@@ -775,48 +775,44 @@ void main() {
     expect(feedback, isEmpty);
     await tester.tap(find.text('已收藏'));
     await tester.pumpAndSettle();
-    expect(tester.widget<M3eButtonGroup<bool>>(group).selected, isTrue);
+    expect(tester.widget<FluxSegmentedControl<bool>>(group).selected, isTrue);
     expect(find.byType(MiniAppRecentSection), findsNothing);
     expect(feedback, ['HapticFeedbackType.selectionClick']);
-    expect(tester.state(group), same(original));
+    expect(tester.element(group), same(original));
     await tester.tap(find.text('已收藏'));
     await tester.pumpAndSettle();
     expect(feedback, hasLength(1));
-    await tester.tap(find.byIcon(Symbols.explore_rounded));
+    await tester.tap(find.descendant(of: group, matching: find.text('发现应用')));
     await tester.pumpAndSettle();
-    expect(tester.widget<M3eButtonGroup<bool>>(group).selected, isFalse);
+    expect(tester.widget<FluxSegmentedControl<bool>>(group).selected, isFalse);
     expect(find.byType(MiniAppRecentSection), findsOneWidget);
     expect(feedback, hasLength(2));
-    expect(tester.state(group), same(original));
+    expect(tester.element(group), same(original));
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-    'shared sort menu preserves query and favorites; report dropdown selects type',
+    '排序选择器保留搜索词和收藏筛选，举报菜单可以选择类型',
     (tester) async {
       await tester.pumpWidget(wrap(const MiniAppGalleryPage()));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '合成');
+      await openGallerySearch(tester);
+      await tester.enterText(find.byType(FluxTextField), '合成');
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('已收藏'));
       await tester.pumpAndSettle();
-      expect(
-        find.byType(SwipeDismissiblePopupMenuButton<String>),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const ValueKey('mini-app-sort-menu')));
+      final sort = find.byType(FluxDropdown<String>);
+      expect(tester.widget<FluxDropdown<String>>(sort).compact, isTrue);
+      await tester.tap(sort);
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byWidgetPredicate(
-          (w) => w is CheckedPopupMenuItem<String> && w.value == 'rating',
-        ),
-      );
+      await tester.tap(find.text('评分最高').last);
       await tester.pumpAndSettle();
       expect(api.requests.last, ('rating', '合成', true));
+      expect(tester.widget<FluxDropdown<String>>(sort).value, 'rating');
 
       await tester.pumpWidget(
         wrap(
-          const Scaffold(
+          const FluxScaffold(
             body: MiniAppFeedbackDialog(
               details: MiniAppDetails(_app, ''),
               action: MiniAppFeedback.report,
@@ -825,17 +821,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SwipeDismissiblePopupMenuButton<int>), findsOneWidget);
+      expect(find.byType(FluxMenuButton<int>), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mini-app-report-type')));
       await tester.pumpAndSettle();
       await tester.tap(
         find.byWidgetPredicate(
-          (w) => w is CheckedPopupMenuItem<int> && w.value == 8,
+          (w) => w is FluxCheckedMenuItem<int> && w.value == 8,
         ),
       );
       await tester.pumpAndSettle();
       expect(find.text('其他问题'), findsOneWidget);
-      final submit = tester.widget<FilledButton>(find.byType(FilledButton));
+      final submit = tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled));
       expect(submit.onPressed, isNotNull);
       expect(tester.takeException(), isNull);
     },
@@ -855,12 +851,18 @@ void main() {
       );
       container.read(miniAppRecentsProvider).record(_app);
       await tester.pumpAndSettle();
-      expect(find.byType(MiniAppDiscoveryCard), findsNothing);
       expect(find.byType(MiniAppDiscoveryRow), findsOneWidget);
       expect(find.byType(MiniAppRecentSection), findsOneWidget);
       expect(find.text(_app.name), findsNWidgets(2));
+      final sortMenu = tester.widget<FluxDropdown<String>>(
+        find.byKey(const ValueKey('mini-app-sort-menu')),
+      );
+      expect(sortMenu.value, 'latest');
+      expect(find.byType(FluxDropdown<bool>), findsOneWidget,
+          reason: '大字号下分段控件自动回退为下拉选择');
       expect(tester.takeException(), isNull);
-      await tester.enterText(find.byType(TextField), 'test');
+      await openGallerySearch(tester);
+      await tester.enterText(find.byType(FluxTextField), 'test');
       await tester.pump(const Duration(milliseconds: 349));
       expect(api.queries, ['']);
       await tester.pump(const Duration(milliseconds: 2));
@@ -877,7 +879,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    for (final mode in SegmentedCardMode.values) {
+    for (final mode in FluxListMode.values) {
       await tester.pumpWidget(wrap(const MiniAppGalleryPage(), cardMode: mode));
       await tester.pumpAndSettle();
 
@@ -885,7 +887,7 @@ void main() {
       expect(rows, findsNWidgets(2));
       expect(
         tester.getTopLeft(rows.last).dy - tester.getBottomLeft(rows.first).dy,
-        mode == SegmentedCardMode.segmented ? 3 : 0,
+        mode == FluxListMode.segmented ? 3 : 0,
         reason: '分组样式 $mode',
       );
     }
@@ -914,14 +916,8 @@ void main() {
       tester.view.physicalSize = Size(width, 844);
       await tester.pumpWidget(wrap(const MiniAppGalleryPage(), scale: scale));
       await tester.pumpAndSettle();
-      final cardType = columns == 1
-          ? MiniAppDiscoveryRow
-          : MiniAppDiscoveryCard;
-      final cards = find.byType(cardType);
-      final surface = tester.widget<MiniAppCardSurface>(
-        find.descendant(of: cards.first, matching: find.byType(MiniAppCardSurface)),
-      );
-      expect(surface.watermark, isTrue, reason: '单列与多列都展示图标渐隐背景');
+      final cards = find.byType(MiniAppDiscoveryRow);
+      expect(find.byType(MiniAppCardSurface), findsNothing);
       final first = tester.getRect(cards.first);
       final rowCount = tester
           .elementList(cards)
@@ -935,11 +931,10 @@ void main() {
       if (columns > 1) expect(first.width, greaterThanOrEqualTo(264));
       if (scale == 1) {
         expect(first.height, lessThan(first.width));
-        expect(
-          tester.getTopLeft(find.text('63 次使用')).dy,
-          tester.getTopLeft(find.text('近 7 天 63 次')).dy,
-          reason: '使用量和近 7 天统计同排展示，视口 $width',
-        );
+        expect(find.text('野怪'), findsOneWidget);
+        expect(find.text('63 次使用'), findsOneWidget);
+        expect(find.text('近 7 天 63 次'), findsNothing);
+        expect(find.textContaining('1.1.0'), findsNothing);
       }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -966,16 +961,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(M3eRefreshIndicator), findsNothing);
+    expect(find.byType(FluxRefreshIndicator), findsNothing);
     expect(find.byType(HomeMiniAppsLayer), findsNothing);
-    expect(find.byType(Scrollbar), findsOneWidget);
+    expect(find.byType(FluxScrollbar), findsOneWidget);
     expect(find.byTooltip('返回首页'), findsNothing);
     expect(find.byTooltip('刷新'), findsOneWidget);
     expect(api.requests, hasLength(1));
     final original = tester.element(find.byType(MiniAppGalleryPage));
     expect(
       tester
-          .widget<InkWell>(find.byKey(ValueKey('mini-app-launch-${_app.id}')))
+          .widget<FluxListAction>(find.byKey(ValueKey('mini-app-launch-${_app.id}')))
           .onLongPress,
       isNull,
       reason: '桌面使用右键查看详情，不保留移动端长按手势',
@@ -987,18 +982,18 @@ void main() {
     );
     await mouse.up();
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(FluxDialog), findsOneWidget);
     expect(find.byType(DraggableScrollableSheet), findsNothing);
     expect(find.byType(MiniAppDetailsContent), findsOneWidget);
     await tester.tap(find.byTooltip('关闭'));
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.slash);
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(
-      tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).focusNode!.hasFocus,
       isTrue,
     );
-    await tester.enterText(find.byType(TextField), '合成');
+    await tester.enterText(find.byType(FluxTextField), '合成');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     FocusManager.instance.primaryFocus?.unfocus();
@@ -1028,7 +1023,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.element(find.byType(MiniAppGalleryPage)), same(original));
     expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text,
       '合成',
     );
     await tester.tap(find.byTooltip('刷新'));
@@ -1051,14 +1046,14 @@ void main() {
     addTearDown(tester.view.resetViewPadding);
     addTearDown(tester.view.resetPadding);
     final layer = GlobalKey<HomeMiniAppsLayerState>();
-    final refresh = GlobalKey<M3eRefreshIndicatorState>();
+    final refresh = GlobalKey<FluxRefreshIndicatorState>();
     var refreshes = 0;
     await tester.pumpWidget(
       wrap(
         HomeMiniAppsLayer(
           key: layer,
-          child: Scaffold(
-            body: M3eRefreshIndicator(
+          child: FluxScaffold(
+            body: FluxRefreshIndicator(
               key: refresh,
               externalReveal: true,
               revealOffset: () => layer.currentState!.offset,
@@ -1136,7 +1131,7 @@ void main() {
               inLayer
                   ? HomeMiniAppsLayer(
                       key: layer,
-                      child: const Scaffold(body: SizedBox.expand()),
+                      child: const FluxScaffold(body: SizedBox.expand()),
                     )
                   : const MiniAppGalleryPage(),
             ),
@@ -1146,7 +1141,8 @@ void main() {
           final originalGallery = tester.element(
             find.byType(MiniAppGalleryPage),
           );
-          await tester.enterText(find.byType(TextField), '应用');
+          await openGallerySearch(tester);
+          await tester.enterText(find.byType(FluxTextField), '应用');
           await tester.pump(const Duration(milliseconds: 400));
           await tester.pumpAndSettle();
           final results = find.byType(CustomScrollView);
@@ -1186,7 +1182,7 @@ void main() {
               same(originalGallery),
             );
             expect(
-              tester.widget<TextField>(find.byType(TextField)).controller!.text,
+              tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text,
               '应用',
             );
             expect(controller.offset, 120);
@@ -1253,12 +1249,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // 关闭长按详情后，原卡片的短按仍可正常启动。
-      final previousPlatform = InAppWebViewPlatform.instance;
+      final previousPlatform = WebViewPlatform.instance;
       final platform = _RuntimePlatform();
-      InAppWebViewPlatform.instance = platform;
-      if (previousPlatform != null) {
-        addTearDown(() => InAppWebViewPlatform.instance = previousPlatform);
-      }
+      WebViewPlatform.instance = platform;
+      addTearDown(() => WebViewPlatform.instance = previousPlatform);
       await tester.tap(find.byKey(ValueKey('mini-app-recent-${_app.id}')));
       await tester.pump();
       await _hostDocumentLoaded(tester, platform);
@@ -1293,31 +1287,80 @@ void main() {
     // 滚到首页末尾附近即触发翻页，第二页被闸门挡住，停在加载中。
     await tester.dragUntilVisible(row(9), scroll, const Offset(0, -300));
     await tester.pump();
-    final header = tester.widget(find.byType(MiniAppGalleryHeader));
+    final header = tester.widget(find.byType(FluxPageBar));
     final lastRow = tester.widget(row(9));
-    expect(find.byType(LoadingSpinner), findsOneWidget, reason: '底部显示加载中');
+    expect(find.byType(FluxSpinner), findsOneWidget, reason: '底部显示加载中');
     expect(row(10), findsNothing);
 
     api.pageGate!.complete();
     await tester.pumpAndSettle();
-    expect(tester.widget(find.byType(MiniAppGalleryHeader)), same(header));
+    expect(tester.widget(find.byType(FluxPageBar)), same(header));
     expect(tester.widget(row(9)), same(lastRow), reason: '已有卡片不随追加重建');
     await tester.dragUntilVisible(row(10), scroll, const Offset(0, -300));
     expect(row(10), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('搜索框清除按钮随输入显隐，不依赖目录刷新', (tester) async {
+  testWidgets('清除只清空输入，关闭搜索恢复最近使用并取消待发请求', (tester) async {
     await tester.pumpWidget(wrap(const MiniAppGalleryPage()));
     await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(MiniAppGalleryPage)),
+    );
+    container.read(miniAppRecentsProvider).record(_app);
+    await tester.pumpAndSettle();
+    expect(find.byType(MiniAppRecentSection), findsOneWidget);
+    await openGallerySearch(tester);
     expect(find.byTooltip('清除'), findsNothing);
-    await tester.enterText(find.byType(TextField), '合成');
+    await tester.enterText(find.byType(FluxTextField), '合成');
     await tester.pump();
     expect(find.byTooltip('清除'), findsOneWidget);
     await tester.tap(find.byTooltip('清除'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('清除'), findsNothing);
     expect(api.queries.last, '');
+    expect(find.byType(FluxSearchBar), findsOneWidget);
+    await tester.enterText(find.byType(FluxTextField), '合成');
+    await tester.pump();
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.queries, isNot(contains('合成')));
+    expect(find.byType(FluxSearchBar), findsNothing);
+    expect(find.byType(MiniAppRecentSection), findsOneWidget);
+    expect(find.byTooltip('搜索应用'), findsOneWidget);
+  });
+
+  testWidgets('独立页返回先退出搜索，再从收藏空态切回发现页', (tester) async {
+    await tester.pumpWidget(wrap(const MiniAppGalleryPage()));
+    await tester.pumpAndSettle();
+    await openGallerySearch(tester);
+    await tester.enterText(find.byType(FluxTextField), '合成');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(api.queries.last, '合成');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxSearchBar), findsNothing);
+    expect(find.text('应用广场'), findsOneWidget);
+    expect(api.queries.last, '');
+
+    await tester.tap(find.text('已收藏'));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有收藏应用'), findsOneWidget);
+    final requests = api.requests.length;
+    await tester.tap(
+      find.descendant(
+        of: find.byType(FluxEmptyState),
+        matching: find.text('发现应用'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(api.requests, hasLength(requests + 1));
+    expect(api.requests.last, ('latest', '', false));
+    final group = find.byType(FluxSegmentedControl<bool>);
+    expect(tester.widget<FluxSegmentedControl<bool>>(group).selected, isFalse);
+    expect(find.byType(MiniAppDiscoveryRow), findsOneWidget);
   });
 
   testWidgets('directory and detail layout across themes and screen widths', (
@@ -1462,11 +1505,8 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final cardType = width == 390
-            ? MiniAppDiscoveryRow
-            : MiniAppDiscoveryCard;
         expect(
-          tester.getSize(find.byType(cardType).first).height,
+          tester.getSize(find.byType(MiniAppDiscoveryRow).first).height,
           lessThan(280),
           reason: '卡片按内容收紧，避免固定高度撑出大块留白',
         );
@@ -1489,7 +1529,7 @@ void main() {
               child: wrap(
                 HomeMiniAppsLayer(
                   key: layer,
-                  child: const Scaffold(body: SizedBox.expand()),
+                  child: const FluxScaffold(body: SizedBox.expand()),
                 ),
                 brightness: brightness,
               ),
@@ -1510,11 +1550,11 @@ void main() {
     }
   });
 
-  Widget dialogHost(MiniAppFeedback action) => Scaffold(
+  Widget dialogHost(MiniAppFeedback action) => FluxScaffold(
     body: Builder(
       builder: (context) => Center(
-        child: FilledButton(
-          onPressed: () => showDialog<void>(
+        child: FluxButton(
+          onPressed: () => showInteractionDialog<void>(
             context: context,
             barrierDismissible: false,
             builder: (_) => MiniAppFeedbackDialog(
@@ -1596,7 +1636,7 @@ void main() {
 
         final suffix = '${brightness.name}-${size.width.toInt()}';
         await mount(
-          const Scaffold(
+          const FluxScaffold(
             body: MiniAppLaunchSurface(
               app: _app,
               stage: '下载应用包',
@@ -1609,7 +1649,7 @@ void main() {
         await capture('runtime-loading-$suffix');
         bool? allowed;
         await mount(
-          Scaffold(
+          FluxScaffold(
             body: MiniAppPermissionSurface(
               app: _app,
               request: permission,
@@ -1637,10 +1677,10 @@ void main() {
 
         for (final action in MiniAppFeedback.values) {
           await mount(
-            Scaffold(
+            FluxScaffold(
               body: Builder(
                 builder: (context) => Center(
-                  child: FilledButton(
+                  child: FluxButton(
                     onPressed: () => MiniAppFeedbackDialog.show(
                       context,
                       details: details,
@@ -1655,7 +1695,7 @@ void main() {
           await tester.tap(find.text('open'));
           await tester.pumpAndSettle();
           if (action == MiniAppFeedback.tip) {
-            final disabled = tester.widget<InkWell>(
+            final disabled = tester.widget<FluxListAction>(
               find.byKey(const ValueKey('mini-app-tip-10')),
             );
             expect(disabled.onTap, isNull);
@@ -1679,10 +1719,10 @@ void main() {
           await tester.pumpAndSettle();
         }
         await mount(
-          Scaffold(
+          FluxScaffold(
             body: Builder(
               builder: (context) => Center(
-                child: FilledButton(
+                child: FluxButton(
                   onPressed: () => showMiniAppMenu(
                     context,
                     details,
@@ -1720,8 +1760,8 @@ void main() {
       expect(find.text('很喜欢'), findsOneWidget);
       AuthSession().advance();
       await tester.pumpAndSettle();
-      final submit = find.widgetWithText(FilledButton, '提交');
-      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      final submit = findFluxButton(FluxButtonVariant.filled, '提交');
+      expect(tester.widget<FluxButton>(submit).onPressed, isNull);
       expect(api.ratingCalls, 0);
     },
   );
@@ -1736,7 +1776,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('非常出色'), findsOneWidget);
     expect(api.ratingCalls, 0);
-    await tester.tap(find.widgetWithText(FilledButton, '提交'));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '提交'));
     await tester.pumpAndSettle();
     expect(api.ratingCalls, 1);
     expect(find.byType(MiniAppFeedbackDialog), findsNothing);
@@ -1751,8 +1791,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mini-app-tip-1')));
       await tester.pumpAndSettle();
       final submit = find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.byType(FilledButton),
+        of: find.byType(FluxAlertDialog),
+        matching: findFluxButton(FluxButtonVariant.filled),
       );
       await tester.tap(submit);
       await tester.pumpAndSettle();

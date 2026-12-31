@@ -1,7 +1,8 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:cross_file/cross_file.dart';
@@ -15,10 +16,10 @@ import '../services/network/adapters/platform_adapter.dart';
 import '../services/toast_service.dart';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../widgets/post/reply_sheet.dart';
 import '../l10n/s.dart';
+import '../widgets/settings/settings_presentation.dart';
 import '../utils/dialog_utils.dart';
 import '../theme/app_colors.dart';
 
@@ -86,10 +87,18 @@ const Set<String> _knownEntryKeys = {
 
 /// 应用日志查看页面
 class AppLogsPage extends StatefulWidget {
-  const AppLogsPage({super.key, this.initialType = LogTypeFilter.all, this.pluginId, this.pluginName});
+  const AppLogsPage({
+    super.key,
+    this.initialType = LogTypeFilter.all,
+    this.pluginId,
+    this.pluginName,
+    this.readEntries = LoggerUtils.readLogEntries,
+  });
 
   final String? pluginId;
   final String? pluginName;
+  final Future<List<Map<String, dynamic>>> Function({String? pluginId})
+  readEntries;
 
   /// 初始类型筛选（调试工具入口跳转时预设）
   final LogTypeFilter initialType;
@@ -124,7 +133,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
   Future<void> _loadLogs() async {
     setState(() => _loading = true);
-    final entries = await LoggerUtils.readLogEntries(pluginId: widget.pluginId);
+    final entries = await widget.readEntries(pluginId: widget.pluginId);
     if (mounted) {
       setState(() {
         _entries = entries;
@@ -198,22 +207,25 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
   Future<bool?> _selectExportScope() => showAppDialog<bool>(
     context: context,
-    builder: (dialogContext) => SimpleDialog(
+    builder: (dialogContext) => FluxChoiceDialog(
       title: Text(dialogContext.l10n.appLogs_exportScopeTitle),
+      action: FluxButton(
+        variant: FluxButtonVariant.tonal,
+        onPressed: () => Navigator.of(dialogContext).pop(),
+        child: Text(dialogContext.l10n.common_cancel),
+      ),
       children: [
-        ListTile(
+        FluxListRow(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 24),
           title: Text(dialogContext.l10n.appLogs_exportAll),
           subtitle: Text(dialogContext.l10n.appLogs_exportAllDescription),
           onTap: () => Navigator.of(dialogContext).pop(true),
         ),
-        ListTile(
+        FluxListRow(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 24),
           title: Text(dialogContext.l10n.appLogs_exportCurrent),
           subtitle: Text(dialogContext.l10n.appLogs_exportCurrentDescription),
           onTap: () => Navigator.of(dialogContext).pop(false),
-        ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.of(dialogContext).pop(),
-          child: Text(dialogContext.l10n.common_cancel),
         ),
       ],
     ),
@@ -258,17 +270,18 @@ class _AppLogsPageState extends State<AppLogsPage> {
   Future<void> _clearLogs() async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(context.l10n.appLogs_clearTitle),
         content: Text(widget.pluginId == null
             ? context.l10n.appLogs_clearContent
             : context.l10n.metaverse_clearPluginLogs(widget.pluginName ?? widget.pluginId!)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context, false),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(context, true),
             child: Text(context.l10n.common_delete),
           ),
@@ -361,14 +374,14 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
   /// 级别色条：只强调 error/warning，普通行透明占位——错误才跳得出来
   Color _levelBarColor(BuildContext context, Map<String, dynamic> entry) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final level = entry['level']?.toString() ?? 'error';
     final statusCode = entry['statusCode'];
     if (level == 'error' || (statusCode is int && statusCode >= 400)) {
       return scheme.error;
     }
     if (level == 'warning') return context.appColors.orange;
-    return Colors.transparent;
+    return FluxSwatches.transparent;
   }
 
   /// 获取卡片标题
@@ -474,28 +487,31 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
     showAppDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Row(
           children: [
             Expanded(
               child: Text(
                 eventLabel,
-                style: Theme.of(context).textTheme.titleMedium,
+                style: FluxTheme.of(context).textTheme.titleMedium,
               ),
             ),
-            IconButton(
-              icon: const Icon(Symbols.content_copy_rounded, size: 20),
+            FluxIconButton(
+              icon: AppIcon(AppIcons.copy, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
                   ..writeln('${S.current.appLogs_event}: $eventLabel');
-                if (appVersion != null)
+                if (appVersion != null) {
                   detail.writeln('${S.current.appLogs_version}: $appVersion');
+                }
                 detail.writeln('${S.current.appLogs_message}: $message');
-                if (username != null)
+                if (username != null) {
                   detail.writeln('${S.current.appLogs_user}: $username');
-                if (reason != null)
+                }
+                if (reason != null) {
                   detail.writeln('${S.current.appLogs_reason}: $reason');
+                }
                 Clipboard.setData(ClipboardData(text: detail.toString()));
                 ToastService.showSuccess(S.current.common_copiedToClipboard);
               },
@@ -520,7 +536,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common_close),
           ),
@@ -545,31 +562,34 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
     showAppDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Row(
           children: [
             Expanded(
               child: Text(
                 tag != null ? '[$tag]' : level.toUpperCase(),
-                style: Theme.of(context).textTheme.titleMedium,
+                style: FluxTheme.of(context).textTheme.titleMedium,
               ),
             ),
-            IconButton(
-              icon: const Icon(Symbols.content_copy_rounded, size: 20),
+            FluxIconButton(
+              icon: AppIcon(AppIcons.copy, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
                   ..writeln('${S.current.appLogs_level}: $level');
-                if (appVersion != null)
+                if (appVersion != null) {
                   detail.writeln('${S.current.appLogs_version}: $appVersion');
-                if (tag != null)
+                }
+                if (tag != null) {
                   detail.writeln('${S.current.appLogs_tag}: $tag');
+                }
                 detail.writeln('${S.current.appLogs_message}: $message');
                 if (error != null && error != message) {
                   detail.writeln('${S.current.appLogs_error}: $error');
                 }
-                if (errorType != null)
+                if (errorType != null) {
                   detail.writeln('${S.current.appLogs_type}: $errorType');
+                }
                 for (final e in extras.entries) {
                   detail.writeln('${e.key}: ${e.value}');
                 }
@@ -602,8 +622,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
                 const SizedBox(height: 12),
                 Text(
                   context.l10n.appLogs_otherFields,
-                  style: Theme.of(context).textTheme.labelMedium
-                      ?.copyWith(color: Theme.of(context).colorScheme.primary),
+                  style: FluxTheme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: FluxTheme.of(context).colorScheme.primary),
                 ),
                 const SizedBox(height: 4),
                 for (final e in extras.entries)
@@ -613,24 +633,24 @@ class _AppLogsPageState extends State<AppLogsPage> {
                 const SizedBox(height: 12),
                 Text(
                   context.l10n.appLogs_stackTrace,
-                  style: Theme.of(context).textTheme.labelMedium
-                      ?.copyWith(color: Theme.of(context).colorScheme.primary),
+                  style: FluxTheme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: FluxTheme.of(context).colorScheme.primary),
                 ),
                 const SizedBox(height: 4),
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(8),
                   decoration: ShapeDecoration(
-                    color: Theme.of(context)
+                    color: FluxTheme.of(context)
                         .colorScheme
                         .surfaceContainerHighest,
                     shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(8),
                     ),
                   ),
-                  child: SelectableText(
+                  child: FluxSelectableText(
                     stackTrace,
-                    style: Theme.of(context).textTheme.bodySmall
+                    style: FluxTheme.of(context).textTheme.bodySmall
                         ?.copyWith(fontFamily: 'monospace', fontSize: 11),
                   ),
                 ),
@@ -639,7 +659,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common_close),
           ),
@@ -660,27 +681,28 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
     showAppDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Row(
           children: [
             Expanded(
               child: Text(
                 '$method ${context.l10n.appLogs_request}',
-                style: Theme.of(context).textTheme.titleMedium,
+                style: FluxTheme.of(context).textTheme.titleMedium,
               ),
             ),
-            IconButton(
-              icon: const Icon(Symbols.content_copy_rounded, size: 20),
+            FluxIconButton(
+              icon: AppIcon(AppIcons.copy, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
                   ..writeln('${S.current.appLogs_method}: $method')
                   ..writeln('URL: $url')
                   ..writeln('${S.current.appLogs_statusCode}: $statusCode');
-                if (duration != null)
+                if (duration != null) {
                   detail.writeln(
                     '${S.current.appLogs_duration}: ${duration}ms',
                   );
+                }
                 if (adapter != null) {
                   detail.writeln(
                     '${S.current.networkAdapter_adapterType}: $adapter',
@@ -725,8 +747,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
                 const SizedBox(height: 12),
                 Text(
                   context.l10n.appLogs_otherFields,
-                  style: Theme.of(context).textTheme.labelMedium
-                      ?.copyWith(color: Theme.of(context).colorScheme.primary),
+                  style: FluxTheme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: FluxTheme.of(context).colorScheme.primary),
                 ),
                 const SizedBox(height: 4),
                 for (final e in extras.entries)
@@ -736,7 +758,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common_close),
           ),
@@ -753,11 +776,11 @@ class _AppLogsPageState extends State<AppLogsPage> {
         children: [
           Text(
             label,
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(color: Theme.of(context).colorScheme.primary),
+            style: FluxTheme.of(context).textTheme.labelMedium
+                ?.copyWith(color: FluxTheme.of(context).colorScheme.primary),
           ),
           const SizedBox(height: 2),
-          SelectableText(value, style: Theme.of(context).textTheme.bodyMedium),
+          FluxSelectableText(value, style: FluxTheme.of(context).textTheme.bodyMedium),
         ],
       ),
     );
@@ -832,47 +855,36 @@ class _AppLogsPageState extends State<AppLogsPage> {
     });
   }
 
-  PreferredSizeWidget _buildAppBar() {
+  @override
+  Widget build(BuildContext context) {
+    final filters = _entries.isEmpty ? null : _buildFilterBar();
     if (_searching) {
-      return AppBar(
-        leading: IconButton(
-          icon: const Icon(Symbols.arrow_back_rounded),
-          onPressed: _stopSearch,
-        ),
-        title: TextField(
+      return FluxScaffold(
+        appBar: SettingsPresentation.searchBar(
+          context,
           controller: _searchController,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: context.l10n.appLogs_search,
-          ).withoutBorder(),
-          textInputAction: TextInputAction.search,
-          onChanged: (_) => setState(_applyFilters),
+          hint: context.l10n.appLogs_search,
+          onBack: _stopSearch,
+          onChanged: () => setState(_applyFilters),
+          bottom: filters,
         ),
-        actions: [
-          if (_searchController.text.isNotEmpty)
-            IconButton(
-              icon: const Icon(Symbols.clear_rounded),
-              onPressed: () {
-                _searchController.clear();
-                setState(_applyFilters);
-              },
-            ),
-        ],
+        body: _buildBody(0),
       );
     }
 
-    return AppBar(
-      title: Text(widget.pluginId == null
+    return SettingsScaffold(
+      bottom: filters,
+      scrollBody: _buildBody,
+      title: widget.pluginId == null
           ? context.l10n.appLogs_title
-          : '${widget.pluginName ?? widget.pluginId} · ${context.l10n.appLogs_title}'),
-      centerTitle: true,
+          : '${widget.pluginName ?? widget.pluginId} · ${context.l10n.appLogs_title}',
       actions: [
-        IconButton(
-          icon: const Icon(Symbols.search_rounded),
-          tooltip: context.l10n.appLogs_search,
+        FluxIconButton(
+          icon: AppIcon(AppIcons.magnifier),
+          label: context.l10n.appLogs_search,
           onPressed: _startSearch,
         ),
-        SwipeDismissiblePopupMenuButton<String>(
+        FluxMenuButton<String>(
           onSelected: (value) {
             switch (value) {
               case 'deviceInfo':
@@ -890,28 +902,28 @@ class _AppLogsPageState extends State<AppLogsPage> {
             }
           },
           itemBuilder: (context) => [
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'deviceInfo',
-              child: ListTile(
-                leading: const Icon(Symbols.smartphone_rounded),
+              child: FluxListRow(
+                leading: AppIcon(AppIcons.phone),
                 title: Text(context.l10n.appLogs_copyDeviceInfo),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'copy',
-              child: ListTile(
-                leading: const Icon(Symbols.content_copy_rounded),
+              child: FluxListRow(
+                leading: AppIcon(AppIcons.copy),
                 title: Text(context.l10n.appLogs_copyAll),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'save',
-              child: ListTile(
-                leading: const Icon(Symbols.save_alt_rounded),
+              child: FluxListRow(
+                leading: AppIcon(AppIcons.download),
                 title: Text(context.l10n.appLogs_saveLogs),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -919,28 +931,28 @@ class _AppLogsPageState extends State<AppLogsPage> {
             ),
             // Linux 上 share_plus 不支持分享文件,隐藏该项
             if (ShareUtils.canShareFiles)
-              PopupMenuItem(
+              FluxMenuItem(
                 value: 'share',
-                child: ListTile(
-                  leading: const Icon(Symbols.share_rounded),
+                child: FluxListRow(
+                  leading: AppIcon(AppIcons.share),
                   title: Text(context.l10n.appLogs_shareLogs),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'feedback',
-              child: ListTile(
-                leading: const Icon(Symbols.mail_rounded),
+              child: FluxListRow(
+                leading: AppIcon(AppIcons.mail),
                 title: Text(context.l10n.appLogs_sendFeedback),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'clear',
-              child: ListTile(
-                leading: const Icon(Symbols.delete_rounded),
+              child: FluxListRow(
+                leading: AppIcon(AppIcons.trash),
                 title: Text(context.l10n.appLogs_clearLogs),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -952,87 +964,64 @@ class _AppLogsPageState extends State<AppLogsPage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(appBar: _buildAppBar(), body: _buildBody());
-  }
-
-  Widget _buildBody() {
-    if (_loading) {
-      return const Center(child: LoadingSpinner());
-    }
-
+  Widget _buildBody(double topInset) {
     if (_entries.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Symbols.article_rounded,
-              size: 64,
-              color: Theme.of(context).colorScheme.outline,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.appLogs_noLogs,
-              style: Theme.of(context).textTheme.bodyLarge
-                  ?.copyWith(color: Theme.of(context).colorScheme.outline),
-            ),
-          ],
-        ),
+      return Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: _loading
+            ? const Center(child: FluxSpinner())
+            : _emptyMessage(noLogs: true),
       );
     }
 
-    return Column(
-      children: [
-        _buildFilterBar(),
-        Divider(
-          height: 1,
-          color: Theme.of(context).colorScheme.outlineVariant
-              .withValues(alpha: 0.3),
-        ),
-        // 日志列表
-        Expanded(
-          child: _filtered.isEmpty
-              ? Center(
-                  child: Text(
-                    context.l10n.appLogs_noMatchingLogs,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
-                  ),
-                )
-              : M3eRefreshIndicator(
-                  onRefresh: _loadLogs,
-                  child: ListView.builder(
+    // 筛选后的空列表仍保留同一个滚动视口，使顶栏能收到回到顶部的通知。
+    return FluxRefreshIndicator(
+      onRefresh: _loadLogs,
+      edgeOffset: topInset,
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.only(
+              top: topInset,
+              bottom: _filtered.isEmpty ? 0 : 8,
+            ),
+            sliver: _filtered.isEmpty
+                ? SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _emptyMessage(noLogs: false),
+                  )
+                : SliverList.builder(
                     itemCount: _filtered.length,
-                    padding: const EdgeInsets.only(bottom: 8),
                     itemBuilder: (context, index) {
                       final entry = _filtered[index];
-                      // 跨天时插入日期分隔行
                       final time = _entryLocalTime(entry);
-                      Widget? dateHeader;
-                      if (index > 0 &&
+                      final row = _buildLogRow(entry);
+                      if (time != null &&
+                          index > 0 &&
                           !_sameDay(
                             _entryLocalTime(_filtered[index - 1]),
                             time,
-                          ) &&
-                          time != null) {
-                        dateHeader = _buildDateHeader(time);
+                          )) {
+                        return Column(children: [_buildDateHeader(time), row]);
                       }
-                      final row = _buildLogRow(entry);
-                      if (dateHeader == null) return row;
-                      return Column(children: [dateHeader, row]);
+                      return row;
                     },
                   ),
-                ),
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 
+  Widget _emptyMessage({required bool noLogs}) => FluxEmptyState(
+    icon: AppEmptyIcon(noLogs ? AppIcons.article : AppIcons.searchEmpty),
+    title: noLogs
+        ? context.l10n.appLogs_noLogs
+        : context.l10n.appLogs_noMatchingLogs,
+  );
+
   Widget _buildDateHeader(DateTime local) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
@@ -1049,7 +1038,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
   /// 紧凑控制台风日志行：左侧级别色条（仅错误/警告）+ 时间戳列 + 标题/副行
   Widget _buildLogRow(Map<String, dynamic> entry) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final barColor = _levelBarColor(context, entry);
     final title = _getTitle(entry);
     final subtitle = _getSubtitle(entry);
@@ -1064,7 +1053,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
       color: theme.colorScheme.onSurfaceVariant,
     );
 
-    return InkWell(
+    return FluxPressable(
       onTap: () => _showDetail(entry),
       child: Container(
         decoration: BoxDecoration(
@@ -1129,7 +1118,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
     final type = entry['type']?.toString();
     final statusCode = entry['statusCode'];
     if (type == 'request' && statusCode is int) {
-      final scheme = Theme.of(context).colorScheme;
+      final scheme = FluxTheme.of(context).colorScheme;
       final statusColor = statusCode >= 400
           ? scheme.error
           : statusCode >= 300
@@ -1165,8 +1154,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
   }
 
   /// 筛选区：级别 chips 平铺（高频、一击直达）+ 类型下拉（低频、收纳）+ 条数
-  Widget _buildFilterBar() {
-    final theme = Theme.of(context);
+  PreferredSizeWidget _buildFilterBar() {
+    final theme = FluxTheme.of(context);
 
     // 自绘 toggle：尺寸恒定（边框选中时透明占位）、无隐式动画，避免切换时布局抖动
     Widget buildChip({
@@ -1174,15 +1163,15 @@ class _AppLogsPageState extends State<AppLogsPage> {
       required bool selected,
       required VoidCallback onTap,
     }) {
-      return Material(
+      return FluxSurface(
         color: selected
             ? theme.colorScheme.secondaryContainer
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           onTap: onTap,
@@ -1195,7 +1184,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
                 borderRadius: context.shapes.borderRadius(8),
                 side: BorderSide(
                   color: selected
-                      ? Colors.transparent
+                      ? FluxSwatches.transparent
                       : theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
                 ),
               ),
@@ -1213,9 +1202,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
       );
     }
 
-    return Container(
-      height: 48,
-      color: theme.colorScheme.surfaceContainerLow,
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(48),
       child: Row(
         children: [
           // 筛选控件区：占弹性空间、必要时横向滚动，与右侧条数互不影响
@@ -1284,7 +1272,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
       'plugin' => context.l10n.metaverse_logPlugin,
       _ => value,
     };
-    return SwipeDismissiblePopupMenuButton<String>(
+    return FluxMenuButton<String>(
       tooltip: context.l10n.metaverse_logAllEmitters,
       initialValue: _emitterFilter,
       onSelected: (value) => setState(() {
@@ -1293,7 +1281,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
       }),
       itemBuilder: (context) => [
         for (final value in ['', ...emitters])
-          CheckedPopupMenuItem(
+          FluxCheckedMenuItem(
             value: value,
             checked: _emitterFilter == value,
             child: Text(label(value)),
@@ -1305,20 +1293,20 @@ class _AppLogsPageState extends State<AppLogsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(label(_emitterFilter)),
-            const Icon(Symbols.arrow_drop_down_rounded),
+            AppIcon(AppIcons.unfold),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildTypeDropdown(ThemeData theme) {
+  Widget _buildTypeDropdown(FluxThemeData theme) {
     final active = _typeFilter != LogTypeFilter.all;
     final fgColor = active
         ? theme.colorScheme.onSecondaryContainer
         : theme.colorScheme.onSurfaceVariant;
 
-    return SwipeDismissiblePopupMenuButton<LogTypeFilter>(
+    return FluxMenuButton<LogTypeFilter>(
       initialValue: _typeFilter,
       tooltip: S.current.appLogs_type,
       onSelected: (filter) {
@@ -1329,17 +1317,17 @@ class _AppLogsPageState extends State<AppLogsPage> {
       },
       itemBuilder: (context) => [
         for (final filter in LogTypeFilter.values)
-          PopupMenuItem(
+          FluxMenuItem(
             value: filter,
             height: 40,
             child: Row(
               children: [
-                Icon(
-                  Symbols.check_rounded,
+                AppIcon(
+                  AppIcons.check,
                   size: 18,
                   color: filter == _typeFilter
                       ? theme.colorScheme.primary
-                      : Colors.transparent,
+                      : FluxSwatches.transparent,
                 ),
                 const SizedBox(width: 8),
                 Text(_typeFilterLabel(filter)),
@@ -1370,7 +1358,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               _typeFilterLabel(_typeFilter),
               style: theme.textTheme.labelMedium?.copyWith(color: fgColor),
             ),
-            Icon(Symbols.arrow_drop_down_rounded, size: 18, color: fgColor),
+            AppIcon(AppIcons.unfold, size: 18, color: fgColor),
           ],
         ),
       ),

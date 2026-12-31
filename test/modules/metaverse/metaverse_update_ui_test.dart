@@ -3,7 +3,9 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +27,7 @@ import 'package:fluxdo/theme/app_theme.dart';
 import '../../helpers/preview_fonts.dart';
 import 'metaverse_auto_update_test.dart'
     show updatePackage, updateSource, updateEntry;
+import '../../helpers/app_icon_finder.dart';
 
 class _UpdateUiState extends MetaverseUpdatesController {
   @override
@@ -112,13 +115,13 @@ void main() {
         final boundary = GlobalKey();
         final brightness = dark ? Brightness.dark : Brightness.light;
         final theme = buildAppTheme(
-          ColorScheme.fromSeed(
-            seedColor: Colors.indigo,
+          buildSeedPalette(
+            seedColor: FluxSwatches.indigo,
             brightness: brightness,
           ),
           AppColors.material(brightness),
           UiShapes.standard,
-          const ThemeState(mode: ThemeMode.system, seedColor: Colors.indigo),
+          const ThemeState(mode: FluxThemeMode.system, seedColor: FluxSwatches.indigo),
           fullscreenSwipeBack: false,
           pageBackground: false,
         );
@@ -134,7 +137,7 @@ void main() {
             child: RepaintBoundary(
               key: boundary,
               child: TranslationProvider(
-                child: MaterialApp(
+                child: AppWindow(
                   navigatorKey: navigatorKey,
                   theme: snapshots
                       ? theme.copyWith(
@@ -178,7 +181,7 @@ void main() {
         await tester.tap(find.text(S.current.metaverse_updateFrequency));
         await tester.pumpAndSettle();
         expect(find.text(S.current.metaverse_updateWeekly), findsOneWidget);
-        expect(find.byIcon(Symbols.check_rounded), findsOneWidget);
+        expect(findAppIcon(AppIcons.check), findsOneWidget);
         await capture('frequency-$dark-$scale');
         await tester.tap(find.text(S.current.metaverse_updateWeekly));
         await tester.pumpAndSettle();

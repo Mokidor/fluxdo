@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
@@ -15,6 +18,8 @@ import 'package:fluxdo/services/ocr/local_ocr_service.dart';
 import 'package:fluxdo/services/ocr/ocr_model_store.dart';
 import 'package:fluxdo/widgets/common/error_view.dart';
 import 'package:fluxdo/widgets/common/image_text_sheet.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 class _ModelStore extends Fake implements OcrModelStore {
   bool ready = false;
@@ -103,9 +108,9 @@ void main() {
               localOcrServiceProvider.overrideWithValue(service),
             ],
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
-                home: Scaffold(
+                home: FluxScaffold(
                   body: ImageTextSheet(
                     loadImage: (_) async {
                       imageLoads++;
@@ -119,7 +124,12 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('下载文字识别模型'), findsOneWidget);
-        expect(find.textContaining('29.7 MiB'), findsOneWidget);
+        final sizeMiB = (OcrModelStore.downloadBytes / 1048576).toStringAsFixed(
+          1,
+        );
+        expect(find.textContaining('$sizeMiB MiB'), findsOneWidget);
+        expect(findAppIcon(AppIcons.scanText), findsOneWidget);
+        expect(findAppIcon(AppIcons.privacy), findsOneWidget);
         expect(store.downloads, 0);
         expect(imageLoads, 0);
         await tester.tap(find.text('下载文字识别模型'));
@@ -170,7 +180,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.byType(SelectableText), findsOneWidget);
+          expect(find.byType(FluxSelectableText), findsOneWidget);
           expect(find.text('<原文> Hello'), findsOneWidget);
           expect(find.text('复制'), findsOneWidget);
           expect(find.text('翻译'), findsOneWidget);
@@ -193,9 +203,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(service),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageTextSheet(
                 loadImage: (_) async => Uint8List.fromList([1, 2, 3]),
               ),
@@ -228,9 +238,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(service),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageTextSheet(
                 loadImage: (_) async => Uint8List.fromList([1, 2, 3]),
               ),
@@ -265,9 +275,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(service),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageTextSheet(
                 loadImage: (_) async => Uint8List.fromList([1, 2, 3]),
               ),

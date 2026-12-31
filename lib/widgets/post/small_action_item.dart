@@ -2,13 +2,15 @@ import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
 import '../../models/topic.dart';
 import '../../providers/discourse_providers.dart';
+import '../../services/auth_session.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/fluxdo_render_callbacks.dart';
@@ -59,46 +61,46 @@ class PostTypes {
 }
 
 /// action_code 对应的图标映射
-const Map<String, IconData> _actionCodeIcons = {
-  'closed.enabled': Symbols.lock_rounded,
-  'closed.disabled': Symbols.lock_open_rounded,
-  'autoclosed.enabled': Symbols.lock_rounded,
-  'autoclosed.disabled': Symbols.lock_open_rounded,
-  'archived.enabled': Symbols.folder_rounded,
-  'archived.disabled': Symbols.folder_open_rounded,
-  'pinned.enabled': Symbols.push_pin_rounded,
-  'pinned.disabled': Symbols.push_pin_rounded,
-  'pinned_globally.enabled': Symbols.push_pin_rounded,
-  'pinned_globally.disabled': Symbols.push_pin_rounded,
-  'banner.enabled': Symbols.push_pin_rounded,
-  'banner.disabled': Symbols.push_pin_rounded,
-  'visible.enabled': Symbols.visibility_rounded,
-  'visible.disabled': Symbols.visibility_off_rounded,
-  'split_topic': Symbols.call_split_rounded,
-  'invited_user': Symbols.person_add_rounded,
-  'invited_group': Symbols.group_add_rounded,
-  'user_left': Symbols.person_remove_rounded,
-  'removed_user': Symbols.person_remove_rounded,
-  'removed_group': Symbols.group_remove_rounded,
-  'public_topic': Symbols.forum_rounded,
-  'open_topic': Symbols.forum_rounded,
-  'private_topic': Symbols.mail_rounded,
-  'autobumped': Symbols.arrow_upward_rounded,
-  'tags_changed': Symbols.label_rounded,
-  'category_changed': Symbols.category_rounded,
-  'assigned': Symbols.assignment_ind_rounded,
-  'reassigned': Symbols.assignment_ind_rounded,
-  'assigned_group': Symbols.assignment_ind_rounded,
-  'reassigned_group': Symbols.assignment_ind_rounded,
-  'unassigned': Symbols.assignment_late_rounded,
-  'unassigned_group': Symbols.assignment_late_rounded,
-  'assigned_to_post': Symbols.assignment_ind_rounded,
-  'assigned_group_to_post': Symbols.assignment_ind_rounded,
-  'unassigned_from_post': Symbols.assignment_late_rounded,
-  'unassigned_group_from_post': Symbols.assignment_late_rounded,
-  'note_change': Symbols.edit_note_rounded,
-  'status_change': Symbols.edit_note_rounded,
-  'details_change': Symbols.edit_note_rounded,
+final Map<String, AppIconSpec> _actionCodeIcons = {
+  'closed.enabled': AppIcons.topicClosed,
+  'closed.disabled': AppIcons.lockOpen,
+  'autoclosed.enabled': AppIcons.topicClosed,
+  'autoclosed.disabled': AppIcons.lockOpen,
+  'archived.enabled': AppIcons.folder,
+  'archived.disabled': AppIcons.folderOpen,
+  'pinned.enabled': AppIcons.pin,
+  'pinned.disabled': AppIcons.unpin,
+  'pinned_globally.enabled': AppIcons.pin,
+  'pinned_globally.disabled': AppIcons.unpin,
+  'banner.enabled': AppIcons.pin,
+  'banner.disabled': AppIcons.unpin,
+  'visible.enabled': AppIcons.preview,
+  'visible.disabled': AppIcons.visibilityOff,
+  'split_topic': AppIcons.routeSplit,
+  'invited_user': AppIcons.addUser,
+  'invited_group': AppIcons.groupAdd,
+  'user_left': AppIcons.removeUser,
+  'removed_user': AppIcons.removeUser,
+  'removed_group': AppIcons.groupRemove,
+  'public_topic': AppIcons.discussion,
+  'open_topic': AppIcons.discussion,
+  'private_topic': AppIcons.mail,
+  'autobumped': AppIcons.up,
+  'tags_changed': AppIcons.tag,
+  'category_changed': AppIcons.categories,
+  'assigned': AppIcons.assignUser,
+  'reassigned': AppIcons.assignUser,
+  'assigned_group': AppIcons.assignUser,
+  'reassigned_group': AppIcons.assignUser,
+  'unassigned': AppIcons.unassignUser,
+  'unassigned_group': AppIcons.unassignUser,
+  'assigned_to_post': AppIcons.assignUser,
+  'assigned_group_to_post': AppIcons.assignUser,
+  'unassigned_from_post': AppIcons.unassignUser,
+  'unassigned_group_from_post': AppIcons.unassignUser,
+  'note_change': AppIcons.editNote,
+  'status_change': AppIcons.editNote,
+  'details_change': AppIcons.editNote,
 };
 
 /// action_code 对应的本地化描述
@@ -222,58 +224,71 @@ class SmallActionItem extends ConsumerWidget {
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除这条记录'),
-        content: const Text('确定删除吗?删除后可以撤销(权限允许的话)。'),
+      builder: (ctx) => FluxAlertDialog(
+        title: Text(ctx.l10n.post_deleteActivity),
+        content: Text(
+          post.canRecover
+              ? ctx.l10n.post_deleteActivityConfirm
+              : ctx.l10n.post_deleteActivityPermanent,
+        ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(ctx.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
-            child: const Text('删除'),
+            child: Text(ctx.l10n.common_delete),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !context.mounted) return;
+    final generation = AuthSession().generation;
     try {
       final service = ref.read(discourseServiceProvider);
       await service.deletePost(post.id);
+      if (!AuthSession().isValid(generation)) return;
       final params = TopicDetailNotifier.activeParamsFor(topicId);
-      final notifier = params == null
+      final notifier = !context.mounted || params == null
           ? null
           : ref.read(topicDetailProvider(params).notifier);
       // invalidate 会整页重取、丢滚动位置——只改这一条帖子。
       notifier?.markPostDeleted(post.id);
       if (post.canRecover) {
-        ToastService.show(
-          '已删除',
-          actionLabel: '撤销',
-          onAction: () async {
+        ToastService.showUndo(
+          S.current.common_deleted,
+          group: (SmallActionItem, generation),
+          batchMessage: S.current.post_deletedActivities,
+          duration: const Duration(seconds: 4),
+          actionLabel: S.current.common_undo,
+          onUndo: () async {
+            if (!AuthSession().isValid(generation)) return;
             try {
               await service.recoverPost(post.id);
               notifier?.markPostRecovered(post.id);
             } catch (e) {
-              ToastService.showError('撤销失败: $e');
+              ToastService.showError(
+                S.current.common_operationFailed(e.toString()),
+              );
             }
           },
         );
       } else {
-        ToastService.showSuccess('已删除');
+        ToastService.showSuccess(S.current.common_deleted);
       }
     } catch (e) {
-      ToastService.showError('删除失败: $e');
+      ToastService.showError(S.current.common_operationFailed(e.toString()));
     }
   }
 
-  IconData get _icon {
+  AppIconSpec get _icon {
     final code = post.actionCode ?? '';
-    return _actionCodeIcons[code] ?? Symbols.info_rounded;
+    return _actionCodeIcons[code] ?? AppIcons.about;
   }
 
   String get _description {
@@ -322,15 +337,15 @@ class SmallActionItem extends ConsumerWidget {
       cookedHtml: parsed.preprocessed,
       interactionState: PostInteractionScope.forPost(context, post),
       parsedNodes: parsed.nodes,
-      baseTextStyle: Theme.of(context).textTheme.bodySmall
-          ?.copyWith(color: Theme.of(context).colorScheme.onSurface),
+      baseTextStyle: FluxTheme.of(context).textTheme.bodySmall
+          ?.copyWith(color: FluxTheme.of(context).colorScheme.onSurface),
       compact: true,
     );
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final avatarUrl = post.getAvatarUrl(size: 60);
     final note = _buildNote(context);
     // 只有还有"活的"Assignment 记录可编辑的 code 才让点开编辑弹窗——
@@ -356,7 +371,7 @@ class SmallActionItem extends ConsumerWidget {
               // 只有图标/描述/时间这一行触发"点开指定弹窗编辑"——备注区域
               // 自己是独立手势区(内部可能有剧透/链接/图片点击),跟这层
               // InkWell 挤在一起会抢手势,点剧透变成点开了编辑弹窗。
-              InkWell(
+              FluxPressable(
                 onTap: tappable ? () => _openAssignEditor(context, ref) : onTap,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -375,7 +390,7 @@ class SmallActionItem extends ConsumerWidget {
                           ),
                           shape: context.shapes.circle(),
                         ),
-                        child: Icon(
+                        child: AppIcon(
                           _icon,
                           size: 16,
                           color: context.emphasis.accent,
@@ -411,21 +426,21 @@ class SmallActionItem extends ConsumerWidget {
                       // 假的"编辑指定"图标,纯属臆造,已去掉。权限只看
                       // Discourse 核心的 post.canEdit。
                       if (post.canEdit && onEdit != null)
-                        IconButton(
-                          icon: const Icon(Icons.edit_outlined, size: 16),
-                          tooltip: '编辑',
-                          visualDensity: VisualDensity.compact,
+                        FluxIconButton(
+                          icon: AppIcon(AppIcons.compose, size: 16),
+                          label: '编辑',
+                          density: FluxDensity.compact,
                           onPressed: onEdit,
                         ),
                       if (post.canDelete)
-                        IconButton(
-                          icon: Icon(
-                            Icons.delete_outline_rounded,
+                        FluxIconButton(
+                          icon: AppIcon(
+                            AppIcons.trash,
                             size: 16,
                             color: theme.colorScheme.error,
                           ),
-                          tooltip: '删除',
-                          visualDensity: VisualDensity.compact,
+                          label: '删除',
+                          density: FluxDensity.compact,
                           onPressed: () => _confirmDelete(context, ref),
                         ),
                       // 头像

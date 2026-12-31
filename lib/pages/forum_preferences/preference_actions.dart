@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:common_ui/common_ui.dart' show AppEmptyIcon;
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/forum_preferences.dart';
@@ -24,6 +24,8 @@ import '../../utils/url_helper.dart';
 import '../../widgets/common/smart_avatar.dart';
 import '../../widgets/markdown_editor/image_upload_dialog.dart'
     show AdaptiveFileImage, AdaptiveImageDownsampleMode;
+import '../../widgets/settings/settings_presentation.dart';
+import '../../widgets/settings/settings_section_header.dart';
 import '../../widgets/user/ignore_duration_picker.dart';
 import '../webview_page.dart';
 import 'preference_controls.dart';
@@ -111,49 +113,50 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     }
   }
 
-  Widget _group(String title, List<Widget> children) => Padding(
-    padding: const EdgeInsets.only(bottom: 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (title.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-            child: Text(
-              title,
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(color: context.emphasis.accent),
-            ),
-          ),
-        SegmentedCardGroup(children: children),
-      ],
-    ),
-  );
+  Widget _group(String title, List<Widget> children) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: SettingsPresentation.groupGapOf(context),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title.isNotEmpty) ...[
+            SettingsSectionHeader(title: title),
+            const SizedBox(height: 8),
+          ],
+          FluxListGroup(children: children),
+        ],
+      ),
+    );
+  }
+
   Widget _action(
     String title,
     VoidCallback action, {
     String? subtitle,
-    IconData? icon,
+    AppIconSpec? icon,
     Widget? leading,
     bool destructive = false,
-  }) => ListTile(
+  }) => FluxListRow(
     contentPadding: const EdgeInsets.symmetric(horizontal: 16),
     leading:
         leading ??
-        Icon(
+        AppIcon(
           icon ?? preferenceSectionIcon(widget.section),
           color: destructive
-              ? Theme.of(context).colorScheme.error
+              ? FluxTheme.of(context).colorScheme.error
               : context.emphasis.accent,
         ),
     title: Text(
       title,
       style: destructive
-          ? TextStyle(color: Theme.of(context).colorScheme.error)
+          ? TextStyle(color: FluxTheme.of(context).colorScheme.error)
           : null,
     ),
     subtitle: subtitle == null ? null : Text(subtitle),
-    trailing: const Icon(Symbols.chevron_right_rounded),
+    trailing: AppIcon(AppIcons.chevronRight),
     onTap: _busy ? null : action,
   );
 
@@ -199,12 +202,15 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
 
   Future<void> _emailAction(String email, {bool primary = false}) =>
       _run(() async {
-        if (!await confirmPreferenceAction(
-          context,
-          primary
-              ? context.l10n.forumPrefs_makePrimary
-              : context.l10n.common_remove,
+        final action = primary
+            ? context.l10n.forumPrefs_makePrimary
+            : context.l10n.common_remove;
+        if (!await showAppConfirmation(
+          context: context,
+          title: action,
           message: email,
+          confirmText: action,
+          destructive: !primary,
         )) {
           return;
         }
@@ -225,9 +231,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
         int uploadId = 0;
         String? avatarTemplate;
         if (!reset) {
-          final selected = await FilePicker.pickFile(
-            type: FileType.image,
-          );
+          final selected = await FilePicker.pickFile(type: FileType.image);
           final path = selected?.path;
           if (path == null || !mounted) return;
           final confirmed = await showAppDialog<bool>(
@@ -308,18 +312,20 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                             true &&
                         widget.data.settings['auth_overrides_avatar'] !=
                             true) ...[
-                      OutlinedButton.icon(
+                      FluxButton(
+                        variant: FluxButtonVariant.outlined,
                         onPressed: _busy ? null : _avatar,
                         icon: _avatarBusy
-                            ? const LoadingSpinner(size: 18)
-                            : const Icon(Symbols.edit_rounded, size: 18),
-                        label: Text(
+                            ? const FluxSpinner(size: 18)
+                            : AppIcon(AppIcons.compose, size: 18),
+                        child: Text(
                           _avatarBusy
                               ? l.common_loading
                               : l.appearance_bgChange,
                         ),
                       ),
-                      TextButton(
+                      FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: _busy ? null : () => _avatar(reset: true),
                         child: Text(l.common_reset),
                       ),
@@ -337,16 +343,14 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             l.forumPrefs_status,
             _editStatus,
             subtitle: status?.description ?? l.forumPrefs_statusPrompt,
-            leading: PreferenceStatusEmoji(
-              status?.emoji ?? 'speech_balloon',
-            ),
+            leading: PreferenceStatusEmoji(status?.emoji ?? 'speech_balloon'),
           ),
         ]),
       _group('', [
         _action(
           l.forumPrefs_title,
           _chooseTitle,
-          icon: Symbols.badge_rounded,
+          icon: AppIcons.idCard,
           subtitle: user['title'] as String?,
         ),
         if (user['can_edit_username'] == true)
@@ -354,56 +358,56 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             l.forumPrefs_username,
             _changeUsername,
             subtitle: _username,
-            icon: Symbols.alternate_email_rounded,
+            icon: AppIcons.mention,
           ),
       ]),
       _group(l.forumPrefs_email, [
-        if (_emails == null && _error == null) const M3eLinearProgress(),
+        if (_emails == null && _error == null) const FluxLinearProgress(),
         if (_emails != null) ...[
-          ListTile(
+          FluxListRow(
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             title: Text('${_emails!['email'] ?? ''}'),
             trailing: user['can_edit_email'] == true
-                ? IconButton(
-                    tooltip: l.common_edit,
-                    icon: const Icon(Symbols.edit_rounded),
+                ? FluxIconButton(
+                    label: l.common_edit,
+                    icon: AppIcon(AppIcons.compose),
                     onPressed: _busy ? null : _changeEmail,
                   )
                 : null,
           ),
           for (final email in _emails!['secondary_emails'] as List? ?? [])
-            ListTile(
+            FluxListRow(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16),
               title: Text('$email'),
               trailing: Wrap(
                 children: [
                   if (user['can_edit_email'] == true)
-                    IconButton(
-                      tooltip: l.forumPrefs_makePrimary,
+                    FluxIconButton(
+                      label: l.forumPrefs_makePrimary,
                       onPressed: _busy
                           ? null
                           : () => _emailAction('$email', primary: true),
-                      icon: const Icon(Symbols.star_rounded),
+                      icon: AppIcon(AppIcons.star),
                     ),
                   if (user['can_edit_email'] == true)
-                    IconButton(
-                      tooltip: l.common_remove,
+                    FluxIconButton(
+                      label: l.common_remove,
                       onPressed: _busy ? null : () => _emailAction('$email'),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     ),
                 ],
               ),
             ),
           for (final email in _emails!['unconfirmed_emails'] as List? ?? [])
-            ListTile(
+            FluxListRow(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16),
               title: Text('$email'),
               subtitle: Text(l.forumPrefs_pendingEmail),
               trailing: user['can_edit_email'] == true
-                  ? IconButton(
-                      tooltip: l.common_remove,
+                  ? FluxIconButton(
+                      label: l.common_remove,
                       onPressed: _busy ? null : () => _emailAction('$email'),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     )
                   : null,
             ),
@@ -415,24 +419,27 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
           _action(
             l.forumPrefs_addEmail,
             () => _changeEmail(add: true),
-            icon: Symbols.add_rounded,
+            icon: AppIcons.add,
           ),
       ]),
       if (widget.data.records('associated_accounts').isNotEmpty ||
           (widget.data.site['auth_providers'] as List? ?? []).isNotEmpty)
         _group(l.forumPrefs_connectedAccounts, [
           for (final account in widget.data.records('associated_accounts'))
-            ListTile(
+            FluxListRow(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16),
               title: Text('${account['name'] ?? account['provider_name']}'),
               subtitle: Text('${account['description'] ?? ''}'),
-              trailing: TextButton(
+              trailing: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _busy
                     ? null
                     : () => _run(() async {
-                        if (!await confirmPreferenceAction(
-                          context,
-                          l.forumPrefs_revokeConfirm,
+                        if (!await showAppConfirmation(
+                          context: context,
+                          title: l.forumPrefs_revokeConfirm,
+                          confirmText: l.forumPrefs_revoke,
+                          destructive: true,
                         )) {
                           return;
                         }
@@ -463,12 +470,13 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
       _group(l.forumPrefs_accountData, [
         _action(
           l.forumPrefs_exportArchive,
-          icon: Symbols.download_rounded,
+          icon: AppIcons.download,
           () => _run(() async {
-            if (!await confirmPreferenceAction(
-              context,
-              l.forumPrefs_exportArchive,
+            if (!await showAppConfirmation(
+              context: context,
+              title: l.forumPrefs_exportArchive,
               message: l.forumPrefs_exportArchiveHelp,
+              confirmText: l.common_export,
             )) {
               return;
             }
@@ -484,7 +492,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
           _action(
             l.forumPrefs_deleteAccount,
             destructive: true,
-            icon: Symbols.delete_outline_rounded,
+            icon: AppIcons.trash,
             () => _run(() async {
               final deleted = await editPreferenceValue(
                 context,
@@ -543,7 +551,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
   });
 
   List<Widget> _profile() => [
-    SegmentedCardGroup(
+    FluxListGroup(
       children: [
         _action(
           context.l10n.forumPrefs_featuredTopic,
@@ -564,20 +572,21 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             );
             if (saved) await widget.onChanged();
           }),
-          icon: Symbols.push_pin_rounded,
+          icon: AppIcons.pin,
           subtitle:
               (widget.data.user['featured_topic'] as Map?)?['title'] as String?,
         ),
         if (widget.data.user['featured_topic'] != null)
-          TextButton.icon(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _busy
                 ? null
                 : () => _run(() async {
                     await _service.featureProfileTopic(_username, null);
                     await widget.onChanged();
                   }),
-            icon: const Icon(Symbols.delete_outline_rounded),
-            label: Text(context.l10n.common_remove),
+            icon: AppIcon(AppIcons.trash),
+            child: Text(context.l10n.common_remove),
           ),
       ],
     ),
@@ -603,10 +612,11 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
   });
 
   Future<void> _backupCodes() => _run(() async {
-    if (!await confirmPreferenceAction(
-      context,
-      context.l10n.forumPrefs_generateCodes,
+    if (!await showAppConfirmation(
+      context: context,
+      title: context.l10n.forumPrefs_generateCodes,
       message: context.l10n.forumPrefs_recoveryHelp,
+      confirmText: context.l10n.forumPrefs_generateCodes,
     )) {
       return;
     }
@@ -617,7 +627,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     await showAppDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(context.l10n.forumPrefs_recoveryCodes),
         content: SingleChildScrollView(
           child: Column(
@@ -626,18 +636,21 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             children: [
               Text(context.l10n.forumPrefs_recoveryHelp),
               const SizedBox(height: 16),
-              SelectableText(codes),
+              FluxSelectableText(codes),
             ],
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Clipboard.setData(ClipboardData(text: codes)),
             child: Text(context.l10n.common_copy),
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(context.l10n.common_close),
+          FluxDialogAction.cancel(
+            child: FluxButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(context.l10n.common_close),
+            ),
           ),
         ],
       ),
@@ -653,10 +666,12 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     if (!await _trusted() || !mounted) return;
     bool saved = false;
     if (remove) {
-      if (!await confirmPreferenceAction(
-        context,
-        context.l10n.common_delete,
+      if (!await showAppConfirmation(
+        context: context,
+        title: context.l10n.common_delete,
         message: '${factor['name']}',
+        confirmText: context.l10n.common_delete,
+        destructive: true,
       )) {
         return;
       }
@@ -689,10 +704,12 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
       _run(() async {
         if (!await _trusted() || !mounted) return;
         if (remove) {
-          if (!await confirmPreferenceAction(
-            context,
-            context.l10n.common_delete,
+          if (!await showAppConfirmation(
+            context: context,
+            title: context.l10n.common_delete,
             message: '${passkey['name']}',
+            confirmText: context.l10n.common_delete,
+            destructive: true,
           )) {
             return;
           }
@@ -737,10 +754,12 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             _action(
               l.forumPrefs_removePassword,
               () => _run(() async {
-                if (!await confirmPreferenceAction(
-                  context,
-                  l.forumPrefs_removePassword,
+                if (!await showAppConfirmation(
+                  context: context,
+                  title: l.forumPrefs_removePassword,
                   message: l.forumPrefs_removePasswordHelp,
+                  confirmText: l.forumPrefs_removePassword,
+                  destructive: true,
                 )) {
                   return;
                 }
@@ -756,44 +775,44 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             _action(l.forumPrefs_authenticator, _loadFactors),
           if (_factors != null) ...[
             for (final factor in _factors!['totps'] as List? ?? [])
-              ListTile(
+              FluxListRow(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                 title: Text('${factor['name']}'),
                 trailing: Wrap(
                   children: [
-                    IconButton(
-                      tooltip: l.common_edit,
+                    FluxIconButton(
+                      label: l.common_edit,
                       onPressed: _busy
                           ? null
                           : () => _factorAction(factor as Map),
-                      icon: const Icon(Symbols.edit_rounded),
+                      icon: AppIcon(AppIcons.compose),
                     ),
-                    IconButton(
-                      tooltip: l.common_delete,
+                    FluxIconButton(
+                      label: l.common_delete,
                       onPressed: _busy
                           ? null
                           : () => _factorAction(factor as Map, remove: true),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     ),
                   ],
                 ),
               ),
             for (final factor in _factors!['security_keys'] as List? ?? [])
-              ListTile(
+              FluxListRow(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                 title: Text('${factor['name']}'),
                 trailing: Wrap(
                   children: [
-                    IconButton(
-                      tooltip: l.common_edit,
+                    FluxIconButton(
+                      label: l.common_edit,
                       onPressed: _busy
                           ? null
                           : () =>
                                 _factorAction(factor as Map, securityKey: true),
-                      icon: const Icon(Symbols.edit_rounded),
+                      icon: AppIcon(AppIcons.compose),
                     ),
-                    IconButton(
-                      tooltip: l.common_delete,
+                    FluxIconButton(
+                      label: l.common_delete,
                       onPressed: _busy
                           ? null
                           : () => _factorAction(
@@ -801,7 +820,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                               securityKey: true,
                               remove: true,
                             ),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     ),
                   ],
                 ),
@@ -814,22 +833,22 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             widget.data.records('user_passkeys').isNotEmpty)
           _group(l.forumPrefs_passkeys, [
             for (final passkey in widget.data.records('user_passkeys'))
-              ListTile(
+              FluxListRow(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                 title: Text('${passkey['name']}'),
                 trailing: Wrap(
                   children: [
-                    IconButton(
-                      tooltip: l.common_edit,
+                    FluxIconButton(
+                      label: l.common_edit,
                       onPressed: _busy ? null : () => _passkeyAction(passkey),
-                      icon: const Icon(Symbols.edit_rounded),
+                      icon: AppIcon(AppIcons.compose),
                     ),
-                    IconButton(
-                      tooltip: l.common_delete,
+                    FluxIconButton(
+                      label: l.common_delete,
                       onPressed: _busy
                           ? null
                           : () => _passkeyAction(passkey, remove: true),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     ),
                   ],
                 ),
@@ -838,7 +857,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
         _group('', [
           _action(
             l.forumPrefs_browserSecurity,
-            icon: Symbols.open_in_browser_rounded,
+            icon: AppIcons.webView,
             () => _run(() async {
               await WebViewPage.open(
                 context,
@@ -854,7 +873,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
       ],
       _group(l.forumPrefs_sessions, [
         for (final session in widget.data.records('user_auth_tokens'))
-          ListTile(
+          FluxListRow(
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             title: Text(
               '${session['device'] ?? ''} · ${session['browser'] ?? ''}',
@@ -868,14 +887,16 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                 ),
               ].where((value) => value.isNotEmpty).join('\n'),
             ),
-            trailing: IconButton(
-              tooltip: l.forumPrefs_revoke,
+            trailing: FluxIconButton(
+              label: l.forumPrefs_revoke,
               onPressed: _busy
                   ? null
                   : () => _run(() async {
-                      if (!await confirmPreferenceAction(
-                        context,
-                        l.forumPrefs_revokeConfirm,
+                      if (!await showAppConfirmation(
+                        context: context,
+                        title: l.forumPrefs_revokeConfirm,
+                        confirmText: l.forumPrefs_revoke,
+                        destructive: true,
                       )) {
                         return;
                       }
@@ -890,7 +911,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                         signedOut: session['is_active'] == true,
                       );
                     }),
-              icon: const Icon(Symbols.logout_rounded),
+              icon: AppIcon(AppIcons.logout),
             ),
           ),
       ]),
@@ -902,11 +923,11 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
       _group(context.l10n.forumPrefs_ignoredUsers, [
         for (final username
             in widget.data.user['ignored_usernames'] as List? ?? [])
-          ListTile(
+          FluxListRow(
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             title: Text('$username'),
-            trailing: IconButton(
-              tooltip: context.l10n.common_remove,
+            trailing: FluxIconButton(
+              label: context.l10n.common_remove,
               onPressed: _busy
                   ? null
                   : () => _run(() async {
@@ -916,7 +937,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                       );
                       await widget.onChanged();
                     }),
-              icon: const Icon(Symbols.remove_circle_outline_rounded),
+              icon: AppIcon(AppIcons.minusCircle),
             ),
           ),
         _action(
@@ -950,30 +971,33 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     final apps = widget.data.records('user_api_keys');
     return [
       if (apps.isEmpty)
-        AppEmptyState(
-          icon: const Icon(Symbols.apps_rounded),
+        FluxEmptyState(
+          icon: AppEmptyIcon(AppIcons.miniApps),
           title: context.l10n.forumPrefs_empty,
           message: context.l10n.forumPrefs_appsDescription,
         ),
       if (apps.isNotEmpty)
-        SegmentedCardGroup(
+        FluxListGroup(
           children: [
             for (final app in apps)
-              ListTile(
+              FluxListRow(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                 title: Text('${app['application_name']}'),
                 subtitle: Text((app['scopes'] as List? ?? []).join('\n')),
-                trailing: TextButton(
+                trailing: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: _busy
                       ? null
                       : () => _run(() async {
                           final id = app['id'] as Object;
                           final restore = app['revoked'] == true;
                           if (!restore &&
-                              !await confirmPreferenceAction(
-                                context,
-                                context.l10n.forumPrefs_revokeConfirm,
+                              !await showAppConfirmation(
+                                context: context,
+                                title: context.l10n.forumPrefs_revokeConfirm,
                                 message: '${app['application_name']}',
+                                confirmText: context.l10n.forumPrefs_revoke,
+                                destructive: true,
                               )) {
                             return;
                           }
@@ -1000,14 +1024,14 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
 
   List<Widget> _calendarWidgets() {
     if (_calendar == null) {
-      return [if (_error == null) const M3eLinearProgress()];
+      return [if (_error == null) const FluxLinearProgress()];
     }
     final active = _calendar!['has_subscription'] == true;
     final urls = _calendar!['urls'] as Map? ?? {};
     return [
       _group('', [
-        ListTile(
-          leading: const Icon(Symbols.calendar_month_rounded),
+        FluxListRow(
+          leading: AppIcon(AppIcons.calendar),
           title: Text(
             active
                 ? context.l10n.forumPrefs_calendarActive
@@ -1019,16 +1043,16 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
       if (urls.isNotEmpty)
         _group('', [
           for (final url in urls.entries)
-            ListTile(
+            FluxListRow(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16),
               title: Text(
                 url.key == 'bookmarks'
                     ? context.l10n.forumPrefs_bookmarks
                     : '${url.key}',
               ),
-              subtitle: SelectableText('${url.value}'),
-              trailing: IconButton(
-                tooltip: context.l10n.common_copy,
+              subtitle: FluxSelectableText('${url.value}'),
+              trailing: FluxIconButton(
+                label: context.l10n.common_copy,
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: '${url.value}'));
                   if (mounted) {
@@ -1037,7 +1061,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                     );
                   }
                 },
-                icon: const Icon(Symbols.content_copy_rounded),
+                icon: AppIcon(AppIcons.copy),
               ),
             ),
         ]),
@@ -1048,10 +1072,11 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
               : context.l10n.forumPrefs_generateCalendar,
           () => _run(() async {
             if (active &&
-                !await confirmPreferenceAction(
-                  context,
-                  context.l10n.forumPrefs_rotateCalendar,
+                !await showAppConfirmation(
+                  context: context,
+                  title: context.l10n.forumPrefs_rotateCalendar,
                   message: context.l10n.forumPrefs_rotateCalendarConfirm,
+                  confirmText: context.l10n.forumPrefs_rotateCalendar,
                 )) {
               return;
             }
@@ -1064,13 +1089,16 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
           }),
         ),
         if (active)
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _busy
                 ? null
                 : () => _run(() async {
-                    if (!await confirmPreferenceAction(
-                      context,
-                      context.l10n.forumPrefs_revokeConfirm,
+                    if (!await showAppConfirmation(
+                      context: context,
+                      title: context.l10n.forumPrefs_revokeConfirm,
+                      confirmText: context.l10n.forumPrefs_revoke,
+                      destructive: true,
                     )) {
                       return;
                     }
@@ -1090,7 +1118,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (_busy && (ModalRoute.isCurrentOf(context) ?? true))
-        const M3eLinearProgress(),
+        const FluxLinearProgress(),
       if (_error != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -1099,15 +1127,17 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
               Expanded(
                 child: Text(
                   _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: TextStyle(
+                    color: FluxTheme.of(context).colorScheme.error,
+                  ),
                 ),
               ),
               if (widget.section == ForumPreferenceSection.account ||
                   widget.section == ForumPreferenceSection.calendar)
-                IconButton(
-                  tooltip: context.l10n.common_retry,
+                FluxIconButton(
+                  label: context.l10n.common_retry,
                   onPressed: _busy ? null : _load,
-                  icon: const Icon(Symbols.refresh_rounded),
+                  icon: AppIcon(AppIcons.reload),
                 ),
             ],
           ),
@@ -1194,7 +1224,7 @@ class _TotpDialogState extends State<_TotpDialog> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
-    child: AlertDialog(
+    child: FluxAlertDialog(
       title: Text(context.l10n.forumPrefs_addAuthenticator),
       content: SizedBox(
         width: 420,
@@ -1205,7 +1235,7 @@ class _TotpDialogState extends State<_TotpDialog> {
             children: [
               Text(context.l10n.forumPrefs_authenticatorHelp),
               const SizedBox(height: 16),
-              if (_secret == null && _error == null) const M3eLinearProgress(),
+              if (_secret == null && _error == null) const FluxLinearProgress(),
               if (_secret != null) ...[
                 if ((_secret!['qr'] as String?)?.startsWith(
                       'data:image/png;base64,',
@@ -1218,20 +1248,20 @@ class _TotpDialogState extends State<_TotpDialog> {
                       height: 200,
                     ),
                   ),
-                SelectableText('${_secret!['key']}'),
+                FluxSelectableText('${_secret!['key']}'),
                 const SizedBox(height: 16),
-                TextField(
+                FluxTextField(
                   controller: _name,
                   maxLength: 50,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: context.l10n.forumPrefs_authenticatorName,
                   ),
                 ),
-                TextField(
+                FluxTextField(
                   controller: _code,
                   keyboardType: TextInputType.number,
                   autocorrect: false,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: context.l10n.forumPrefs_verificationCode,
                   ),
                 ),
@@ -1239,26 +1269,32 @@ class _TotpDialogState extends State<_TotpDialog> {
               if (_error != null)
                 Text(
                   _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: TextStyle(
+                    color: FluxTheme.of(context).colorScheme.error,
+                  ),
                 ),
             ],
           ),
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-          child: Text(context.l10n.common_cancel),
-        ),
-        if (_secret == null && _error != null)
-          TextButton(
-            onPressed: _create,
-            child: Text(context.l10n.common_retry),
-          ),
-        FilledButton(
+        FluxButton(
           onPressed: _saving || _secret == null ? null : _save,
           child: Text(
             _saving ? context.l10n.common_loading : context.l10n.common_save,
+          ),
+        ),
+        if (_secret == null && _error != null)
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: _create,
+            child: Text(context.l10n.common_retry),
+          ),
+        FluxDialogAction.cancel(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+            child: Text(context.l10n.common_cancel),
           ),
         ),
       ],
@@ -1281,7 +1317,7 @@ class AvatarPreviewDialog extends StatelessWidget {
         (_previewLogicalSize * MediaQuery.devicePixelRatioOf(context))
             .round()
             .clamp(64, 1024);
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(context.l10n.forumPrefs_avatar),
       content: SizedBox(
         width: _previewLogicalSize,
@@ -1299,11 +1335,12 @@ class AvatarPreviewDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(false),
           child: Text(context.l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.of(context).pop(true),
           child: Text(context.l10n.common_save),
         ),

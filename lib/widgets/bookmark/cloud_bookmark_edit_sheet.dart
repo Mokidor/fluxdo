@@ -1,8 +1,10 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
+import 'package:common_ui/common_ui.dart'
+    show UiShapesContext;
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../providers/cloud_bookmark_providers.dart';
@@ -40,7 +42,7 @@ Future<CloudBookmarkEditResult?> showCloudBookmarkEditSheet({
   final facets = ref.read(cloudBookmarkFacetsProvider);
   return AppBottomSheet.show<CloudBookmarkEditResult>(
     context: context,
-    style: AppSheetStyle.card,
+    style: FluxSheetVariant.card,
     title: allowDelete
         ? context.l10n.cloudBookmark_editCloudBookmark
         : context.l10n.bookmarkSync_saveToLocal,
@@ -140,7 +142,7 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final quickTags = widget.suggestedTags
         .where((t) => !_tags.contains(t))
         .take(12)
@@ -162,12 +164,13 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
           const SizedBox(height: 14),
 
           // 我的分类
-          TextField(
+          FluxTextField(
             controller: _categoryController,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: context.l10n.cloudBookmark_categoryLabel,
               hintText: context.l10n.cloudBookmark_categoryHint,
-              prefixIcon: const Icon(Symbols.folder_rounded, size: 18),
+              prefixIcon: AppIcon(AppIcons.folder, size: 18),
             ),
           ),
           if (widget.suggestedCategories.isNotEmpty) ...[
@@ -177,7 +180,7 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
               runSpacing: 6,
               children: [
                 for (final cat in widget.suggestedCategories.take(10))
-                  ChoiceChip(
+                  FluxChoiceChip(
                     label: Text(cat),
                     selected: _categoryController.text.trim() == cat,
                     onSelected: (_) => setState(() {
@@ -191,16 +194,16 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
           const SizedBox(height: 14),
 
           // 我的标签
-          TextField(
+          FluxTextField(
             controller: _tagInputController,
             textInputAction: TextInputAction.done,
             onSubmitted: _addTag,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               labelText: context.l10n.cloudBookmark_tagsLabel,
               hintText: context.l10n.cloudBookmark_tagsHint,
-              prefixIcon: const Icon(Symbols.sell_rounded, size: 18),
-              suffixIcon: IconButton(
-                icon: const Icon(Symbols.add_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.tag, size: 18),
+              suffixIcon: FluxIconButton(
+                icon: AppIcon(AppIcons.add, size: 20),
                 onPressed: () => _addTag(_tagInputController.text),
               ),
             ),
@@ -212,7 +215,7 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
               runSpacing: 6,
               children: [
                 for (final tag in _tags)
-                  InputChip(
+                  FluxInputChip(
                     label: Text(tag),
                     onDeleted: () => setState(() => _tags.remove(tag)),
                   ),
@@ -226,8 +229,8 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
               runSpacing: 6,
               children: [
                 for (final tag in quickTags)
-                  ActionChip(
-                    avatar: const Icon(Symbols.add_rounded, size: 14),
+                  FluxActionChip(
+                    avatar: AppIcon(AppIcons.add, size: 14),
                     label: Text(tag),
                     onPressed: () => _addTag(tag),
                   ),
@@ -238,11 +241,11 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
           const SizedBox(height: 14),
 
           // 备注
-          TextField(
+          FluxTextField(
             controller: _noteController,
             minLines: 2,
             maxLines: 4,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               labelText: context.l10n.cloudBookmark_noteLabel,
               hintText: context.l10n.cloudBookmark_noteHint,
               alignLabelWithHint: true,
@@ -256,7 +259,7 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
                 color: theme.colorScheme.surfaceContainerLow,
                 borderRadius: context.shapes.borderRadius(12),
               ),
-              child: M3eSwitchListTile(
+              child: FluxSwitchRow(
                 title: Text(context.l10n.cloudBookmark_alsoSyncContent),
                 value: _alsoSyncContent,
                 onChanged: (v) => setState(() => _alsoSyncContent = v),
@@ -268,7 +271,8 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
           Row(
             children: [
               if (widget.allowDelete)
-                TextButton.icon(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () {
                     Navigator.of(context).pop(
                       const CloudBookmarkEditResult(
@@ -279,23 +283,24 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
                       ),
                     );
                   },
-                  icon: Icon(
-                    Symbols.delete_outline_rounded,
+                  icon: AppIcon(
+                    AppIcons.trash,
                     size: 18,
                     color: theme.colorScheme.error,
                   ),
-                  label: Text(
+                  child: Text(
                     context.l10n.common_delete,
                     style: TextStyle(color: theme.colorScheme.error),
                   ),
                 ),
               const Spacer(),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text(context.l10n.common_cancel),
               ),
               const SizedBox(width: 8),
-              FilledButton(
+              FluxButton(
                 onPressed: _submit,
                 child: Text(context.l10n.common_save),
               ),

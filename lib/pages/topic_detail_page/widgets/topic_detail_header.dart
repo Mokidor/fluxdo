@@ -1,8 +1,9 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -59,7 +60,7 @@ class TopicDetailHeader extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     FrameJankMonitor.noteBuild('topicHeader', chunkType: 'topicHeader');
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final showTopicStatistics = !detail.isPrivateMessage || expanded;
 
     // 获取分类信息
@@ -100,7 +101,7 @@ class TopicDetailHeader extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (showTitle)
-            SelectableText.rich(
+            FluxSelectableText.rich(
               TextSpan(
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w600,
@@ -113,8 +114,8 @@ class TopicDetailHeader extends ConsumerWidget {
                       alignment: PlaceholderAlignment.middle,
                       child: Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: Icon(
-                          Symbols.lock_rounded,
+                        child: AppIcon(
+                          AppIcons.topicClosed,
                           size: 20,
                           color: theme.colorScheme.outline,
                         ),
@@ -125,8 +126,8 @@ class TopicDetailHeader extends ConsumerWidget {
                       alignment: PlaceholderAlignment.middle,
                       child: Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: Icon(
-                          Symbols.check_box_rounded,
+                        child: AppIcon(
+                          AppIcons.solved,
                           size: 20,
                           color: context.appColors.green,
                         ),
@@ -153,10 +154,10 @@ class TopicDetailHeader extends ConsumerWidget {
           if (detail.isPrivateMessage) ...[
             TopicLabelBadge(
               label: context.l10n.pm_privateMessage,
-              leading: Icon(
-                Symbols.mail_rounded,
-                size: BadgeSize.compact.iconSize,
-                applyTextScaling: true,
+              leading: AppIcon(
+                AppIcons.mail,
+                size: MediaQuery.textScalerOf(context)
+                    .scale(BadgeSize.compact.iconSize),
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
@@ -218,8 +219,8 @@ class TopicDetailHeader extends ConsumerWidget {
           // 指定弹窗——之前只在"更多"菜单的文字里标了状态,标题区域完全
           // 看不出来,指定完等于白指定。
           if (detail.isAssigned) ...[
-            InkWell(
-              customBorder: RoundedSuperellipseBorder(
+            FluxPressable(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(16),
               ),
               onTap: () =>
@@ -240,8 +241,8 @@ class TopicDetailHeader extends ConsumerWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.assignment_ind_rounded,
+                    AppIcon(
+                      AppIcons.manageAccount,
                       size: 16,
                       color: context.emphasis.accent,
                     ),
@@ -259,7 +260,7 @@ class TopicDetailHeader extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    const Icon(Icons.chevron_right_rounded, size: 16),
+                    AppIcon(AppIcons.chevronRight, size: 16),
                   ],
                 ),
               ),
@@ -276,14 +277,14 @@ class TopicDetailHeader extends ConsumerWidget {
                   children: [
                     _buildMetadataItem(
                       context,
-                      Symbols.chat_bubble_rounded,
+                      AppIcons.comment,
                       '${detail.postsCount > 0 ? detail.postsCount - 1 : 0}',
                       label: context.l10n.topicDetail_replyLabel,
                     ),
                     if (showTopicStatistics)
                       _buildMetadataItem(
                         context,
-                        Symbols.visibility_rounded,
+                        AppIcons.preview,
                         NumberUtils.formatCount(detail.views),
                         label: context.l10n.topicDetail_viewsLabel,
                         onTap: () => showTopicViewStatsSheet(
@@ -295,11 +296,8 @@ class TopicDetailHeader extends ConsumerWidget {
                     if (detail.createdAt != null)
                       RelativeTimeText(
                         dateTime: detail.createdAt,
-                        builder: (time) => _buildMetadataItem(
-                          context,
-                          Symbols.schedule_rounded,
-                          time,
-                        ),
+                        builder: (time) =>
+                            _buildMetadataItem(context, AppIcons.clock, time),
                       ),
                   ],
                 ),
@@ -341,12 +339,12 @@ class TopicDetailHeader extends ConsumerWidget {
 
   Widget _buildMetadataItem(
     BuildContext context,
-    IconData icon,
+    AppCustomIcon icon,
     String text, {
     String? label,
     VoidCallback? onTap,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     // 图标、数值与标签同段排版：数值与标签共用基线，图标经
     // inlineIconSpan 按基线定位。拆成 Row 里的多个组件各自居中时，西文
@@ -378,7 +376,7 @@ class TopicDetailHeader extends ConsumerWidget {
           // 可点开明细的项末尾带小箭头，与统计行一致
           if (onTap != null)
             inlineIconSpan(
-              Symbols.chevron_right_rounded,
+              AppIcons.chevronRight,
               size: 14,
               color: muted.withValues(alpha: 0.5),
               textStyle: theme.textTheme.bodySmall ?? const TextStyle(),
@@ -388,8 +386,8 @@ class TopicDetailHeader extends ConsumerWidget {
       style: theme.textTheme.bodySmall,
     );
     if (onTap == null) return content;
-    return InkWell(
-      customBorder: RoundedSuperellipseBorder(
+    return FluxPressable(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(8),
       ),
       onTap: onTap,

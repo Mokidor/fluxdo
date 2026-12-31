@@ -1,13 +1,13 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../providers/core_providers.dart';
 import '../../../../providers/message_bus/session_channel_providers.dart';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../constants.dart';
@@ -16,9 +16,11 @@ import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/emoji_handler.dart';
 import '../../../../utils/url_helper.dart';
 import '../../../common/flair_badge.dart';
+import '../../../common/scroll_image_loader.dart';
 import '../../../common/smart_avatar.dart';
 import '../../../common/avatar_glow.dart';
 import '../../../common/radial_long_press_menu.dart';
+import '../../../share/share_post_selection.dart';
 import '../../../user/avatar_action_menu.dart';
 import '../../../user/user_card.dart';
 import '../../whisper_indicator.dart';
@@ -43,10 +45,11 @@ class _PostAnniversaryIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final url = _getEmojiUrl(emojiName);
     if (url.isEmpty) return const SizedBox.shrink();
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
       child: Image(
         image: emojiImageProvider(url),
+        frameBuilder: ScrollImageLoader.frame,
         width: 14,
         height: 14,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
@@ -58,7 +61,7 @@ class _PostAnniversaryIcon extends StatelessWidget {
 /// 帖子头像组件（独立widget避免不必要的重建）
 class PostAvatar extends ConsumerStatefulWidget {
   final Post post;
-  final ThemeData theme;
+  final FluxThemeData theme;
   final double radius;
   final int? topicId;
 
@@ -162,7 +165,7 @@ class _PostAvatarState extends ConsumerState<PostAvatar> {
         postNumber: widget.post.postNumber,
         onMentionUser: widget.onMentionUser,
       ),
-      // 按压替代显示：头像本身 + primary 圆环，语义是"按住的这个人浮在模糊层上"
+      // 按压替代显示：头像本身 + primary 圆环，语义是"按住的这个人浮在遮罩上"
       pressAreaIndicatorBuilder: (ctx, rect, opacity) => Opacity(
         opacity: opacity,
         child: SmartAvatar(
@@ -170,7 +173,7 @@ class _PostAvatarState extends ConsumerState<PostAvatar> {
           radius: rect.shortestSide / 2,
           fallbackText: widget.post.username,
           border: Border.all(
-            color: Theme.of(ctx).colorScheme.primary,
+            color: FluxTheme.of(ctx).colorScheme.primary,
             width: 2,
           ),
         ),
@@ -229,7 +232,7 @@ class PostHeader extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final userStatus = ref.watch(
       userStatusForProvider((userId: post.userId, initial: post.userStatus)),
     );
@@ -237,7 +240,11 @@ class PostHeader extends ConsumerWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        cachedAvatarWidget,
+        ShareSelectableAvatar(
+          topicId: topicId,
+          post: post,
+          child: cachedAvatarWidget,
+        ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -265,8 +272,8 @@ class PostHeader extends ConsumerWidget {
                   // 版主盾牌图标（版主或分类群组版主）
                   if (post.moderator || post.groupModerator) ...[
                     const SizedBox(width: 4),
-                    FaIcon(
-                      FontAwesomeIcons.shieldHalved,
+                    AppIcon(
+                      AppIcons.shield,
                       size: 12,
                       color: context.emphasis.accent,
                     ),
@@ -274,7 +281,7 @@ class PostHeader extends ConsumerWidget {
                   // 用户状态 emoji
                   if (userStatus != null && userStatus.emoji != null) ...[
                     const SizedBox(width: 4),
-                    Tooltip(
+                    FluxTooltip(
                       message: userStatus.description ?? '',
                       child: EmojiImage(userStatus.emoji!, size: 16),
                     ),
@@ -375,7 +382,7 @@ class PostHeader extends ConsumerWidget {
     );
   }
 
-  Widget _buildRightSection(BuildContext context, ThemeData theme) {
+  Widget _buildRightSection(BuildContext context, FluxThemeData theme) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -404,7 +411,7 @@ class PostHeader extends ConsumerWidget {
         ],
         // 弹幕开关：小图标按钮，紧挨时间/楼层
         if (danmakuActive != null && onToggleDanmaku != null) ...[
-          Tooltip(
+          FluxTooltip(
             message: danmakuActive!
                 ? context.l10n.boost_danmakuDismiss
                 : context.l10n.boost_danmakuShow,
@@ -434,7 +441,7 @@ class PostHeader extends ConsumerWidget {
   }
 
   Widget _buildReplyIndicator(
-    ThemeData theme, {
+    FluxThemeData theme, {
     bool isLoading = false,
     bool showUsername = false,
   }) {
@@ -462,13 +469,13 @@ class PostHeader extends ConsumerWidget {
             const SizedBox(
               width: 12,
               height: 12,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: FluxCircularProgress(size: 36, strokeWidth: 2),
             )
           else
-            Icon(
-              Symbols.reply_rounded,
+            AppIcon(
+              AppIcons.reply,
               size: 14,
-              color: UiEmphasis.of(theme).accent,
+              color: FluxEmphasis.of(theme).accent,
             ),
           const SizedBox(width: 6),
           SmartAvatar(

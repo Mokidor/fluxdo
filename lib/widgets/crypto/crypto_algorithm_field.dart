@@ -9,8 +9,10 @@
 /// - 「最近使用」横向 chips（历史图标），支持列表/网格展示切换
 library;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
@@ -26,7 +28,7 @@ Future<String?> showCryptoAlgorithmPicker(
 }) {
   return AppBottomSheet.show<String>(
     context: context,
-    style: AppSheetStyle.edge,
+    style: FluxSheetVariant.edge,
     title: context.l10n.crypto_algorithm,
     contentPadding: EdgeInsets.zero,
     maxHeightFactor: 0.85,
@@ -109,7 +111,7 @@ class _CryptoAlgorithmPickerSheetState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final s = context.l10n;
     final recent = ref
         .watch(preferencesProvider)
@@ -129,12 +131,12 @@ class _CryptoAlgorithmPickerSheetState
             children: [
               Expanded(child: _buildSearchField(theme, s)),
               const SizedBox(width: 4),
-              IconButton(
+              FluxIconButton(
                 key: const ValueKey('crypto-picker-toggle-layout'),
-                tooltip: s.crypto_toggleLayout,
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                label: s.crypto_toggleLayout,
+                density: FluxDensity.compact,
+                icon: AppIcon(
+                  gridMode ? AppIcons.detailedList : AppIcons.grid,
                   size: 20,
                 ),
                 onPressed: () => setState(() => _gridMode = !_gridMode),
@@ -153,27 +155,27 @@ class _CryptoAlgorithmPickerSheetState
     );
   }
 
-  Widget _buildSearchField(ThemeData theme, AppLocalizations s) {
-    return InputFieldShell(
+  Widget _buildSearchField(FluxThemeData theme, AppLocalizations s) {
+    return FluxInputShell(
       color: theme.colorScheme.surfaceContainerHigh,
-      child: TextField(
+      child: FluxTextField(
         key: const ValueKey('crypto-picker-search'),
         controller: _searchController,
         autofocus: false,
         onChanged: (value) => setState(() => _query = value),
         textAlignVertical: TextAlignVertical.center,
-        decoration: InputDecoration(
+        decoration: FluxInputDecoration(
           hintText: s.crypto_searchHint,
-          prefixIcon: Icon(
-            Icons.search_rounded,
+          prefixIcon: AppIcon(
+            AppIcons.magnifier,
             size: 20,
             color: theme.colorScheme.onSurfaceVariant,
           ),
           suffixIcon: _query.isEmpty
               ? null
-              : IconButton(
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                  visualDensity: VisualDensity.compact,
+              : FluxIconButton(
+                  icon: AppIcon(AppIcons.close, size: 18),
+                  density: FluxDensity.compact,
                   onPressed: () {
                     _searchController.clear();
                     setState(() => _query = '');
@@ -190,7 +192,7 @@ class _CryptoAlgorithmPickerSheetState
   }
 
   /// 搜索态：平铺过滤结果
-  Widget _buildSearchResults(ThemeData theme, AppLocalizations s) {
+  Widget _buildSearchResults(FluxThemeData theme, AppLocalizations s) {
     final results = _filtered;
     if (results.isEmpty) {
       return Padding(
@@ -198,8 +200,8 @@ class _CryptoAlgorithmPickerSheetState
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.search_off_rounded,
+            AppIcon(
+              AppIcons.searchEmpty,
               size: 40,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
             ),
@@ -223,7 +225,7 @@ class _CryptoAlgorithmPickerSheetState
 
   /// 非搜索列表态：最近使用 chips + 分类分组
   Widget _buildGroupedList(
-    ThemeData theme,
+    FluxThemeData theme,
     AppLocalizations s,
     List<String> recent,
   ) {
@@ -241,15 +243,15 @@ class _CryptoAlgorithmPickerSheetState
               separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
                 final algo = CryptoToolbox.byId(recent[index])!;
-                return ActionChip(
+                return FluxActionChip(
                   key: ValueKey('crypto-recent-${algo.id}'),
-                  avatar: Icon(
-                    Icons.history_rounded,
+                  avatar: AppIcon(
+                    AppIcons.history,
                     size: 16,
                     color: context.emphasis.accent,
                   ),
                   label: Text(algo.displayName),
-                  visualDensity: VisualDensity.compact,
+                  density: FluxDensity.compact,
                   onPressed: () => _select(algo.id),
                 );
               },
@@ -267,7 +269,7 @@ class _CryptoAlgorithmPickerSheetState
 
   /// 网格态：最近使用 + 分类网格（3 列紧凑卡片）
   Widget _buildGridList(
-    ThemeData theme,
+    FluxThemeData theme,
     AppLocalizations s,
     List<String> recent,
   ) {
@@ -292,7 +294,7 @@ class _CryptoAlgorithmPickerSheetState
     );
   }
 
-  Widget _buildCategoryGrid(ThemeData theme, List<CryptoAlgorithm> algorithms) {
+  Widget _buildCategoryGrid(FluxThemeData theme, List<CryptoAlgorithm> algorithms) {
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -307,7 +309,7 @@ class _CryptoAlgorithmPickerSheetState
       itemBuilder: (context, index) {
         final algo = algorithms[index];
         final selected = algo.id == widget.currentAlgorithmId;
-        return Material(
+        return FluxSurface(
           key: ValueKey('crypto-grid-${algo.id}'),
           color: selected
               ? theme.colorScheme.primaryContainer.withValues(alpha: 0.7)
@@ -315,8 +317,8 @@ class _CryptoAlgorithmPickerSheetState
           shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(12),
           ),
-          child: InkWell(
-            customBorder: RoundedSuperellipseBorder(
+          child: FluxPressable(
+            shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(12),
             ),
             onTap: () => _select(algo.id),
@@ -341,7 +343,7 @@ class _CryptoAlgorithmPickerSheetState
 
   /// 分组标题：与模型选择器 section header 同款
   /// （labelSmall + onSurfaceVariant + letterSpacing 0.5 + w500）
-  Widget _buildSectionLabel(ThemeData theme, String label) {
+  Widget _buildSectionLabel(FluxThemeData theme, String label) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
       child: Text(
@@ -356,20 +358,20 @@ class _CryptoAlgorithmPickerSheetState
   }
 
   /// 算法行：Material 自绘选中背景（随列表 clip，不溢出到 sheet 外）。
-  Widget _algorithmTile(ThemeData theme, CryptoAlgorithm algo) {
+  Widget _algorithmTile(FluxThemeData theme, CryptoAlgorithm algo) {
     final selected = algo.id == widget.currentAlgorithmId;
     return Padding(
       key: ValueKey('crypto-algo-${algo.id}'),
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-      child: Material(
+      child: FluxSurface(
         color: selected
             ? theme.colorScheme.primaryContainer.withValues(alpha: 0.5)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),
         ),
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(12),
           ),
           onTap: () => _select(algo.id),
@@ -391,8 +393,8 @@ class _CryptoAlgorithmPickerSheetState
                   ),
                 ),
                 if (selected)
-                  Icon(
-                    Icons.check_rounded,
+                  AppIcon(
+                    AppIcons.check,
                     size: 18,
                     color: context.emphasis.selected,
                   ),
@@ -424,17 +426,17 @@ class CryptoAlgorithmTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final s = context.l10n;
     final algo = CryptoToolbox.byId(algorithmId);
     final displayName = algo?.displayName ?? algorithmId;
 
-    return Material(
+    return FluxSurface(
       key: const ValueKey('crypto-algorithm-tile'),
       color: theme.colorScheme.surfaceContainerHigh,
       shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(12)),
-      child: InkWell(
-        customBorder: RoundedSuperellipseBorder(
+      child: FluxPressable(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),
         ),
         onTap: () async {
@@ -450,8 +452,8 @@ class CryptoAlgorithmTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
-              Icon(
-                Icons.enhanced_encryption_rounded,
+              AppIcon(
+                AppIcons.secureLock,
                 size: 18,
                 color: context.emphasis.accent,
               ),
@@ -486,8 +488,8 @@ class CryptoAlgorithmTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
               ],
-              Icon(
-                Icons.unfold_more_rounded,
+              AppIcon(
+                AppIcons.unfold,
                 size: 18,
                 color: theme.colorScheme.outline,
               ),

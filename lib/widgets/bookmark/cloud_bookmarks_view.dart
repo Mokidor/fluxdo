@@ -1,18 +1,11 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart'
-    show
-        AppDropdown,
-        AppDropdownItem,
-        AppEmptyState,
-        InteractionPageRoute,
-        SwipeDismissiblePopupMenuButton,
-        UiShapesContext;
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../l10n/s.dart';
@@ -25,6 +18,7 @@ import '../../providers/notion_config_provider.dart';
 import '../../services/bookmarks/bookmark_export_import_service.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
+import '../../utils/platform_utils.dart';
 import '../../utils/time_utils.dart';
 import '../common/app_bottom_sheet.dart';
 import 'bookmark_undo_delete.dart';
@@ -41,7 +35,8 @@ Future<void> showLocalBookmarkFilterSheet(
     context: context,
     title: context.l10n.cloudBookmark_filterTitle,
     actions: [
-      TextButton(
+      FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: () {
           ref.read(cloudBookmarkFilterProvider.notifier).reset();
           Navigator.of(context).pop();
@@ -49,10 +44,7 @@ Future<void> showLocalBookmarkFilterSheet(
         child: Text(context.l10n.cloudBookmark_filterReset),
       ),
     ],
-    builder: (_) => _CloudFilterSheetBody(
-      facets: facets,
-      initial: initial,
-    ),
+    builder: (_) => _CloudFilterSheetBody(facets: facets, initial: initial),
   );
   if (updated != null && context.mounted) {
     ref.read(cloudBookmarkFilterProvider.notifier).update((_) => updated);
@@ -73,18 +65,16 @@ Future<bool> pushBookmarkItemToNotion({
   final accountContext = await store.resolveAccountContext(initialContext);
 
   final detail = item.topicId > 0
-      ? await container.read(discourseServiceProvider).getTopicDetail(
-          item.topicId,
-        )
+      ? await container
+            .read(discourseServiceProvider)
+            .getTopicDetail(item.topicId)
       : null;
   if (!store.isAccountContextValid(accountContext)) {
     return false;
   }
 
   final targetPost = (detail != null && item.postId != null)
-      ? detail.postStream.posts
-            .where((p) => p.id == item.postId)
-            .firstOrNull
+      ? detail.postStream.posts.where((p) => p.id == item.postId).firstOrNull
       : null;
   await store.syncToNotionSingle(
     item: item,
@@ -99,10 +89,7 @@ Future<bool> pushBookmarkItemToNotion({
 
 /// 本地收藏主视图（0 配置开箱即用，支持分类、多标签、备注、离线正文及可选 WebDAV / Notion 同步）。
 class CloudBookmarksView extends ConsumerStatefulWidget {
-  const CloudBookmarksView({
-    super.key,
-    required this.onOpenTopic,
-  });
+  const CloudBookmarksView({super.key, required this.onOpenTopic});
 
   final void Function({
     required int topicId,
@@ -135,7 +122,9 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
       initialNote: item.note,
       allowDelete: true,
     );
-    if (result == null || !mounted || !store.isAccountContextValid(accountContext)) {
+    if (result == null ||
+        !mounted ||
+        !store.isAccountContextValid(accountContext)) {
       return;
     }
 
@@ -220,17 +209,17 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
       context: context,
       title: item.title,
       actions: [
-        IconButton(
-          tooltip: context.l10n.common_copy,
-          icon: const Icon(Symbols.content_copy_rounded, size: 18),
+        FluxIconButton(
+          label: context.l10n.common_copy,
+          icon: AppIcon(AppIcons.copy, size: 18),
           onPressed: () async {
             await Clipboard.setData(ClipboardData(text: markdown));
             ToastService.showSuccess(S.current.common_copiedToClipboard);
           },
         ),
-        IconButton(
-          tooltip: context.l10n.export_deliverSave,
-          icon: const Icon(Symbols.save_rounded, size: 18),
+        FluxIconButton(
+          label: context.l10n.export_deliverSave,
+          icon: AppIcon(AppIcons.saveFile, size: 18),
           onPressed: () async {
             try {
               final outcome =
@@ -252,9 +241,10 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
       builder: (ctx) => SizedBox(
         height: MediaQuery.sizeOf(ctx).height * 0.6,
         child: SingleChildScrollView(
-          child: SelectableText(
+          child: FluxSelectableText(
             markdown,
-            style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(height: 1.55),
+            style: FluxTheme.of(ctx).textTheme.bodyMedium
+                ?.copyWith(height: 1.55),
           ),
         ),
       ),
@@ -361,7 +351,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final storeState = ref.watch(cloudBookmarksProvider);
     final filter = ref.watch(cloudBookmarkFilterProvider);
     final facets = ref.watch(cloudBookmarkFacetsProvider);
@@ -377,26 +367,65 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
 
     const allCategoryValue = '__local_category_all__';
     final selectedCategoryValue = filter.category ?? allCategoryValue;
-    final categoryItems = <AppDropdownItem<String>>[
-      AppDropdownItem<String>(
+    final categoryItems = <FluxDropdownItem<String>>[
+      FluxDropdownItem<String>(
         value: allCategoryValue,
         label: '${context.l10n.cloudBookmark_filterAll} (${facets.totalCount})',
-        leading: const Icon(Symbols.bookmarks_rounded, size: 16),
+        leading: AppIcon(AppIcons.bookmarks, size: 16),
       ),
       if (facets.unsetCategoryCount > 0)
-        AppDropdownItem<String>(
+        FluxDropdownItem<String>(
           value: kCloudBookmarkUnsetCategory,
           label:
               '${context.l10n.cloudBookmark_filterUnsetCategory} (${facets.unsetCategoryCount})',
-          leading: const Icon(Symbols.folder_off_rounded, size: 16),
+          leading: AppIcon(AppIcons.folderOff, size: 16),
         ),
       for (final cat in facets.sortedCategories)
-        AppDropdownItem<String>(
+        FluxDropdownItem<String>(
           value: cat,
           label: '$cat (${facets.categoryCounts[cat] ?? 0})',
-          leading: const Icon(Symbols.folder_rounded, size: 16),
+          leading: AppIcon(AppIcons.folder, size: 16),
         ),
     ];
+
+    Widget emptyState() {
+      final empty = FluxEmptyState(
+        icon: filter.hasActiveFilters
+            ? AppEmptyIcon(AppIcons.searchEmpty)
+            : AppEmptyIcon.bookmarks(),
+        title: filter.hasActiveFilters
+            ? context.l10n.cloudBookmark_emptyFiltered
+            : context.l10n.bookmarkSync_localEmpty,
+        message: filter.hasActiveFilters
+            ? null
+            : context.l10n.bookmarkSync_localEmptyDesc,
+        action: filter.hasActiveFilters
+            ? FluxButton(
+                variant: FluxButtonVariant.outlined,
+                onPressed: () {
+                  ref.read(cloudBookmarkFilterProvider.notifier).reset();
+                },
+                child: Text(context.l10n.cloudBookmark_filterReset),
+              )
+            : FluxButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    InteractionPageRoute(
+                      builder: (_) => const BookmarkMigrationPage(),
+                    ),
+                  );
+                },
+                icon: AppIcon(AppIcons.inbox, size: 18),
+                child: Text(context.l10n.bookmarkSync_importFromForum),
+              ),
+      );
+      // 桌面让空状态占满剩余空间，高度不足时由组件内部滚动。
+      if (PlatformUtils.isDesktop) return empty;
+      return CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [SliverFillRemaining(hasScrollBody: false, child: empty)],
+      );
+    }
 
     return Column(
       children: [
@@ -409,11 +438,12 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: AppDropdown<String>(
+                    child: FluxDropdown<String>(
                       compact: true,
                       isDense: true,
                       menuMinWidth: 180,
-                      value: categoryItems.any(
+                      value:
+                          categoryItems.any(
                             (item) => item.value == selectedCategoryValue,
                           )
                           ? selectedCategoryValue
@@ -423,7 +453,9 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                         if (val == null || val == allCategoryValue) {
                           ref
                               .read(cloudBookmarkFilterProvider.notifier)
-                              .update((cur) => cur.copyWith(clearCategory: true));
+                              .update(
+                                (cur) => cur.copyWith(clearCategory: true),
+                              );
                         } else {
                           ref
                               .read(cloudBookmarkFilterProvider.notifier)
@@ -434,31 +466,31 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                   ),
                 ),
                 const SizedBox(width: 4),
-                AppDropdown<CloudBookmarkSortBy>(
+                FluxDropdown<CloudBookmarkSortBy>(
                   compact: true,
                   isDense: true,
                   menuMinWidth: 148,
                   value: filter.sortBy,
                   items: [
-                    AppDropdownItem<CloudBookmarkSortBy>(
+                    FluxDropdownItem<CloudBookmarkSortBy>(
                       value: CloudBookmarkSortBy.bookmarkedAtDesc,
                       label: context.l10n.cloudBookmark_sortNewest,
-                      leading: const Icon(Symbols.schedule_rounded, size: 16),
+                      leading: AppIcon(AppIcons.clock, size: 16),
                     ),
-                    AppDropdownItem<CloudBookmarkSortBy>(
+                    FluxDropdownItem<CloudBookmarkSortBy>(
                       value: CloudBookmarkSortBy.bookmarkedAtAsc,
                       label: context.l10n.cloudBookmark_sortBookmarkedAtAsc,
-                      leading: const Icon(Symbols.history_rounded, size: 16),
+                      leading: AppIcon(AppIcons.history, size: 16),
                     ),
-                    AppDropdownItem<CloudBookmarkSortBy>(
+                    FluxDropdownItem<CloudBookmarkSortBy>(
                       value: CloudBookmarkSortBy.updatedAtDesc,
                       label: context.l10n.cloudBookmark_sortUpdatedAt,
-                      leading: const Icon(Symbols.refresh_rounded, size: 16),
+                      leading: AppIcon(AppIcons.reload, size: 16),
                     ),
-                    AppDropdownItem<CloudBookmarkSortBy>(
+                    FluxDropdownItem<CloudBookmarkSortBy>(
                       value: CloudBookmarkSortBy.frequentlyOpened,
                       label: context.l10n.cloudBookmark_sortFrequentlyOpened,
-                      leading: const Icon(Symbols.visibility_rounded, size: 16),
+                      leading: AppIcon(AppIcons.preview, size: 16),
                     ),
                   ],
                   onChanged: (val) {
@@ -471,7 +503,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                 ),
                 const SizedBox(width: 2),
                 if (extraFilterCount > 0) ...[
-                  InkWell(
+                  FluxPressable(
                     borderRadius: context.shapes.borderRadius(8),
                     onTap: () => ref
                         .read(cloudBookmarkFilterProvider.notifier)
@@ -498,7 +530,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                   ),
                   const SizedBox(width: 4),
                 ],
-                InkWell(
+                FluxPressable(
                   borderRadius: context.shapes.borderRadius(8),
                   onTap: () => showLocalBookmarkFilterSheet(context, ref),
                   child: Container(
@@ -511,15 +543,16 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                           ? theme.colorScheme.primaryContainer.withValues(
                               alpha: 0.7,
                             )
-                          : Colors.transparent,
+                          : FluxSwatches.transparent,
                       borderRadius: context.shapes.borderRadius(8),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Symbols.filter_list_rounded,
+                        AppIcon(
+                          AppIcons.filter,
                           size: 16,
+                          fill: extraFilterCount > 0 ? 1 : 0,
                           color: extraFilterCount > 0
                               ? theme.colorScheme.onPrimaryContainer
                               : theme.colorScheme.onSurfaceVariant,
@@ -562,7 +595,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                 children: [
                   Row(
                     children: [
-                      const LoadingSpinner(size: 14),
+                      const FluxSpinner(size: 14),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -578,9 +611,10 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                         ),
                       ),
                       if (storeState.syncProgressTotal > 0)
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
+                        FluxButton(
+                          variant: FluxButtonVariant.plain,
+                          style: FluxButtonStyle.fixed(
+                            density: FluxDensity.compact,
                             padding: const EdgeInsets.symmetric(horizontal: 8),
                           ),
                           onPressed: () => ref
@@ -591,7 +625,8 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                     ],
                   ),
                   const SizedBox(height: 6),
-                  LinearProgressIndicator(
+                  FluxLinearProgress(
+                    minHeight: 4,
                     value: storeState.syncProgressTotal > 0
                         ? (storeState.syncProgressDone /
                                   storeState.syncProgressTotal)
@@ -606,17 +641,18 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
         if (storeState.lastError != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-            child: InkWell(
+            child: FluxPressable(
               borderRadius: context.shapes.borderRadius(10),
               onTap: () {
                 final err = storeState.lastError!;
                 showAppDialog<void>(
                   context: context,
-                  builder: (ctx) => AlertDialog(
+                  builder: (ctx) => FluxAlertDialog(
                     title: Text(ctx.l10n.bookmarkSync_localTab),
-                    content: SelectableText(err),
+                    content: FluxSelectableText(err),
                     actions: [
-                      TextButton(
+                      FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () async {
                           await Clipboard.setData(ClipboardData(text: err));
                           ToastService.showSuccess(
@@ -625,7 +661,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                         },
                         child: Text(ctx.l10n.common_copy),
                       ),
-                      FilledButton(
+                      FluxButton(
                         onPressed: () => Navigator.of(ctx).pop(),
                         child: Text(ctx.l10n.common_confirm),
                       ),
@@ -654,7 +690,8 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                         ),
                       ),
                     ),
-                    TextButton(
+                    FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () {
                         Navigator.of(context).push(
                           InteractionPageRoute(
@@ -671,57 +708,10 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
           ),
 
         Expanded(
-          child: M3eRefreshIndicator(
+          child: FluxRefreshIndicator(
             onRefresh: _onPullRefresh,
             child: items.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: [
-                      const SizedBox(height: 64),
-                      AppEmptyState(
-                        icon: const Icon(
-                          Symbols.bookmarks_rounded,
-                          size: 48,
-                        ),
-                        title: filter.hasActiveFilters
-                            ? context.l10n.cloudBookmark_emptyFiltered
-                            : context.l10n.bookmarkSync_localEmpty,
-                        message: filter.hasActiveFilters
-                            ? null
-                            : context.l10n.bookmarkSync_localEmptyDesc,
-                        action: filter.hasActiveFilters
-                            ? OutlinedButton(
-                                onPressed: () {
-                                  ref
-                                      .read(
-                                        cloudBookmarkFilterProvider.notifier,
-                                      )
-                                      .reset();
-                                },
-                                child: Text(
-                                  context.l10n.cloudBookmark_filterReset,
-                                ),
-                              )
-                            : FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.of(context).push(
-                                    InteractionPageRoute(
-                                      builder: (_) =>
-                                          const BookmarkMigrationPage(),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(
-                                  Symbols.move_to_inbox_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  context.l10n.bookmarkSync_importFromForum,
-                                ),
-                              ),
-                      ),
-                    ],
-                  )
+                ? emptyState()
                 : ListView.separated(
                     padding: EdgeInsets.fromLTRB(
                       12,
@@ -815,7 +805,7 @@ class _LocalBookmarkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final hasAnyPill =
         item.pinned ||
         (item.category != null && item.category!.isNotEmpty) ||
@@ -824,10 +814,10 @@ class _LocalBookmarkCard extends StatelessWidget {
         item.hasLocalArticle ||
         item.hasNotionBackup;
 
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerLow,
       borderRadius: context.shapes.borderRadius(14),
-      child: InkWell(
+      child: FluxPressable(
         borderRadius: context.shapes.borderRadius(14),
         onTap: onTap,
         child: Padding(
@@ -852,11 +842,11 @@ class _LocalBookmarkCard extends StatelessWidget {
                   if (isBusy)
                     const Padding(
                       padding: EdgeInsets.all(10),
-                      child: LoadingSpinner(size: 16),
+                      child: FluxSpinner(size: 16),
                     )
                   else
-                    SwipeDismissiblePopupMenuButton<String>(
-                      icon: const Icon(Symbols.more_vert_rounded, size: 18),
+                    FluxMenuButton<String>(
+                      icon: AppIcon(AppIcons.moreVert, size: 18),
                       onSelected: (action) {
                         switch (action) {
                           case 'toggle_pin':
@@ -876,14 +866,12 @@ class _LocalBookmarkCard extends StatelessWidget {
                         }
                       },
                       itemBuilder: (ctx) => [
-                        PopupMenuItem(
+                        FluxMenuItem(
                           value: 'toggle_pin',
                           child: Row(
                             children: [
-                              Icon(
-                                item.pinned
-                                    ? Symbols.keep_off_rounded
-                                    : Symbols.keep_rounded,
+                              AppIcon(
+                                item.pinned ? AppIcons.unpin : AppIcons.pin,
                                 size: 18,
                               ),
                               const SizedBox(width: 8),
@@ -895,38 +883,32 @@ class _LocalBookmarkCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        PopupMenuItem(
+                        FluxMenuItem(
                           value: 'edit',
                           child: Row(
                             children: [
-                              const Icon(Symbols.edit_rounded, size: 18),
+                              AppIcon(AppIcons.compose, size: 18),
                               const SizedBox(width: 8),
                               Text(ctx.l10n.common_edit),
                             ],
                           ),
                         ),
                         if (item.hasLocalArticle)
-                          PopupMenuItem(
+                          FluxMenuItem(
                             value: 'view_offline',
                             child: Row(
                               children: [
-                                const Icon(
-                                  Symbols.article_rounded,
-                                  size: 18,
-                                ),
+                                AppIcon(AppIcons.article, size: 18),
                                 const SizedBox(width: 8),
                                 Text(ctx.l10n.bookmarkSync_viewOfflineArticle),
                               ],
                             ),
                           ),
-                        PopupMenuItem(
+                        FluxMenuItem(
                           value: 'save_offline',
                           child: Row(
                             children: [
-                              const Icon(
-                                Symbols.download_for_offline_rounded,
-                                size: 18,
-                              ),
+                              AppIcon(AppIcons.download, size: 18),
                               const SizedBox(width: 8),
                               Text(
                                 item.hasLocalArticle
@@ -937,43 +919,39 @@ class _LocalBookmarkCard extends StatelessWidget {
                           ),
                         ),
                         if (notionReady)
-                          PopupMenuItem(
+                          FluxMenuItem(
                             value: 'sync_notion',
                             child: Row(
                               children: [
-                                const Icon(
-                                  Symbols.cloud_upload_rounded,
-                                  size: 18,
-                                ),
+                                AppIcon(AppIcons.cloudUpload, size: 18),
                                 const SizedBox(width: 8),
                                 Text(
                                   item.contentSyncedAt != null
-                                      ? ctx.l10n.bookmarkSync_updateNotionContent
+                                      ? ctx
+                                            .l10n
+                                            .bookmarkSync_updateNotionContent
                                       : ctx.l10n.bookmarkSync_pushToNotion,
                                 ),
                               ],
                             ),
                           ),
                         if (item.effectiveDocumentUrl != null)
-                          PopupMenuItem(
+                          FluxMenuItem(
                             value: 'open_notion',
                             child: Row(
                               children: [
-                                const Icon(
-                                  Symbols.open_in_new_rounded,
-                                  size: 18,
-                                ),
+                                AppIcon(AppIcons.openInNew, size: 18),
                                 const SizedBox(width: 8),
                                 Text(ctx.l10n.bookmarkSync_openInNotion),
                               ],
                             ),
                           ),
-                        PopupMenuItem(
+                        FluxMenuItem(
                           value: 'delete',
                           child: Row(
                             children: [
-                              Icon(
-                                Symbols.delete_outline_rounded,
+                              AppIcon(
+                                AppIcons.trash,
                                 size: 18,
                                 color: theme.colorScheme.error,
                               ),
@@ -1012,21 +990,21 @@ class _LocalBookmarkCard extends StatelessWidget {
                   children: [
                     if (item.pinned)
                       _TagPill(
-                        icon: Symbols.keep_rounded,
+                        icon: AppIcons.pin,
                         label: context.l10n.bookmarks_pinned,
                         bg: theme.colorScheme.tertiaryContainer,
                         fg: theme.colorScheme.onTertiaryContainer,
                       ),
                     if (item.category != null && item.category!.isNotEmpty)
                       _TagPill(
-                        icon: Symbols.folder_rounded,
+                        icon: AppIcons.folder,
                         label: item.category!,
                         bg: theme.colorScheme.primaryContainer,
                         fg: theme.colorScheme.onPrimaryContainer,
                       ),
                     for (final tag in item.tags)
                       _TagPill(
-                        icon: Symbols.sell_rounded,
+                        icon: AppIcons.tag,
                         label: tag,
                         bg: theme.colorScheme.secondaryContainer,
                         fg: theme.colorScheme.onSecondaryContainer,
@@ -1040,14 +1018,14 @@ class _LocalBookmarkCard extends StatelessWidget {
                       ),
                     if (item.hasLocalArticle)
                       _TagPill(
-                        icon: Symbols.offline_pin_rounded,
+                        icon: AppIcons.checkCircle,
                         label: context.l10n.bookmarkSync_badgeOffline,
                         bg: theme.colorScheme.tertiaryContainer,
                         fg: theme.colorScheme.onTertiaryContainer,
                       ),
                     if (item.hasNotionBackup)
                       _TagPill(
-                        icon: Symbols.cloud_done_rounded,
+                        icon: AppIcons.cloudDone,
                         label: context.l10n.cloudBookmark_notionName,
                         bg: theme.colorScheme.surfaceContainerHigh,
                         fg: theme.colorScheme.onSurfaceVariant,
@@ -1091,7 +1069,7 @@ class _TagPill extends StatelessWidget {
     required this.fg,
   });
 
-  final IconData? icon;
+  final AppIconSpec? icon;
   final String label;
   final Color bg;
   final Color fg;
@@ -1108,15 +1086,13 @@ class _TagPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 12, color: fg),
+            AppIcon(icon!, size: 12, color: fg),
             const SizedBox(width: 4),
           ],
           Text(
             label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: fg,
-              fontWeight: FontWeight.w500,
-            ),
+            style: FluxTheme.of(context).textTheme.labelSmall
+                ?.copyWith(color: fg, fontWeight: FontWeight.w500),
           ),
         ],
       ),
@@ -1125,10 +1101,7 @@ class _TagPill extends StatelessWidget {
 }
 
 class _CloudFilterSheetBody extends StatefulWidget {
-  const _CloudFilterSheetBody({
-    required this.facets,
-    required this.initial,
-  });
+  const _CloudFilterSheetBody({required this.facets, required this.initial});
 
   final CloudBookmarkFacets facets;
   final CloudBookmarkFilter initial;
@@ -1148,7 +1121,7 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final facets = widget.facets;
 
     return SingleChildScrollView(
@@ -1183,11 +1156,12 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
                   context.l10n.cloudBookmark_sortFrequentlyOpened,
                 ),
               ])
-                ChoiceChip(
+                FluxChoiceChip(
                   label: Text(option.$2),
                   selected: _draft.sortBy == option.$1,
-                  onSelected: (_) =>
-                      setState(() => _draft = _draft.copyWith(sortBy: option.$1)),
+                  onSelected: (_) => setState(
+                    () => _draft = _draft.copyWith(sortBy: option.$1),
+                  ),
                 ),
             ],
           ),
@@ -1199,19 +1173,20 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
             style: theme.textTheme.labelLarge,
           ),
           const SizedBox(height: 8),
-          M3eButtonGroup<CloudBookmarkContentFilter>(
+          FluxButtonGroup<CloudBookmarkContentFilter>.connected(
+            minTargetHeight: 0,
             items: [
-              M3eButtonGroupItem(
+              FluxButtonGroupItem(
                 value: CloudBookmarkContentFilter.all,
                 label: Text(context.l10n.cloudBookmark_filterContentAll),
               ),
-              M3eButtonGroupItem(
+              FluxButtonGroupItem(
                 value: CloudBookmarkContentFilter.synced,
                 label: Text(
                   '${context.l10n.cloudBookmark_filterContentSynced} (${facets.syncedContentCount})',
                 ),
               ),
-              M3eButtonGroupItem(
+              FluxButtonGroupItem(
                 value: CloudBookmarkContentFilter.unsynced,
                 label: Text(
                   '${context.l10n.cloudBookmark_filterContentUnsynced} (${facets.unsyncedContentCount})',
@@ -1237,7 +1212,7 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
               runSpacing: 6,
               children: [
                 for (final tag in facets.sortedTags)
-                  FilterChip(
+                  FluxFilterChip(
                     label: Text('$tag (${facets.tagCounts[tag] ?? 0})'),
                     selected: _draft.tags.contains(tag),
                     onSelected: (selected) {
@@ -1253,7 +1228,7 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
               ],
             ),
             if (_draft.tags.length > 1)
-              M3eSwitchListTile(
+              FluxSwitchRow(
                 contentPadding: EdgeInsets.zero,
                 title: Text(context.l10n.cloudBookmark_filterTagsMatchAll),
                 value: _draft.matchAllTags,
@@ -1274,7 +1249,7 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
               runSpacing: 6,
               children: [
                 for (final sc in facets.sortedSiteCategories)
-                  ChoiceChip(
+                  FluxChoiceChip(
                     label: Text('$sc (${facets.siteCategoryCounts[sc] ?? 0})'),
                     selected: _draft.siteCategory == sc,
                     onSelected: (sel) => setState(() {
@@ -1299,7 +1274,7 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
               runSpacing: 6,
               children: [
                 for (final st in facets.sortedSiteTags.take(20))
-                  ChoiceChip(
+                  FluxChoiceChip(
                     label: Text('$st (${facets.siteTagCounts[st] ?? 0})'),
                     selected: _draft.siteTag == st,
                     onSelected: (sel) => setState(() {
@@ -1313,7 +1288,7 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
           ],
 
           const SizedBox(height: 18),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(context).pop(_draft),
             child: Text(context.l10n.common_confirm),
           ),

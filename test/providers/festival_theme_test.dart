@@ -1,17 +1,23 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/settings/definitions/appearance_defs.dart';
 import 'package:fluxdo/settings/settings_renderer.dart';
+import 'package:fluxdo/theme/app_background.dart';
 import 'package:fluxdo/theme/festival_calendar.dart';
 import 'package:fluxdo/theme/shape_presets.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
+import 'package:fluxdo/theme/theme_style.dart';
+import 'package:fluxdo/widgets/common/theme_decor.dart';
 import 'package:fluxdo/widgets/festival_greeting.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -72,6 +78,26 @@ void main() {
     expect(optedOut.state.activeFestival, isNull);
   });
 
+  test('刻度加载让位于节日和自定义背景', () async {
+    final notifier = await load({'theme_id': 'dial'});
+    addTearDown(notifier.dispose);
+    final dial = notifier.state;
+    expect(dial.pageScene, ThemeScene.spring);
+    expect(dial.useDialLoading, isFalse);
+    expect(dial.copyWith(festivalDecorEnabled: false).useDialLoading, isFalse);
+    final daily = dial.copyWith(festivalEnabled: false);
+    expect(daily.useDialLoading, isTrue);
+    final wallpaper = daily.copyWith(
+      transparentEnabled: true,
+      background: const AppBackground(imagePath: '/custom.jpg'),
+    );
+    expect(wallpaper.useDialLoading, isFalse);
+    expect(wallpaper.hasPageBackground, isTrue);
+    expect(wallpaper.pageScene, isNull);
+    await notifier.skipCurrentFestival();
+    expect(notifier.state.useDialLoading, isTrue);
+  });
+
   test('开关关闭或不在节日窗口时用用户主题', () async {
     final off = await load({'theme_id': 'paper', 'festival_enabled': false});
     expect(off.state.activeFestival, isNull);
@@ -127,10 +153,13 @@ void main() {
     expect(notifier.state.activeFestival, isNull);
   });
 
-  test('节日装饰：底纹优先于纸张纹理，关闭装饰后只换配色', () async {
-    final notifier = await load({'festival_enabled': true, 'theme_id': 'paper'});
+  test('节日装饰：顶栏场景优先于纸张纹理，关闭装饰后只换配色', () async {
+    final notifier = await load({
+      'festival_enabled': true,
+      'theme_id': 'paper',
+    });
     expect(notifier.state.isFestivalDecorActive, isTrue);
-    expect(notifier.state.isFestivalPatternActive, isTrue);
+    expect(notifier.state.pageScene, ThemeScene.spring);
     expect(notifier.state.isPaperTextureActive, isFalse);
     expect(notifier.state.hasPageBackground, isTrue);
 
@@ -140,7 +169,118 @@ void main() {
     expect(notifier.state.isPaperTextureActive, isTrue);
   });
 
+  test('银盐颗粒保留卡片底色，礼让节日装饰和用户背景图', () async {
+    final notifier = await load({'theme_id': 'silver-halide'});
+    addTearDown(notifier.dispose);
+    expect(notifier.state.pageScene, ThemeScene.spring);
+    expect(notifier.state.tiledTexture, isNull);
+    await notifier.skipCurrentFestival();
+    final daily = notifier.state;
+    expect(daily.tiledTexture, TextureStyle.grain);
+    expect(daily.hasPageBackground, isTrue);
+    expect(daily.transparentContent, isFalse);
+    final wallpaper = daily.copyWith(
+      transparentEnabled: true,
+      background: const AppBackground(imagePath: '/custom.jpg'),
+    );
+    expect(wallpaper.tiledTexture, isNull);
+    expect(wallpaper.transparentContent, isTrue);
+  });
+
+  test('节日插画临时替换日常插画，关闭装饰不混色，跳过节日后恢复', () async {
+    final notifier = await load({'theme_id': 'galaxy'});
+    expect(notifier.state.pageScene, ThemeScene.spring);
+    await notifier.setFestivalDecorEnabled(false);
+    expect(notifier.state.effectiveColorSpec.id, 'festival-spring');
+    expect(notifier.state.pageScene, isNull);
+    expect(notifier.state.hasPageBackground, isFalse);
+
+    await notifier.skipCurrentFestival();
+    expect(notifier.state.pageScene, ThemeScene.galaxy);
+    expect(notifier.state.hasPageBackground, isTrue);
+  });
+
+  test('用户背景图优先于日常和节日插画，无图时仍显示当前主题', () async {
+    final notifier = await load({
+      'theme_id': 'cumulus',
+      'theme_transparent': true,
+    });
+    for (final festivalEnabled in [true, false]) {
+      final state = notifier.state.copyWith(festivalEnabled: festivalEnabled);
+      expect(state.pageScene?.name, festivalEnabled ? 'spring' : 'cumulus');
+      final withImage = state.copyWith(
+        background: const AppBackground(imagePath: 'my-wallpaper.png'),
+      );
+      expect(withImage.isTransparentActive, isTrue);
+      expect(withImage.pageScene, isNull);
+      expect(withImage.hasPageBackground, isTrue);
+      expect(withImage.isFestivalDecorActive, festivalEnabled);
+    }
+  });
+
   group('界面', () {
+    testWidgets('切换主题与节日装饰时保留通知图标，加载图案跟随当前场景', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'festival_enabled': false,
+        'theme_id': 'galaxy',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(themeProvider.notifier);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: AppWindow(
+            home: Consumer(
+              builder: (context, ref, child) => ThemeDecor(
+                scene: ref.watch(themeProvider).pageScene,
+                child: child!,
+              ),
+              child: const Column(
+                children: [
+                  AppEmptyIcon(Symbols.notifications_rounded),
+                  FluxSpinner(size: 24),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      void check(ThemeScene? scene) {
+        expect(find.byIcon(Symbols.notifications_rounded), findsOneWidget);
+        final icon = find.byType(ThemeEmptyIcon);
+        final spinner = find.byType(ThemeLoadingIndicator);
+        if (scene == null) {
+          expect(icon, findsNothing);
+          expect(spinner, findsNothing);
+        } else {
+          expect(tester.widget<ThemeEmptyIcon>(icon).scene, scene);
+          expect(tester.widget<ThemeLoadingIndicator>(spinner).scene, scene);
+        }
+      }
+
+      check(ThemeScene.galaxy);
+      await notifier.setThemeId('cumulus');
+      await tester.pump();
+      check(ThemeScene.cumulus);
+      notifier.setDebugFestival('midautumn');
+      await tester.pump();
+      check(ThemeScene.midautumn);
+      await notifier.setFestivalDecorEnabled(false);
+      await tester.pump();
+      check(null);
+      notifier.setDebugFestival(null);
+      await tester.pump();
+      check(ThemeScene.cumulus);
+      await notifier.setThemeId('cloud');
+      await tester.pump();
+      check(null);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     Future<ProviderContainer> pump(
       WidgetTester tester,
       Map<String, Object> values,
@@ -159,11 +299,10 @@ void main() {
         UncontrolledProviderScope(
           container: c,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: Consumer(
                   builder: (context, ref, _) => ListView(
                     children: [
@@ -179,7 +318,8 @@ void main() {
                               )
                               .where((i) => i.isVisible(ref)))
                         SettingsRenderer(model: item),
-                      TextButton(
+                      FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () =>
                             FestivalGreeting.maybeShow(context, ref),
                         child: const Text('greet'),

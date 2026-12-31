@@ -1,10 +1,12 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import '../../l10n/s.dart';
 import '../../utils/nav_chrome_metrics.dart';
 import '../../utils/responsive.dart';
 import '../../utils/layout_lock.dart';
+import '../common/theme_scene_background.dart';
 import 'draggable_divider.dart';
 import 'pane_filmstrip.dart';
 
@@ -77,6 +79,7 @@ class MasterDetailLayout extends StatefulWidget {
     this.maxMasterRatio = defaultMaxMasterRatio,
     this.preferredMasterRatio,
     this.resizableMaster = true,
+    this.showBothPanes,
     this.projectDetailWhenNarrow = false,
     this.animatePanes = true,
   }) : assert(
@@ -139,6 +142,10 @@ class MasterDetailLayout extends StatefulWidget {
   /// 卡、不存在"列表想看宽点"诉求的宿主。
   final bool resizableMaster;
 
+  /// 宿主已结合局部约束决定分栏时，投影、布局与路由复用同一结果。
+  /// 未传入时按窗口断点和导航栏的预留宽度判断。
+  final bool? showBothPanes;
+
   /// 窄屏投影态开关：true 时窄屏且层格非空 = 栈顶格全宽顶替宿主区域
   /// （master 收进带外保状态），不 push 合成路由。
   /// false（默认）保持旧语义：窄屏只显示 master，层格不渲染。
@@ -168,6 +175,7 @@ class MasterDetailLayout extends StatefulWidget {
 
   /// 是否显示双栏布局
   bool canShowBothPanes(BuildContext context) {
+    if (showBothPanes case final resolved?) return resolved;
     return canShowBothPanesFor(
       context,
       masterWidth: masterWidth,
@@ -254,6 +262,7 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
         final masterWidth = widget.resizableMaster
             ? _clampMasterWidth(preferredWidth, totalWidth)
             : widget.masterWidth;
+        final outerLayout = ThemeSceneLayout.maybeOf(context);
 
         // master 格:FAB 挂在格内(压栈/投影时随格滑出视口,自然消失)。
         // 'master-pane' key 保留(测试与外部丈量契约)。
@@ -277,7 +286,7 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
         // master 背景形成色差断层;有自定义背景时铺对齐的背景副本,
         // 叠放的格子之间不会互相透出。格子身份 key 派生自内容 key(不
         // 直接复用——同 key 双挂载会让 find.byKey/语义查找命中两个)。
-        final theme = Theme.of(context);
+        final theme = FluxTheme.of(context);
         final wrappedPanes = <Widget>[
           for (var i = 0; i < panes.length; i++)
             KeyedSubtree(
@@ -314,7 +323,14 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
 
         return Stack(
           children: [
-            Positioned.fill(child: strip),
+            Positioned.fill(
+              child: ThemeSceneLayout(
+                width: outerLayout?.width ?? totalWidth,
+                masterWidth: outerLayout?.masterWidth ??
+                    (showBothPanes && !masterFillsNow ? masterWidth : null),
+                child: strip,
+              ),
+            ),
             if (showBothPanes && widget.resizableMaster && !masterFillsNow)
               Positioned(
                 left: masterWidth - 8,
@@ -360,13 +376,13 @@ class _DefaultEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MasterDetailEmptyState(
-      icon: Symbols.article_rounded,
+      icon: AppIcons.article,
       message: context.l10n.layout_selectTopicHint,
     );
   }
 }
 
-/// 平行视界 detail 区空状态的统一样式。
+/// 平行视界的空状态。默认表示详情待选，主列表为空时设置 [detail] 为 false。
 ///
 /// 各页面自定义空态（emptyDetail）时应使用本组件、只定制 icon/message，
 /// 不要自己拼 Center/Column，也不要自己包 ColoredBox 铺底——背景由
@@ -377,23 +393,35 @@ class MasterDetailEmptyState extends StatelessWidget {
     required this.icon,
     required this.message,
     this.iconSize = 64,
+    this.iconSpacing = 16,
+    this.detail = true,
   });
 
-  final IconData icon;
+  final Object icon;
   final String message;
   final double iconSize;
+  final double iconSpacing;
+  final bool detail;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: iconSize, color: theme.colorScheme.outlineVariant),
-          const SizedBox(height: 16),
+          Flexible(
+            child: AppEmptyIcon(
+              icon,
+              detail: detail,
+              size: iconSize,
+              color: theme.colorScheme.outlineVariant,
+            ),
+          ),
+          SizedBox(height: iconSpacing),
           Text(
             message,
+            textAlign: TextAlign.center,
             style: theme.textTheme.bodyLarge?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

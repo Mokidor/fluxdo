@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 /// 网格图标框；宽字形按自然宽度居中，不被方框压缩。
@@ -44,7 +45,7 @@ class ToolCellBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final highlight = pinned;
 
     return Column(
@@ -68,7 +69,7 @@ class ToolCellBody extends StatelessWidget {
                 ),
               ),
               alignment: Alignment.center,
-              // 通过 IconTheme 统一图标尺寸和颜色（兼容 FaIcon 和 Icon）
+              // 通过 IconTheme 统一图标尺寸和颜色
               child: IconTheme.merge(
                 data: IconThemeData(
                   size: 19,
@@ -96,8 +97,8 @@ class ToolCellBody extends StatelessWidget {
                       BorderSide(color: theme.colorScheme.surface, width: 1.5),
                     ),
                   ),
-                  child: Icon(
-                    pinned ? Symbols.check_rounded : Symbols.add_rounded,
+                  child: AppIcon(
+                    pinned ? AppIcons.check : AppIcons.add,
                     size: 11,
                     color: pinned
                         ? theme.colorScheme.onPrimary
@@ -149,12 +150,12 @@ class ToolCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
+    return FluxSurface(
+      color: FluxSwatches.transparent,
       clipBehavior: Clip.antiAlias,
       shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(14)),
-      child: InkWell(
-        customBorder: RoundedSuperellipseBorder(
+      child: FluxPressable(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(14),
         ),
         onTap: onTap,

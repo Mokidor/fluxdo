@@ -1,6 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -8,7 +8,6 @@ import '../../config/site_customization.dart';
 import '../../l10n/s.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
-import 'app_bottom_sheet.dart';
 import '../../theme/app_colors.dart';
 
 /// 外部链接本次选择的打开方式。
@@ -20,18 +19,12 @@ enum ExternalLinkOpenChoice { systemBrowser, inAppBrowser }
 Future<ExternalLinkOpenChoice?> showExternalLinkConfirmDialog(
   BuildContext context,
   String url,
-  LinkRiskLevel riskLevel, {
-  bool filterBackdrop = true,
-  ValueListenable<bool>? blurReady,
-  ValueChanged<double>? onBlurSigmaChanged,
-}) {
+  LinkRiskLevel riskLevel,
+) {
   return showAppBottomSheet<ExternalLinkOpenChoice>(
     context: context,
-    filterBackdrop: filterBackdrop,
-    blurReady: blurReady,
-    onBlurSigmaChanged: onBlurSigmaChanged,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     enableDrag: false, // 确认弹框:禁止下滑误关
     builder: (context) =>
         _ExternalLinkConfirmSheet(url: url, riskLevel: riskLevel),
@@ -39,20 +32,11 @@ Future<ExternalLinkOpenChoice?> showExternalLinkConfirmDialog(
 }
 
 /// 显示链接被阻止的提示
-Future<void> showLinkBlockedDialog(
-  BuildContext context,
-  String url, {
-  bool filterBackdrop = true,
-  ValueListenable<bool>? blurReady,
-  ValueChanged<double>? onBlurSigmaChanged,
-}) {
+Future<void> showLinkBlockedDialog(BuildContext context, String url) {
   return showAppBottomSheet(
     context: context,
-    filterBackdrop: filterBackdrop,
-    blurReady: blurReady,
-    onBlurSigmaChanged: onBlurSigmaChanged,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     enableDrag: false, // 提示弹框:禁止下滑误关
     builder: (context) => _LinkBlockedSheet(url: url),
   );
@@ -66,14 +50,14 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final config = _getConfigForLevel(context, riskLevel, theme);
     final urlInfo = _parseUrl(url);
     final uri = Uri.tryParse(url);
     final canOpenInApp = uri?.scheme == 'http' || uri?.scheme == 'https';
 
-    return AppSheetScaffold(
-      style: AppSheetStyle.card,
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
       contentPadding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
       child: SingleChildScrollView(
         child: Column(
@@ -87,7 +71,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 color: config.color.withValues(alpha: 0.12),
                 shape: context.shapes.circle(),
               ),
-              child: Icon(config.icon, color: config.color, size: 28),
+              child: AppIcon(config.icon, color: config.color, size: 28),
             ),
             const SizedBox(height: 16),
             Text(
@@ -123,8 +107,8 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                   // 域名高亮显示
                   Row(
                     children: [
-                      Icon(
-                        Symbols.language_rounded,
+                      AppIcon(
+                        AppIcons.network,
                         size: 16,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -150,8 +134,8 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                               borderRadius: context.shapes.borderRadius(6),
                             ),
                           ),
-                          child: Icon(
-                            Symbols.content_copy_rounded,
+                          child: AppIcon(
+                            AppIcons.copy,
                             size: 16,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -192,11 +176,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.warning_amber_rounded,
-                      color: config.color,
-                      size: 20,
-                    ),
+                    AppIcon(AppIcons.warning, color: config.color, size: 20),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -218,9 +198,10 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.outlined,
                     onPressed: () => Navigator.pop(context),
-                    style: OutlinedButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(12),
@@ -231,12 +212,12 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: FilledButton(
+                  child: FluxButton(
                     onPressed: () => Navigator.pop(
                       context,
                       ExternalLinkOpenChoice.systemBrowser,
                     ),
-                    style: FilledButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       backgroundColor: config.buttonColor,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedSuperellipseBorder(
@@ -252,19 +233,20 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                child: OutlinedButton.icon(
+                child: FluxButton(
+                  variant: FluxButtonVariant.outlined,
                   onPressed: () => Navigator.pop(
                     context,
                     ExternalLinkOpenChoice.inAppBrowser,
                   ),
-                  style: OutlinedButton.styleFrom(
+                  style: FluxButtonStyle.fixed(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(12),
                     ),
                   ),
-                  icon: const Icon(Symbols.open_in_browser_rounded, size: 18),
-                  label: Text(context.l10n.externalLink_openInAppBrowser),
+                  icon: AppIcon(AppIcons.compass, size: 18),
+                  child: Text(context.l10n.externalLink_openInAppBrowser),
                 ),
               ),
             ],
@@ -289,13 +271,13 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
   _DialogConfig _getConfigForLevel(
     BuildContext context,
     LinkRiskLevel level,
-    ThemeData theme,
+    FluxThemeData theme,
   ) {
     final l10n = context.l10n;
     switch (level) {
       case LinkRiskLevel.normal:
         return _DialogConfig(
-          icon: Symbols.open_in_new_rounded,
+          icon: AppIcons.openInNew,
           color: theme.colorScheme.primary,
           buttonColor: theme.colorScheme.primary,
           title: l10n.externalLink_leavingTitle,
@@ -303,7 +285,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       case LinkRiskLevel.risky:
         return _DialogConfig(
-          icon: Symbols.link_off_rounded,
+          icon: AppIcons.linkOff,
           color: context.appColors.orange,
           buttonColor: context.appColors.orange,
           title: l10n.externalLink_shortLinkTitle,
@@ -312,7 +294,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       case LinkRiskLevel.dangerous:
         return _DialogConfig(
-          icon: Symbols.shield_rounded,
+          icon: AppIcons.securityAlert,
           color: context.appColors.red,
           buttonColor: context.appColors.red,
           title: l10n.externalLink_securityWarningTitle,
@@ -321,7 +303,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       default:
         return _DialogConfig(
-          icon: Symbols.open_in_new_rounded,
+          icon: AppIcons.openInNew,
           color: theme.colorScheme.primary,
           buttonColor: theme.colorScheme.primary,
           title: l10n.externalLink_leavingTitle,
@@ -339,7 +321,7 @@ class _UrlInfo {
 }
 
 class _DialogConfig {
-  final IconData icon;
+  final AppIconSpec icon;
   final Color color;
   final Color buttonColor;
   final String title;
@@ -363,12 +345,12 @@ class _LinkBlockedSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final uri = Uri.tryParse(url);
     final host = uri?.host ?? url;
 
-    return AppSheetScaffold(
-      style: AppSheetStyle.card,
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
       contentPadding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -381,8 +363,8 @@ class _LinkBlockedSheet extends StatelessWidget {
               color: context.appColors.red.withValues(alpha: 0.12),
               shape: context.shapes.circle(),
             ),
-            child: Icon(
-              Symbols.block_rounded,
+            child: AppIcon(
+              AppIcons.block,
               color: context.appColors.red,
               size: 28,
             ),
@@ -421,8 +403,8 @@ class _LinkBlockedSheet extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  Symbols.dangerous_rounded,
+                AppIcon(
+                  AppIcons.warning,
                   size: 18,
                   color: context.appColors.red.shade400,
                 ),
@@ -456,8 +438,8 @@ class _LinkBlockedSheet extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(
-                  Symbols.info_rounded,
+                AppIcon(
+                  AppIcons.about,
                   color: theme.colorScheme.onSurfaceVariant,
                   size: 18,
                 ),
@@ -479,9 +461,9 @@ class _LinkBlockedSheet extends StatelessWidget {
           // 确认按钮
           SizedBox(
             width: double.infinity,
-            child: FilledButton(
+            child: FluxButton(
               onPressed: () => Navigator.pop(context),
-              style: FilledButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(12),

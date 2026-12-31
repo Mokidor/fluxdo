@@ -1,4 +1,3 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
@@ -38,21 +37,19 @@ extension NavTapActionX on NavTapAction {
 
   /// 对应的反馈图标。用于底栏已选中 tab 滚离顶部时做图标替换。
   /// [none] 没有图标，因为不会切换。
-  IconData? get icon {
+  AppIconSpec? get icon {
     switch (this) {
       case NavTapAction.none:
         return null;
       case NavTapAction.scrollToTop:
-        return Symbols.keyboard_double_arrow_up_rounded;
+        return AppIcons.doubleUp;
       case NavTapAction.refresh:
-        return Symbols.refresh_rounded;
+        return AppIcons.reload;
     }
   }
 
-  /// 本地化标签。用于设置页 picker 和副标题。
-  /// 不依赖 BuildContext，方便在 defs 中通过 `S.current` 访问。
-  String get label {
-    final l10n = S.current;
+  /// 设置项和搜索索引共享所属页面的语言。
+  String labelFor(AppLocalizations l10n) {
     switch (this) {
       case NavTapAction.none:
         return l10n.navTapAction_none;

@@ -2,13 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:image/image.dart' as img;
-import 'package:pro_image_editor/pro_image_editor.dart';
+import 'package:fluxdo/widgets/markdown_editor/app_image_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -22,6 +24,8 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/services/uploads/upload_progress.dart';
 import 'package:fluxdo/widgets/post/image_reply_scope.dart';
 import 'package:fluxdo/widgets/post/quote_image_scope.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 class _UploadService extends Fake implements DiscourseService {
   _UploadService({required this.failFirst});
@@ -102,9 +106,9 @@ void main() {
               discourseServiceProvider.overrideWithValue(service),
             ],
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
-                home: Scaffold(
+                home: FluxScaffold(
                   body: QuoteImageScope(
                     handler: (text, target) => replies.add((text, target)),
                     child: ImageReplyScope(
@@ -112,7 +116,8 @@ void main() {
                       child: Builder(
                         builder: (context) {
                           sourceContext = context;
-                          return TextButton(
+                          return FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () => ImageViewerPage.open(context, url),
                             child: const Text('打开图片'),
                           );
@@ -142,13 +147,13 @@ void main() {
         await tester.tap(find.text('打开图片'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byIcon(Symbols.more_vert_rounded));
+        await tester.tap(findAppIcon(AppIcons.moreVert));
         await tester.pumpAndSettle();
         expect(find.text('编辑图片并回复'), findsOneWidget);
         await tester.tap(find.text('编辑图片并回复'));
         for (
           var attempt = 0;
-          attempt < 20 && find.byType(ProImageEditor).evaluate().isEmpty;
+          attempt < 20 && find.byType(AppImageEditor).evaluate().isEmpty;
           attempt++
         ) {
           await tester.runAsync(() async {
@@ -157,11 +162,11 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
         }
         await tester.pump(const Duration(milliseconds: 400));
-        expect(find.byType(ProImageEditor), findsOneWidget);
-        final editor = tester.widget<ProImageEditor>(
-          find.byType(ProImageEditor),
+        expect(find.byType(AppImageEditor), findsOneWidget);
+        final editor = tester.widget<AppImageEditor>(
+          find.byType(AppImageEditor),
         );
-        await editor.callbacks.onImageEditingComplete!(edited);
+        editor.onComplete(edited);
         if (failFirst) {
           for (
             var attempt = 0;
@@ -178,7 +183,7 @@ void main() {
               await Future<void>.delayed(const Duration(milliseconds: 25));
             });
             await tester.pump(const Duration(milliseconds: 50));
-            if (find.byIcon(Symbols.edit_rounded).evaluate().isNotEmpty) {
+            if (findAppIcon(AppIcons.compose).evaluate().isNotEmpty) {
               break;
             }
           }
@@ -186,11 +191,11 @@ void main() {
           await tester.pumpAndSettle();
           expect(replies, isEmpty);
           expect(find.byType(ImageViewerPage), findsOneWidget);
-          await tester.tap(find.byIcon(Symbols.more_vert_rounded));
+          await tester.tap(findAppIcon(AppIcons.moreVert));
           await tester.pumpAndSettle();
           await tester.tap(find.text('编辑图片并回复'));
           await tester.pump();
-          expect(find.byType(ProImageEditor), findsNothing);
+          expect(find.byType(AppImageEditor), findsNothing);
         }
         for (
           var attempt = 0;

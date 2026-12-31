@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
@@ -12,8 +14,6 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         TableCellData,
         TableNode,
         extractTableCellPlainText;
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 import '../providers/preferences_provider.dart';
@@ -28,7 +28,7 @@ enum _TableViewMode { grid, cards }
 
 /// 全屏表格查看页。
 ///
-/// 采用极简顶栏 + 底部单手 `GlassSurfaceFrame` 悬浮胶囊布局，支持：
+/// 采用极简顶栏 + 底部单手 `FluxBlurSurface` 悬浮胶囊布局，支持：
 /// - 网格视图 ↔ 卡片视图一键切换（宽表在手机竖屏零横滑阅读）
 /// - 冻结表头 + 可选冻结首列（两遍等高布局，无 IntrinsicHeight 风险）
 /// - 列显示/隐藏筛选（只保留关心列同屏对比，联动导出与卡片视图）
@@ -385,11 +385,12 @@ class _TableViewerPageState extends State<TableViewerPage> {
                 children: [
                   Text(
                     l10n.tableViewer_columnsHint,
-                    style: Theme.of(sheetCtx).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(sheetCtx).colorScheme.onSurfaceVariant,
+                    style: FluxTheme.of(sheetCtx).textTheme.bodySmall?.copyWith(
+                      color: FluxTheme.of(sheetCtx).colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: allSelected
                         ? null
                         : () {
@@ -409,33 +410,32 @@ class _TableViewerPageState extends State<TableViewerPage> {
                 ],
               ),
               const SizedBox(height: 6),
-              SegmentedCardGroup(
+              FluxListGroup(
                 children: [
                   for (var col = 0; col < widget.node.columnCount; col++)
-                    CheckboxListTile(
-                      value: selectedSet.contains(col),
-                      title: Text(
-                        _columnLabel(col),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    FluxCheckboxRow(
+                        value: selectedSet.contains(col),
+                        title: Text(
+                          _columnLabel(col),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onChanged: (checked) {
+                          if (!checked && selectedSet.length <= 1) {
+                            ToastService.showInfo(
+                              l10n.tableViewer_keepOneColumn,
+                            );
+                            return;
+                          }
+                          if (checked) {
+                            selectedSet.add(col);
+                          } else {
+                            selectedSet.remove(col);
+                          }
+                          _setVisibleColumns(selectedSet);
+                          setSheetState(() {});
+                        },
                       ),
-                      onChanged: (checked) {
-                        if (checked == null) return;
-                        if (!checked && selectedSet.length <= 1) {
-                          ToastService.showInfo(
-                            l10n.tableViewer_keepOneColumn,
-                          );
-                          return;
-                        }
-                        if (checked) {
-                          selectedSet.add(col);
-                        } else {
-                          selectedSet.remove(col);
-                        }
-                        _setVisibleColumns(selectedSet);
-                        setSheetState(() {});
-                      },
-                    ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -453,19 +453,19 @@ class _TableViewerPageState extends State<TableViewerPage> {
       title: l10n.tableViewer_displayOptions,
       builder: (sheetCtx) => StatefulBuilder(
         builder: (sheetCtx, setSheetState) {
-          final theme = Theme.of(sheetCtx);
+          final theme = FluxTheme.of(sheetCtx);
           final scheme = theme.colorScheme;
           final pct = (_fontScale * 100).round();
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SegmentedCardGroup(
+              FluxListGroup(
                 children: [
                   if (_canFreezeFirstColumn && _viewMode == _TableViewMode.grid)
-                    M3eSwitchListTile(
+                    FluxSwitchRow(
                       title: Text(l10n.tableViewer_freezeFirstColumn),
-                      secondary: Icon(
-                        Symbols.push_pin_rounded,
+                      leading: AppIcon(
+                        AppIcons.pin,
                         color: _freezeFirstColumn
                             ? sheetCtx.emphasis.accent
                             : scheme.onSurfaceVariant,
@@ -476,10 +476,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
                         setSheetState(() {});
                       },
                     ),
-                  M3eSwitchListTile(
+                  FluxSwitchRow(
                     title: Text(l10n.tableViewer_zebraStripes),
-                    secondary: Icon(
-                      Symbols.view_headline_rounded,
+                    leading: AppIcon(
+                      AppIcons.textLines,
                       color: _zebraStripes
                           ? sheetCtx.emphasis.accent
                           : scheme.onSurfaceVariant,
@@ -493,7 +493,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                 ],
               ),
               const SizedBox(height: 12),
-              SegmentedCardGroup(
+              FluxListGroup(
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
@@ -502,8 +502,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
                       children: [
                         Row(
                           children: [
-                            Icon(
-                              Symbols.format_size_rounded,
+                            AppIcon(
+                              AppIcons.textSize,
                               color: sheetCtx.emphasis.accent,
                             ),
                             const SizedBox(width: 16),
@@ -527,7 +527,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
                                 ],
                               ),
                             ),
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: (_fontScale - 1.0).abs() > 0.005
                                   ? () {
                                       setState(() => _fontScale = 1.0);
@@ -539,12 +540,12 @@ class _TableViewerPageState extends State<TableViewerPage> {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Slider(
+                        FluxSlider(
                           value: _fontScale.clamp(_kMinScale, _kMaxScale),
                           min: _kMinScale,
                           max: _kMaxScale,
                           divisions: _kScaleDivisions,
-                          label: '$pct%',
+                          formatValue: (v) => '${(v * 100).round()}%',
                           onChanged: (v) {
                             final snapped = (v * 100).round() / 100;
                             setState(() => _fontScale = snapped);
@@ -650,7 +651,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final l10n = context.l10n;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -692,18 +693,13 @@ class _TableViewerPageState extends State<TableViewerPage> {
     final isSorted =
         _sortColumn != null && _sortDirection != TableSortDirection.none;
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         titleSpacing: 4,
         title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              l10n.tableViewer_title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            Text(l10n.tableViewer_title),
             Text(
               subtitleText,
               style: theme.textTheme.labelSmall?.copyWith(
@@ -714,14 +710,14 @@ class _TableViewerPageState extends State<TableViewerPage> {
         ),
         actions: [
           if (_isMobilePlatform)
-            IconButton(
-              tooltip: _landscapeForced
+            FluxIconButton(
+              label: _landscapeForced
                   ? l10n.tableViewer_exitLandscape
                   : l10n.tableViewer_landscape,
-              icon: Icon(
+              icon: AppIcon(
                 _landscapeForced
-                    ? Symbols.screen_lock_portrait_rounded
-                    : Symbols.screen_rotation_rounded,
+                    ? AppIcons.screenLock
+                    : AppIcons.rotateScreen,
               ),
               onPressed: _toggleLandscape,
             ),
@@ -740,17 +736,14 @@ class _TableViewerPageState extends State<TableViewerPage> {
                     : const SizedBox.shrink(),
               ),
               if (isSorted) _buildSortStatusBar(theme, scheme, l10n),
-              Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
+              FluxDivider(height: 1, thickness: 1, color: scheme.outlineVariant),
               Expanded(
                 child: _visibleEntries.isEmpty && _searchQuery.trim().isNotEmpty
-                    ? AppEmptyState(
-                        icon: Icon(
-                          Symbols.search_off_rounded,
-                          size: 40,
-                          color: scheme.onSurfaceVariant,
-                        ),
+                    ? FluxEmptyState(
+                        icon: AppEmptyIcon(AppIcons.searchEmpty),
                         title: l10n.tableViewer_noMatches,
-                        action: TextButton(
+                        action: FluxButton(
+                          variant: FluxButtonVariant.plain,
                           onPressed: () {
                             _searchController.clear();
                             _onSearchChanged('');
@@ -782,12 +775,12 @@ class _TableViewerPageState extends State<TableViewerPage> {
               ),
             ],
           ),
-          // 底部单手区域：复用单一玻璃外壳，避免双层折射框叠层重影与尺寸突跳。
+          // 底部操作区共用一个外壳，切换选区时避免重影与尺寸突跳。
           Positioned(
             left: 16,
             right: 16,
             bottom: bottomInset + 14,
-            child: _buildBottomGlassDock(
+            child: _buildBottomDock(
               theme: theme,
               scheme: scheme,
               l10n: l10n,
@@ -800,7 +793,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
 
   Widget _buildGridBody({
     required Key key,
-    required ColorScheme scheme,
+    required FluxPalette scheme,
     required List<double> allRawWidths,
     required NodeFactory scaledBodyFactory,
     required NodeFactory scaledHeaderFactory,
@@ -814,7 +807,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
           constraints.maxWidth,
         );
         final totalWidth = columnWidths.fold<double>(0, (s, w) => s + w);
-        return Scrollbar(
+        return FluxScrollbar(
           controller: _hController,
           child: SingleChildScrollView(
             controller: _hController,
@@ -833,7 +826,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                       scaledHeaderFactory,
                     ),
                   Expanded(
-                    child: Scrollbar(
+                    child: FluxScrollbar(
                       controller: _vController,
                       child: ListView.builder(
                         controller: _vController,
@@ -862,8 +855,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
 
   Widget _buildCardsBody({
     required Key key,
-    required ThemeData theme,
-    required ColorScheme scheme,
+    required FluxThemeData theme,
+    required FluxPalette scheme,
     required AppLocalizations l10n,
     required NodeFactory scaledBodyFactory,
     required NodeFactory scaledHeaderFactory,
@@ -880,7 +873,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
         constraints: const BoxConstraints(
           maxWidth: Breakpoints.maxContentWidth,
         ),
-        child: Scrollbar(
+        child: FluxScrollbar(
           controller: _cardsController,
           child: ListView.separated(
             controller: _cardsController,
@@ -919,7 +912,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                       scheme.surfaceContainerLowest,
                     );
 
-              return Material(
+              return FluxSurface(
                 color: cardBg,
                 shape: RoundedSuperellipseBorder(
                   borderRadius: cardRadius,
@@ -991,16 +984,16 @@ class _TableViewerPageState extends State<TableViewerPage> {
                               ),
                             ),
                           ),
-                          IconButton(
-                            tooltip: l10n.tableViewer_copyRow,
-                            visualDensity: VisualDensity.compact,
+                          FluxIconButton(
+                            label: l10n.tableViewer_copyRow,
+                            density: FluxDensity.compact,
                             constraints: const BoxConstraints(
                               minWidth: 32,
                               minHeight: 32,
                             ),
                             padding: EdgeInsets.zero,
-                            icon: Icon(
-                              Symbols.content_copy_rounded,
+                            icon: AppIcon(
+                              AppIcons.copy,
                               size: 16,
                               color: scheme.onSurfaceVariant,
                             ),
@@ -1011,7 +1004,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                       if (nonEmptyDetails.isNotEmpty) ...[
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Divider(
+                          child: FluxDivider(
                             height: 1,
                             color: scheme.outlineVariant.withValues(
                               alpha: 0.45,
@@ -1044,8 +1037,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
 
   Widget _buildCardDetailField(
     BuildContext context,
-    ThemeData theme,
-    ColorScheme scheme,
+    FluxThemeData theme,
+    FluxPalette scheme,
     TableRowEntry entry,
     int col,
     String queryLower,
@@ -1101,9 +1094,9 @@ class _TableViewerPageState extends State<TableViewerPage> {
     );
   }
 
-  Widget _buildBottomGlassDock({
-    required ThemeData theme,
-    required ColorScheme scheme,
+  Widget _buildBottomDock({
+    required FluxThemeData theme,
+    required FluxPalette scheme,
     required AppLocalizations l10n,
   }) {
     final selected = _selectedCell;
@@ -1119,9 +1112,9 @@ class _TableViewerPageState extends State<TableViewerPage> {
       heightFactor: 1,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
-        child: GlassSurfaceFrame(
+        child: FluxBlurSurface(
           radius: 22,
-          recipe: GlassRecipe.navigation,
+          recipe: FluxBlurRecipe.navigation,
           child: AnimatedSize(
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
@@ -1151,7 +1144,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
 
   Widget _buildBottomCapsuleContent({
     required Key key,
-    required ColorScheme scheme,
+    required FluxPalette scheme,
     required AppLocalizations l10n,
   }) {
     final isCards = _viewMode == _TableViewMode.cards;
@@ -1169,10 +1162,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
             onTap: _toggleViewMode,
             child: BlurReplaceSwitcher(
               preset: BlurTransitionPreset.micro,
-              child: Icon(
+              child: AppIcon(
                 isCards
-                    ? Symbols.table_chart_rounded
-                    : Symbols.view_agenda_rounded,
+                    ? AppIcons.table
+                    : AppIcons.cards,
                 key: ValueKey(isCards),
                 size: 20,
                 color: isCards ? context.emphasis.selected : scheme.onSurface,
@@ -1183,8 +1176,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
             tooltip: l10n.tableViewer_search,
             active: _searchOpen || _searchQuery.trim().isNotEmpty,
             onTap: _toggleSearch,
-            child: Icon(
-              _searchOpen ? Symbols.search_off_rounded : Symbols.search_rounded,
+            child: AppIcon(
+              _searchOpen ? AppIcons.searchEmpty : AppIcons.magnifier,
               size: 20,
               color: (_searchOpen || _searchQuery.trim().isNotEmpty)
                   ? context.emphasis.selected
@@ -1196,8 +1189,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
               tooltip: l10n.tableViewer_columns,
               active: _hasHiddenColumns,
               onTap: _showColumnFilterSheet,
-              child: Icon(
-                Symbols.view_column_rounded,
+              child: AppIcon(
+                AppIcons.columns,
                 size: 20,
                 color: _hasHiddenColumns
                     ? context.emphasis.selected
@@ -1208,11 +1201,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
             tooltip: l10n.tableViewer_displayOptions,
             active: false,
             onTap: _showDisplayOptionsSheet,
-            child: Icon(
-              Symbols.tune_rounded,
-              size: 20,
-              color: scheme.onSurface,
-            ),
+            child: AppIcon(AppIcons.tune, size: 20, color: scheme.onSurface),
           ),
           Container(
             width: 1,
@@ -1220,36 +1209,36 @@ class _TableViewerPageState extends State<TableViewerPage> {
             margin: const EdgeInsets.symmetric(horizontal: 4),
             color: scheme.outlineVariant.withValues(alpha: 0.55),
           ),
-          SwipeDismissiblePopupMenuButton<_TableExportFormat>(
+          FluxMenuButton<_TableExportFormat>(
             tooltip: l10n.tableViewer_export,
-            position: PopupMenuPosition.over,
+            position: FluxMenuPosition.over,
             onSelected: _exportTable,
             itemBuilder: (context) => [
-              PopupMenuItem(
+              FluxMenuItem(
                 value: _TableExportFormat.markdown,
                 child: Row(
                   children: [
-                    const Icon(Symbols.markdown_rounded, size: 20),
+                    AppIcon(AppIcons.markdownMode, size: 20),
                     const SizedBox(width: 12),
                     Text(l10n.tableViewer_copyMarkdown),
                   ],
                 ),
               ),
-              PopupMenuItem(
+              FluxMenuItem(
                 value: _TableExportFormat.csv,
                 child: Row(
                   children: [
-                    const Icon(Symbols.table_view_rounded, size: 20),
+                    AppIcon(AppIcons.table, size: 20),
                     const SizedBox(width: 12),
                     Text(l10n.tableViewer_copyCsv),
                   ],
                 ),
               ),
-              PopupMenuItem(
+              FluxMenuItem(
                 value: _TableExportFormat.tsv,
                 child: Row(
                   children: [
-                    const Icon(Symbols.grid_on_rounded, size: 20),
+                    AppIcon(AppIcons.grid, size: 20),
                     const SizedBox(width: 12),
                     Text(l10n.tableViewer_copyTsv),
                   ],
@@ -1259,11 +1248,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
             child: SizedBox(
               width: 40,
               height: 40,
-              child: Icon(
-                Symbols.content_copy_rounded,
-                size: 20,
-                color: scheme.onSurface,
-              ),
+              child: AppIcon(AppIcons.copy, size: 20, color: scheme.onSurface),
             ),
           ),
         ],
@@ -1275,8 +1260,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
     required Key key,
     required ({int originalRow, int col}) selected,
     required int visualIndex,
-    required ThemeData theme,
-    required ColorScheme scheme,
+    required FluxThemeData theme,
+    required FluxPalette scheme,
     required AppLocalizations l10n,
   }) {
     final entry = _visibleEntries[visualIndex];
@@ -1322,24 +1307,24 @@ class _TableViewerPageState extends State<TableViewerPage> {
                 ),
               ),
               const SizedBox(width: 4),
-              IconButton(
-                tooltip: l10n.tableViewer_copyCell,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Symbols.content_copy_rounded, size: 18),
+              FluxIconButton(
+                label: l10n.tableViewer_copyCell,
+                density: FluxDensity.compact,
+                icon: AppIcon(AppIcons.copy, size: 18),
                 onPressed: cellText.isEmpty
                     ? null
                     : () => _copyCellText(cellText),
               ),
-              IconButton(
-                tooltip: l10n.tableViewer_copyRow,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Symbols.table_rows_rounded, size: 18),
+              FluxIconButton(
+                label: l10n.tableViewer_copyRow,
+                density: FluxDensity.compact,
+                icon: AppIcon(AppIcons.tableRows, size: 18),
                 onPressed: () => _copyRowText(entry),
               ),
-              IconButton(
-                tooltip: l10n.tableViewer_clearSelection,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Symbols.close_rounded, size: 18),
+              FluxIconButton(
+                label: l10n.tableViewer_clearSelection,
+                density: FluxDensity.compact,
+                icon: AppIcon(AppIcons.close, size: 18),
                 onPressed: () => setState(() => _selectedCell = null),
               ),
             ],
@@ -1347,7 +1332,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
           if (stats != null) ...[
             Padding(
               padding: const EdgeInsets.only(top: 6, right: 8, bottom: 4),
-              child: Divider(
+              child: FluxDivider(
                 height: 1,
                 color: scheme.outlineVariant.withValues(alpha: 0.5),
               ),
@@ -1379,22 +1364,21 @@ class _TableViewerPageState extends State<TableViewerPage> {
   Widget _buildSearchBar(AppLocalizations l10n) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      child: InputFieldShell(
-        child: TextField(
+      child: FluxInputShell(
+        child: FluxTextField(
           controller: _searchController,
           focusNode: _searchFocusNode,
           onChanged: _onSearchChanged,
           textInputAction: TextInputAction.search,
           textAlignVertical: TextAlignVertical.center,
-          decoration: InputDecoration(
-            visualDensity: VisualDensity.standard,
+          decoration: FluxInputDecoration(
             hintText: l10n.tableViewer_searchHint,
-            prefixIcon: const Icon(Symbols.search_rounded),
+            prefixIcon: AppIcon(AppIcons.magnifier),
             suffixIcon: _searchQuery.isEmpty
                 ? null
-                : IconButton(
-                    tooltip: l10n.tableViewer_clearSearch,
-                    icon: const Icon(Symbols.close_rounded),
+                : FluxIconButton(
+                    label: l10n.tableViewer_clearSearch,
+                    icon: AppIcon(AppIcons.close),
                     onPressed: () {
                       _searchController.clear();
                       _onSearchChanged('');
@@ -1407,8 +1391,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
   }
 
   Widget _buildSortStatusBar(
-    ThemeData theme,
-    ColorScheme scheme,
+    FluxThemeData theme,
+    FluxPalette scheme,
     AppLocalizations l10n,
   ) {
     final sortCol = _sortColumn!;
@@ -1417,10 +1401,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
       color: scheme.surfaceContainerLow,
       child: Row(
         children: [
-          Icon(
+          AppIcon(
             _sortDirection == TableSortDirection.ascending
-                ? Symbols.arrow_upward_rounded
-                : Symbols.arrow_downward_rounded,
+                ? AppIcons.up
+                : AppIcons.down,
             size: 16,
             color: context.emphasis.selected,
           ),
@@ -1435,9 +1419,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
               ),
             ),
           ),
-          TextButton(
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            style: FluxButtonStyle.fixed(
+              density: FluxDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 8),
               minimumSize: const Size(0, 28),
             ),
@@ -1451,7 +1436,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
 
   Widget _buildHeaderRow(
     BuildContext context,
-    ColorScheme scheme,
+    FluxPalette scheme,
     List<double> columnWidths,
     NodeFactory headerFactory,
   ) {
@@ -1496,10 +1481,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
           if (isSorted)
             Padding(
               padding: const EdgeInsets.only(left: 4),
-              child: Icon(
+              child: AppIcon(
                 _sortDirection == TableSortDirection.ascending
-                    ? Symbols.arrow_upward_rounded
-                    : Symbols.arrow_downward_rounded,
+                    ? AppIcons.up
+                    : AppIcons.down,
                 size: 16,
                 color: accent,
               ),
@@ -1511,7 +1496,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
           ? Color.alphaBlend(accent.withValues(alpha: 0.08), headerBg)
           : null;
 
-      return InkWell(
+      return FluxPressable(
         onTap: _canSort ? () => _onHeaderTap(col) : null,
         onLongPress: () => _copyCellText(cellText),
         child: DecoratedBox(
@@ -1546,7 +1531,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
       );
     }
 
-    return Material(
+    return FluxSurface(
       color: headerBg,
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -1570,7 +1555,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
 
   Widget _buildBodyRow(
     BuildContext context,
-    ColorScheme scheme,
+    FluxPalette scheme,
     TableRowEntry entry,
     int visualIndex,
     List<double> columnWidths,
@@ -1701,7 +1686,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
   }
 }
 
-/// 底部玻璃胶囊里的单图标动作按钮。
+/// 底部操作胶囊里的单图标动作按钮。
 class _CapsuleIconAction extends StatelessWidget {
   const _CapsuleIconAction({
     required this.tooltip,
@@ -1718,18 +1703,27 @@ class _CapsuleIconAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = context.shapes.borderRadius(20);
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
-      child: Material(
+      child: FluxSurface(
         color: active
             ? context.emphasis.selected.withValues(alpha: 0.14)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(borderRadius: radius),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(borderRadius: radius),
-          child: SizedBox(width: 40, height: 40, child: Center(child: child)),
+          shape: RoundedSuperellipseBorder(borderRadius: radius),
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Center(
+              child: IconTheme.merge(
+                data: IconThemeData(fill: active ? 1 : 0),
+                child: child,
+              ),
+            ),
+          ),
         ),
       ),
     );

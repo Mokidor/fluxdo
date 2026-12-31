@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
@@ -13,7 +13,7 @@ List<SettingsGroup> buildDataManagementGroups(BuildContext context) {
     // Section 1 — 缓存管理
     SettingsGroup(
       title: l10n.dataManagement_cacheManagement,
-      icon: Symbols.cleaning_services_rounded,
+      icon: AppIcons.clean,
       // 区块内部自带分段卡片
       wrapInCard: false,
       items: [
@@ -27,14 +27,16 @@ List<SettingsGroup> buildDataManagementGroups(BuildContext context) {
 
     // Section 2 — 自动管理
     SettingsGroup(
-      title: l10n.dataManagement_autoManagement,
-      icon: Symbols.auto_delete_rounded,
+      title: '',
+      footnote: l10n.dataManagement_clearOnExitDesc,
+      icon: AppIcons.timer,
       items: [
         SwitchModel(
           id: 'clearOnExit',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.dataManagement_clearOnExit,
           subtitle: l10n.dataManagement_clearOnExitDesc,
-          icon: Symbols.auto_delete_rounded,
+          icon: AppIcons.timer,
           getValue: (ref) => ref.watch(preferencesProvider).clearCacheOnExit,
           onChanged: (ref, value) =>
               ref.read(preferencesProvider.notifier).setClearCacheOnExit(value),
@@ -45,7 +47,7 @@ List<SettingsGroup> buildDataManagementGroups(BuildContext context) {
     // Section 3 — 数据备份
     SettingsGroup(
       title: l10n.dataManagement_dataBackup,
-      icon: Symbols.backup_rounded,
+      icon: AppIcons.backup,
       // 区块内部自带分段卡片
       wrapInCard: false,
       items: [

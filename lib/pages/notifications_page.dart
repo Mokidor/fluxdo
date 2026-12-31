@@ -1,8 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import '../models/notification.dart';
@@ -21,6 +21,7 @@ import '../widgets/common/paged_list_footer.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import '../widgets/notification/notification_card.dart';
 import '../widgets/notification/notification_list_skeleton.dart';
+import '../widgets/notification/notification_read_button.dart';
 import '../widgets/post/post_boost/boost_content.dart';
 import '../widgets/user/activity_card_layout.dart';
 import '../widgets/user/activity_post_card.dart';
@@ -48,15 +49,15 @@ enum _NotificationTab {
     all || reactions || boosts => null,
   };
 
-  IconData get icon => switch (this) {
-    all => Symbols.notifications_rounded,
-    replies => Symbols.reply_rounded,
-    mentions => Symbols.alternate_email_rounded,
-    likes => Symbols.favorite_rounded,
-    reactions => Symbols.add_reaction_rounded,
-    boosts => Symbols.rocket_launch_rounded,
-    edits => Symbols.edit_rounded,
-    links => Symbols.link_rounded,
+  AppIconSpec get icon => switch (this) {
+    all => AppIcons.notification,
+    replies => AppIcons.reply,
+    mentions => AppIcons.mention,
+    likes => AppIcons.heart,
+    reactions => AppIcons.react,
+    boosts => AppIcons.boost,
+    edits => AppIcons.compose,
+    links => AppIcons.link,
   };
 
   String label(BuildContext context) => switch (this) {
@@ -78,10 +79,10 @@ extension on NotificationReadFilter {
     NotificationReadFilter.read => context.l10n.notification_filterRead,
   };
 
-  IconData get icon => switch (this) {
-    NotificationReadFilter.all => Symbols.notifications_rounded,
-    NotificationReadFilter.unread => Symbols.notifications_unread_rounded,
-    NotificationReadFilter.read => Symbols.done_all_rounded,
+  AppIconSpec get icon => switch (this) {
+    NotificationReadFilter.all => AppIcons.notification,
+    NotificationReadFilter.unread => AppIcons.unread,
+    NotificationReadFilter.read => AppIcons.checkAll,
   };
 }
 
@@ -95,7 +96,7 @@ class NotificationsPage extends ConsumerStatefulWidget {
 
 class _NotificationsPageState extends ConsumerState<NotificationsPage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabController = TabController(
+  late final FluxTabController _tabController = FluxTabController(
     length: _NotificationTab.values.length,
     vsync: this,
   );
@@ -132,49 +133,26 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= NotificationsWideLayout.minWidth;
-        Widget view(_NotificationTab tab) => switch (tab) {
+        Widget view(_NotificationTab tab, double topInset) => switch (tab) {
           _NotificationTab.all => _NotificationStreamTab(
             key: ValueKey(_readFilter),
             filter: _readFilter,
+            topInset: topInset,
           ),
-          _NotificationTab.reactions => const _ReceivedReactionsTab(),
-          _NotificationTab.boosts => const _ReceivedBoostsTab(),
-          _ => _ActionStreamTab(stream: tab.stream!),
+          _NotificationTab.reactions => _ReceivedReactionsTab(
+            topInset: topInset,
+          ),
+          _NotificationTab.boosts => _ReceivedBoostsTab(topInset: topInset),
+          _ => _ActionStreamTab(stream: tab.stream!, topInset: topInset),
         };
         final current = _NotificationTab.values[_tabController.index];
-        // 侧栏是并列切换，没有前后方向，直接切换而不横向滑动
-        final Widget content = wide
-            ? IndexedStack(
-                index: current.index,
-                sizing: StackFit.expand,
-                children: [
-                  for (final tab in _NotificationTab.values)
-                    tab == current || _visited.contains(tab)
-                        ? view(tab)
-                        : const SizedBox.shrink(),
-                ],
-              )
-            : DirectionalTabBarView(
-                controller: _tabController,
-                children: [
-                  for (final tab in _NotificationTab.values) view(tab),
-                ],
-              );
-        return Scaffold(
-          appBar: AppBar(
+        return FluxScaffold(
+          appBar: FluxPageBar(
             title: Text(context.l10n.common_notification),
-            centerTitle: true,
             actions: [
-              IconButton(
-                icon: const Icon(Symbols.done_all_rounded),
-                onPressed: canMarkRead
-                    ? () async {
-                        await ref
-                            .read(notificationCountStateProvider.notifier)
-                            .markAllNotificationsRead();
-                      }
-                    : null,
-                tooltip: context.l10n.notification_markAllRead,
+              NotificationReadButton(
+                tab: NotificationPanelTab.all,
+                enabled: canMarkRead,
               ),
             ],
             bottom: wide ? null : _buildTabBar(context),
@@ -201,43 +179,58 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
                           constraints: const BoxConstraints(
                             maxWidth: Breakpoints.maxContentWidth,
                           ),
-                          child: content,
+                          // 侧栏直接切换栏目，列表从固定顶栏下方开始。
+                          child: IndexedStack(
+                            index: current.index,
+                            sizing: StackFit.expand,
+                            children: [
+                              for (final tab in _NotificationTab.values)
+                                tab == current || _visited.contains(tab)
+                                    ? view(tab, 0)
+                                    : const SizedBox.shrink(),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ],
                 )
-              : content,
+              : null,
+          scrollBody: wide
+              ? null
+              : (topInset) => DirectionalTabBarView(
+                  controller: _tabController,
+                  children: [
+                    for (final tab in _NotificationTab.values)
+                      view(tab, topInset),
+                  ],
+                ),
         );
       },
     );
   }
 
-  MenuTabBar<NotificationReadFilter> _buildTabBar(BuildContext context) =>
-      MenuTabBar<NotificationReadFilter>(
+  FluxMenuTabBar<NotificationReadFilter> _buildTabBar(BuildContext context) =>
+      FluxMenuTabBar<NotificationReadFilter>(
         controller: _tabController,
-        // 分类筛选需要一眼读懂：常驻文字，选中项显现图标，与通知面板一致
-        mode: MenuTabMode.label,
         items: [
           for (final tab in _NotificationTab.values)
             tab == _NotificationTab.all
-                ? MenuTabItem(
+                ? FluxMenuTabItem(
                     label: _readFilter == NotificationReadFilter.all
                         ? tab.label(context)
                         : _readFilter.label(context),
-                    icon: tab.icon,
                     selectedValue: _readFilter,
                     onSelected: (filter) => _select(tab, filter: filter),
-                    menuBuilder: (_) => [
+                    options: [
                       for (final filter in NotificationReadFilter.values)
-                        CheckedPopupMenuItem(
+                        FluxDropdownItem(
                           value: filter,
-                          checked: filter == _readFilter,
-                          child: Text(filter.label(context)),
+                          label: filter.label(context),
                         ),
                     ],
                   )
-                : MenuTabItem(label: tab.label(context), icon: tab.icon),
+                : FluxMenuTabItem(label: tab.label(context)),
         ],
       );
 }
@@ -258,14 +251,15 @@ class _SideNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget item({
-      required IconData icon,
+      required AppIconSpec icon,
       required String label,
       required bool selected,
       required VoidCallback onTap,
-    }) => ListTile(
+    }) => FluxListRow(
       key: ValueKey(label),
-      leading: Icon(
+      leading: AppIcon(
         icon,
+        fill: selected ? 1 : 0,
         color: selected ? context.emphasis.selected : context.emphasis.accent,
       ),
       title: Text(
@@ -274,13 +268,13 @@ class _SideNav extends StatelessWidget {
       ),
       selected: selected,
       selectedColor: context.emphasis.selected,
-      selectedTileColor: context.emphasis.selected.withValues(alpha: 0.1),
+      selectedFill: context.emphasis.selected.withValues(alpha: 0.1),
       onTap: onTap,
     );
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 0, 12),
       children: [
-        SegmentedCardGroup(
+        FluxListGroup(
           children: [
             for (final filter in NotificationReadFilter.values)
               item(
@@ -292,7 +286,7 @@ class _SideNav extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        SegmentedCardGroup(
+        FluxListGroup(
           children: [
             for (final other in _NotificationTab.values)
               if (other != _NotificationTab.all)
@@ -313,6 +307,7 @@ class _SideNav extends StatelessWidget {
 /// 切走后保留滚动位置和已加载数据。
 class _PagedTab<T> extends StatefulWidget {
   const _PagedTab({
+    required this.topInset,
     required this.value,
     required this.notifier,
     required this.onRefresh,
@@ -324,6 +319,7 @@ class _PagedTab<T> extends StatefulWidget {
     required this.list,
   });
 
+  final double topInset;
   final AsyncValue<List<T>> value;
   final PagedAsyncNotifierMixin<T> notifier;
   final Future<void> Function() onRefresh;
@@ -366,7 +362,13 @@ class _PagedTabState<T> extends State<_PagedTab<T>>
   Widget build(BuildContext context) {
     super.build(context);
     final notifier = widget.notifier;
+    final topInset = widget.topInset;
+    Widget belowBar(Widget child) => Padding(
+      padding: EdgeInsets.only(top: topInset),
+      child: child,
+    );
     return DesktopRefreshIndicator(
+      edgeOffset: topInset,
       onRefresh: _refresh,
       child: widget.value.when(
         data: (items) {
@@ -379,9 +381,11 @@ class _PagedTabState<T> extends State<_PagedTab<T>>
             });
           }
           if (visible.isEmpty && (items.isEmpty || !notifier.hasMore)) {
-            return AppEmptyState(
-              icon: const Icon(Symbols.notifications_rounded),
-              title: widget.emptyTitle,
+            return belowBar(
+              FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.notification),
+                title: widget.emptyTitle,
+              ),
             );
           }
           final list = widget.list(visible);
@@ -398,7 +402,7 @@ class _PagedTabState<T> extends State<_PagedTab<T>>
             },
             child: ActivityCardList(
               builder: (context, padding) => ListView.builder(
-                padding: padding,
+                padding: padding.copyWith(top: padding.top + topInset),
                 itemCount: list.count + 1,
                 itemBuilder: (context, index) {
                   if (index == list.count) {
@@ -415,9 +419,10 @@ class _PagedTabState<T> extends State<_PagedTab<T>>
             ),
           );
         },
-        loading: () => widget.skeleton,
-        error: (error, stack) =>
-            ErrorView(error: error, stackTrace: stack, onRetry: _refresh),
+        loading: () => belowBar(widget.skeleton),
+        error: (error, stack) => belowBar(
+          ErrorView(error: error, stackTrace: stack, onRetry: _refresh),
+        ),
       ),
     );
   }
@@ -425,9 +430,14 @@ class _PagedTabState<T> extends State<_PagedTab<T>>
 
 /// 「全部」栏目：按日期分组的通知卡
 class _NotificationStreamTab extends ConsumerWidget {
-  const _NotificationStreamTab({super.key, required this.filter});
+  const _NotificationStreamTab({
+    super.key,
+    required this.filter,
+    required this.topInset,
+  });
 
   final NotificationReadFilter filter;
+  final double topInset;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -440,6 +450,7 @@ class _NotificationStreamTab extends ConsumerWidget {
       preferencesProvider.select((p) => p.normalizedBlockedUsernames),
     );
     return _PagedTab<DiscourseNotification>(
+      topInset: topInset,
       value: ref.watch(provider),
       notifier: notifier,
       onRefresh: notifier.refresh,
@@ -485,9 +496,10 @@ class _NotificationStreamTab extends ConsumerWidget {
 
 /// 活动流栏目：被回复、被提及、获赞、被编辑、被链接
 class _ActionStreamTab extends ConsumerWidget {
-  const _ActionStreamTab({required this.stream});
+  const _ActionStreamTab({required this.stream, required this.topInset});
 
   final NotificationActionStream stream;
+  final double topInset;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -501,6 +513,7 @@ class _ActionStreamTab extends ConsumerWidget {
       preferencesProvider.select((p) => p.normalizedBlockedUsernames),
     );
     return _PagedTab<UserAction>(
+      topInset: topInset,
       value: ref.watch(provider),
       notifier: notifier,
       onRefresh: notifier.refresh,
@@ -559,7 +572,9 @@ class _ActionStreamTab extends ConsumerWidget {
 
 /// 「回应」栏目：收到的回应（discourse-reactions 插件）
 class _ReceivedReactionsTab extends ConsumerWidget {
-  const _ReceivedReactionsTab();
+  const _ReceivedReactionsTab({required this.topInset});
+
+  final double topInset;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -569,6 +584,7 @@ class _ReceivedReactionsTab extends ConsumerWidget {
       preferencesProvider.select((p) => p.normalizedBlockedUsernames),
     );
     return _PagedTab<UserReaction>(
+      topInset: topInset,
       value: ref.watch(receivedReactionsProvider),
       notifier: notifier,
       onRefresh: notifier.refresh,
@@ -615,7 +631,9 @@ class _ReceivedReactionsTab extends ConsumerWidget {
 
 /// 「Boost」栏目：收到的 Boost（discourse-boosts 插件）
 class _ReceivedBoostsTab extends ConsumerWidget {
-  const _ReceivedBoostsTab();
+  const _ReceivedBoostsTab({required this.topInset});
+
+  final double topInset;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -625,6 +643,7 @@ class _ReceivedBoostsTab extends ConsumerWidget {
       preferencesProvider.select((p) => p.normalizedBlockedUsernames),
     );
     return _PagedTab<UserBoost>(
+      topInset: topInset,
       value: ref.watch(receivedBoostsProvider),
       notifier: notifier,
       onRefresh: notifier.refresh,
@@ -653,7 +672,7 @@ class _ReceivedBoostsTab extends ConsumerWidget {
             actionActor: boost.booster,
             actorVerb: context.l10n.notification_verbBoosted,
             actionLabel: context.l10n.notification_verbBoosted,
-            actionIcon: Symbols.rocket_launch_rounded,
+            actionIcon: AppIcons.boost,
             title: boost.topicTitle ?? '',
             occurredAt: boost.createdAt,
             postNumber: boost.postNumber,
@@ -705,7 +724,7 @@ List<_SectionEntry> _sectionEntries(
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   // DateTime.weekday 周一为 1、周日为 7；firstDayOfWeekIndex 周日为 0
-  final firstDay = MaterialLocalizations.of(context).firstDayOfWeekIndex;
+  final firstDay = ControlLocalizations.of(context).firstDayOfWeekIndex;
   final weekStart = today.subtract(
     Duration(days: (today.weekday % 7 - firstDay + 7) % 7),
   );
@@ -748,7 +767,7 @@ class _DateHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(16, first ? 4 : 20, 16, 8),
       child: Semantics(

@@ -1,6 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,8 +33,8 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
-            home: Scaffold(
+          child: AppWindow(
+            home: FluxScaffold(
               body: BrowserEntryScope.topic(
                 child: const FluxdoRender(
                   cookedHtml: '<p><a href="https://linux.do/about">浏览资料</a></p>',
@@ -256,14 +258,12 @@ Future<(SharedPreferences, TestUrlLauncher)> _setUpBrowser({
   final prefs = await SharedPreferences.getInstance();
   final previous = UrlLauncherPlatform.instance;
   final launcher = TestUrlLauncher();
-  final previousWebView = InAppWebViewPlatform.instance;
-  InAppWebViewPlatform.instance = BrowserTestPlatform();
+  final previousWebView = WebViewPlatform.instance;
+  WebViewPlatform.instance = BrowserTestPlatform();
   UrlLauncherPlatform.instance = launcher;
   addTearDown(() {
     UrlLauncherPlatform.instance = previous;
-    if (previousWebView != null) {
-      InAppWebViewPlatform.instance = previousWebView;
-    }
+    WebViewPlatform.instance = previousWebView;
   });
   return (prefs, launcher);
 }
@@ -276,12 +276,12 @@ Future<void> _pumpLauncher(
   ProviderScope(
     overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
     child: TranslationProvider(
-      child: MaterialApp(
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      child: AppWindow(
         supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
         home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
+          builder: (context) => FluxScaffold(
+            body: FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => open(context),
               child: const Text('打开'),
             ),

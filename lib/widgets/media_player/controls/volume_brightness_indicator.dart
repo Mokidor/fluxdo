@@ -1,5 +1,7 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'media_overlay_style.dart';
 
@@ -20,11 +22,11 @@ class VolumeBrightnessIndicator extends StatelessWidget {
   /// 0-1。
   final double value;
 
-  IconData get _icon {
-    if (!isVolume) return Icons.brightness_6_rounded;
-    if (value <= 0.005) return Icons.volume_off_rounded;
-    if (value < 0.5) return Icons.volume_down_rounded;
-    return Icons.volume_up_rounded;
+  AppIconSpec get _icon {
+    if (!isVolume) return AppIcons.lightMode;
+    if (value <= 0.005) return AppIcons.volumeOff;
+    if (value < 0.5) return AppIcons.volumeLow;
+    return AppIcons.volumeHigh;
   }
 
   @override
@@ -45,7 +47,7 @@ class VolumeBrightnessIndicator extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(_icon, color: MediaOverlayStyle.foreground, size: 22),
+                  AppIcon(_icon, color: MediaOverlayStyle.foreground, size: 22),
                   const SizedBox(width: 10),
                   SizedBox(
                     width: 110,
@@ -59,7 +61,7 @@ class VolumeBrightnessIndicator extends StatelessWidget {
                           // 无 Material 内建动画插值,跟手零滞后
                           FractionallySizedBox(
                             widthFactor: clamped,
-                            child: const ColoredBox(color: Colors.white),
+                            child: const ColoredBox(color: FluxSwatches.white),
                           ),
                         ],
                       ),

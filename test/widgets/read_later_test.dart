@@ -1,9 +1,12 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/read_later_item.dart';
@@ -17,8 +20,8 @@ import 'package:fluxdo/widgets/read_later/read_later_bubble.dart';
 import 'package:fluxdo/widgets/read_later/read_later_feed_entry.dart';
 import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
 import 'package:fluxdo/widgets/topic/topic_preview_dialog.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../helpers/app_icon_finder.dart';
 
 void main() {
   late ProviderContainer container;
@@ -50,9 +53,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            theme: ThemeData.dark(),
+            theme: FluxThemeData.standard(brightness: Brightness.dark, ),
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(
                 textScaler: TextScaler.linear(scale),
@@ -60,7 +63,7 @@ void main() {
               ),
               child: Stack(children: [child!, const ReadLaterBubble()]),
             ),
-            home: Scaffold(body: body),
+            home: FluxScaffold(body: body),
           ),
         ),
       ),
@@ -172,7 +175,7 @@ void main() {
     );
     expect(tester.getCenter(arrow).dy, tester.getCenter(close).dy);
     expect(tester.getRect(arrow).right, lessThan(tester.getRect(close).left));
-    expect(find.byIcon(Symbols.swap_horiz_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.swap), findsOneWidget);
     final target = find.text('切换到首页内嵌', findRichText: true);
     expect(target, findsNothing);
     await tester.pump(const Duration(seconds: 4));
@@ -310,8 +313,11 @@ void main() {
     expect(tester.getCenter(save).dx, greaterThan(tester.getCenter(share).dx));
     expect(tester.getCenter(save).dy, tester.getCenter(share).dy);
     expect(tester.getSize(save), tester.getSize(share));
-    final icon = find.byIcon(Symbols.book_ribbon_rounded);
-    expect(tester.widget<Icon>(icon).fill, 0);
+    final icon = find.descendant(
+      of: find.byType(TopicPreviewDialog),
+      matching: findAppIcon(AppIcons.readLater),
+    );
+    expect(tester.widget<AppIcon>(icon).fill, 0);
     await tester.tap(save);
     await tester.pumpAndSettle();
     final item = container.read(readLaterProvider).single;
@@ -320,7 +326,7 @@ void main() {
     expect(find.byType(TopicPreviewDialog), findsNothing);
 
     await openPreview(tester);
-    expect(tester.widget<Icon>(icon).fill, 1);
+    expect(tester.widget<AppIcon>(icon).fill, 1);
     await tester.tap(find.byTooltip('移出稍后阅读'));
     await tester.pumpAndSettle();
     expect(store.contains(42), isFalse);
@@ -408,13 +414,10 @@ void main() {
     await pumpApp(tester);
     final closed = ReadLaterOverlay.show();
     await tester.pumpAndSettle();
-    final left = find.widgetWithIcon(IconButton, Symbols.chevron_left_rounded);
-    final right = find.widgetWithIcon(
-      IconButton,
-      Symbols.chevron_right_rounded,
-    );
+    final left = findAppIconButton(AppIcons.chevronLeft);
+    final right = findAppIconButton(AppIcons.chevronRight);
     bool enabled(Finder button) =>
-        tester.widget<IconButton>(button).onPressed != null;
+        tester.widget<FluxIconButton>(button).onPressed != null;
     final start = tester.getRect(card(5)).left;
     expect(enabled(left), isFalse);
     expect(enabled(right), isTrue);
@@ -514,9 +517,9 @@ void main() {
     final press = await tester.startGesture(origin);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 175));
-    final ring = find.byType(CircularProgressIndicator);
+    final ring = find.byType(FluxCircularProgress);
     expect(
-      tester.widget<CircularProgressIndicator>(ring).value,
+      tester.widget<FluxCircularProgress>(ring).value,
       closeTo(0.5, 0.01),
     );
     expect(quickCard(5), findsNothing);
@@ -713,7 +716,7 @@ void main() {
       expect(
         find.descendant(
           of: quickCard(id),
-          matching: find.byIcon(Symbols.check_rounded),
+          matching: findAppIcon(AppIcons.check),
         ),
         findsNothing,
       );
@@ -856,7 +859,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getCenter(bubble).dx, lessThan(48));
     expect(quickCard(1), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(FluxCircularProgress), findsNothing);
     expect(navigatorKey.currentState!.canPop(), isFalse);
   });
 
@@ -964,7 +967,7 @@ void main() {
     final origin = tester.getCenter(bubble);
     final press = await tester.startGesture(origin);
     await tester.pump(const Duration(milliseconds: 175));
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(FluxCircularProgress), findsNothing);
     await tester.pump(const Duration(milliseconds: 180));
     expect(cardOpacity(tester, 2), 1);
     expect(find.text('松手取消'), findsOneWidget);
@@ -989,7 +992,7 @@ void main() {
     }
     container.read(appReadyProvider.notifier).state = true;
     await pumpApp(tester);
-    final book = find.byIcon(Symbols.book_ribbon_rounded);
+    final book = findAppIcon(AppIcons.readLater);
     final count = find.text('$maxReadLaterItems');
     expect(tester.getRect(book).right, lessThanOrEqualTo(390));
     expect(tester.getCenter(count).dx, lessThan(tester.getCenter(book).dx));

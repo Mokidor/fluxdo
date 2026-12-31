@@ -3,8 +3,8 @@ import 'dart:math' as math;
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
@@ -22,11 +22,11 @@ Future<T?> showCaptchaSheet<T>({
   VoidCallback? onDisposed,
 }) {
   final compact = MediaQuery.sizeOf(context).width < Breakpoints.mobile;
-  Widget shell(BuildContext context) => AppSheetScaffold(
+  Widget shell(BuildContext context) => FluxSheetScaffold(
     titleWidget: Row(
       children: [
-        Icon(
-          Symbols.verified_user_rounded,
+        AppIcon(
+          AppIcons.verifiedUser,
           size: 22,
           color: context.emphasis.accent,
         ),
@@ -34,13 +34,13 @@ Future<T?> showCaptchaSheet<T>({
         Flexible(
           child: Text(
             title,
-            style: Theme.of(context).textTheme.titleMedium
+            style: FluxTheme.of(context).textTheme.titleMedium
                 ?.copyWith(fontWeight: FontWeight.w600),
           ),
         ),
       ],
     ),
-    style: AppSheetStyle.card,
+    style: FluxSheetVariant.card,
     showDragHandle: compact,
     borderRadius: compact ? null : context.shapes.borderRadius(24),
     maxHeightFactor: 0.95,
@@ -56,7 +56,7 @@ Future<T?> showCaptchaSheet<T>({
       isDismissible: barrierDismissible,
       enableDrag: false,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       onDisposed: onDisposed,
     );
   }
@@ -121,7 +121,7 @@ class CaptchaPanel extends StatelessWidget {
     final interactive =
         phase == CaptchaPanelPhase.checkbox ||
         phase == CaptchaPanelPhase.challenge;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return LayoutBuilder(
       builder: (context, bounds) {
         final gutter = bounds.maxWidth < normalCheckboxWidth
@@ -178,12 +178,12 @@ class CaptchaPanel extends StatelessWidget {
                       child: Row(
                         children: [
                           if (phase == CaptchaPanelPhase.failed)
-                            Icon(
-                              Symbols.error_outline_rounded,
+                            AppIcon(
+                              AppIcons.error,
                               color: theme.colorScheme.error,
                             )
                           else
-                            const LoadingSpinner(size: 22),
+                            const FluxSpinner(size: 22),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Semantics(
@@ -196,7 +196,8 @@ class CaptchaPanel extends StatelessWidget {
                           ),
                           if (phase == CaptchaPanelPhase.failed &&
                               onRetry != null)
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: onRetry,
                               child: Text(context.l10n.common_retry),
                             ),
@@ -237,7 +238,7 @@ class _CheckboxSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final tint = scheme.onSurfaceVariant.withValues(alpha: 0.15);
     final check = SkeletonBox(width: 27, height: 27, color: tint);
     final caption = Flexible(

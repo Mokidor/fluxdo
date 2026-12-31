@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -10,6 +11,7 @@ import 'package:fluxdo/modules/mini_apps/mini_app.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_engine.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_host_adapter.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_host_events.dart';
+import 'package:fluxdo/modules/mini_apps/mini_app_launch_report.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runtime_cache.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runner_page.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_tab_session.dart';
@@ -18,7 +20,6 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/cf_test_platform.dart';
@@ -48,10 +49,6 @@ class _Platform extends CfTestPlatform {
   late final _controller = _Controller(cookies);
   @override
   _Controller get controller => _controller;
-
-  @override
-  PlatformInAppWebViewController createPlatformInAppWebViewControllerStatic() =>
-      controller;
 }
 
 class _Controller extends CfTestController {
@@ -66,8 +63,8 @@ class _Controller extends CfTestController {
   Future<Object?> readRuntime() async => handlers[MiniAppRuntimeCache.handler]!(
     JavaScriptHandlerFunctionData(
       isMainFrame: true,
-      origin: WebUri('https://linux.do'),
-      requestUrl: WebUri(_entry.toString()),
+      origin: Uri.parse('https://linux.do'),
+      requestUrl: Uri.parse(_entry.toString()),
       args: [
         {'action': 'read', 'hash': 'a' * 64},
       ],
@@ -78,7 +75,6 @@ class _Controller extends CfTestController {
   Future<CallAsyncJavaScriptResult?> callAsyncJavaScript({
     required String functionBody,
     Map<String, dynamic> arguments = const {},
-    ContentWorld? contentWorld,
   }) async {
     soundProbes++;
     return CallAsyncJavaScriptResult(value: {'available': true, 'muted': true});
@@ -96,8 +92,8 @@ class _Controller extends CfTestController {
     return callback(
       JavaScriptHandlerFunctionData(
         isMainFrame: mainFrame,
-        origin: WebUri(origin),
-        requestUrl: WebUri(requestUrl ?? _entry.toString()),
+        origin: Uri.parse(origin),
+        requestUrl: Uri.parse(requestUrl ?? _entry.toString()),
         args: [
           {'token': token ?? eventToken, 'sequence': sequence, 'state': state},
         ],
@@ -106,19 +102,16 @@ class _Controller extends CfTestController {
   }
 
   @override
-  Future<WebUri?> getUrl() async => WebUri(_entry.toString());
+  Future<Uri?> getUrl() async => Uri.parse(_entry.toString());
 
   @override
   Future<void> injectCSSCode({required String source}) async {}
 
   @override
-  Future<void> disposeKeepAlive(InAppWebViewKeepAlive keepAlive) async {}
+  Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {}
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
     if (eventsEnabled && source.contains('const token = ')) {
       eventToken = RegExp('const token = "([^"]+)"')
           .firstMatch(source)!
@@ -129,7 +122,7 @@ class _Controller extends CfTestController {
       reads++;
       return pending == null ? _ready : pending!.future;
     }
-    return super.evaluateJavascript(source: source, contentWorld: contentWorld);
+    return super.evaluateJavascript(source: source);
   }
 }
 
@@ -140,9 +133,7 @@ class _RefreshPlatform extends _Platform {
   _RefreshController get controller => _current;
 
   @override
-  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
-    PlatformInAppWebViewWidgetCreationParams params,
-  ) {
+  TestView createView(WebViewConfig params) {
     _current = _RefreshController(cookies)..viewParams = params;
     final view = webView = CfTestWebView(params, _current.pointers.add);
     views.add(view);
@@ -154,40 +145,37 @@ class _RefreshController extends _Controller {
   _RefreshController(super.cookies) {
     eventsEnabled = true;
   }
-  late PlatformInAppWebViewWidgetCreationParams viewParams;
-  final released = <InAppWebViewKeepAlive>[];
+  late WebViewConfig viewParams;
+  final released = <WebViewKeepAlive>[];
   bool stopped = false;
-  WebUri? loadedUrl;
+  Uri? loadedUrl;
   String? html;
 
   @override
-  Future<void> disposeKeepAlive(InAppWebViewKeepAlive keepAlive) async {
+  Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {
     released.add(keepAlive);
   }
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
     if (source.startsWith('window.fluxdoMiniAppEvents?.dispose();')) {
       stopped = true;
       return null;
     }
-    return super.evaluateJavascript(source: source, contentWorld: contentWorld);
+    return super.evaluateJavascript(source: source);
   }
 
   @override
   Future<void> loadUrl({
     required URLRequest urlRequest,
-    WebUri? allowingReadAccessTo,
+    Uri? allowingReadAccessTo,
     Uri? iosAllowingReadAccessTo,
   }) async {
     loadedUrl = urlRequest.url;
-    viewParams.onLoadStart!(wrapped, loadedUrl);
-    if (viewParams.initialSettings?.useShouldInterceptRequest == true) {
+    viewParams.onLoadStart!(this, loadedUrl);
+    if (viewParams.initialSettings.useShouldInterceptRequest == true) {
       final response = await viewParams.shouldInterceptRequest!(
-        wrapped,
+        this,
         WebResourceRequest(
           url: loadedUrl!,
           method: 'GET',
@@ -204,20 +192,183 @@ class _RefreshController extends _Controller {
     required String data,
     String mimeType = 'text/html',
     String encoding = 'utf8',
-    WebUri? baseUrl,
-    WebUri? historyUrl,
-    WebUri? allowingReadAccessTo,
+    Uri? baseUrl,
+    Uri? historyUrl,
+    Uri? allowingReadAccessTo,
     Uri? androidHistoryUrl,
     Uri? iosAllowingReadAccessTo,
   }) async {
     html = data;
     loadedUrl = baseUrl;
-    viewParams.onLoadStart!(wrapped, loadedUrl);
+    viewParams.onLoadStart!(this, loadedUrl);
   }
+}
+
+Future<void> _pumpRunner(
+  WidgetTester tester,
+  SharedPreferences prefs,
+  MiniAppTabSession session, {
+  Uri? launchUri,
+  bool independentWindow = false,
+}) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        currentUserProvider.overrideWith(_Guest.new),
+      ],
+      child: TranslationProvider(
+        child: AppWindow(
+          builder: (_, child) => child!,
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          home: MiniAppRunnerPage(
+            details: session.details,
+            tabSession: session,
+            initialEngine: session.engine,
+            launchUri: launchUri,
+            independentWindow: independentWindow,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
 }
 
 void main() {
   setUp(prepareTestWebViewResources);
+
+  testWidgets('只将当前隔离宿主的 HTTP 错误关联到缺少标记的启动报告', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final previous = WebViewPlatform.instance;
+    final previousWindow = MiniAppWindowSession.current;
+    final platform = _Platform();
+    WebViewPlatform.instance = platform;
+    final reports = <Map<String, dynamic>>[];
+    MiniAppWindowSession.current = MiniAppWindowSession((method, args) async {
+      if (method == 'launchReport') {
+        reports.add(MiniAppLaunchReport.fromWindow(args, _id)!);
+      }
+      return null;
+    });
+    addTearDown(() {
+      MiniAppWindowSession.current = previousWindow;
+      WebViewPlatform.instance = previous;
+    });
+    const path = '/mini-app-api/frame-host';
+    final details = MiniAppDetails(
+      _details.app,
+      _entry.toString(),
+      configuration: const {'frameHostUrl': path},
+    );
+    final session =
+        MiniAppTabSession(
+            details: details,
+            entry: _entry,
+            engine: MiniAppEngine.lightweight,
+          )
+          ..initialLoadRequested = true
+          ..lightweightHtml = '<html></html>'
+          ..recorded = true;
+    await _pumpRunner(tester, prefs, session);
+    final controller = platform.controller..eventsEnabled = true;
+    final params = platform.webView!.params;
+    params.onWebViewCreated!(controller);
+    await tester.pump();
+    void httpError(
+      Uri uri,
+      int status, {
+      bool challenge = false,
+      bool main = false,
+      String method = 'GET',
+    }) {
+      params.onReceivedHttpError!(
+        controller,
+        WebResourceRequest(url: uri, isForMainFrame: main, method: method),
+        WebResourceResponse(
+          statusCode: status,
+          headers: {
+            if (challenge) 'CF-Mitigated': ' Challenge ',
+            'Set-Cookie': 'secret',
+          },
+        ),
+      );
+    }
+
+    Future<void> fail() async {
+      expect(
+        controller.sendState({
+          ..._ready,
+          'bootFailure': {
+            'appId': _id,
+            'phase': 'runtime',
+            'code': 'SANDBOX_UNAVAILABLE',
+            'frameHost': 'invalid_marker',
+            'runtime': 'not_started',
+            'httpStatus': 599,
+            'cfChallenge': true,
+          },
+        }),
+        isTrue,
+      );
+      await tester.pump();
+    }
+
+    httpError(_entry.resolve(path), 403, challenge: true);
+    httpError(_entry.resolve('/favicon.ico'), 404);
+    await fail();
+    expect(reports.single['httpStatus'], 403);
+    expect(reports.single['cfChallenge'], isTrue);
+    expect(jsonEncode(reports), isNot(contains('secret')));
+    params.onLoadStart!(controller, _entry);
+    await tester.pump();
+    httpError(Uri.https('example.org', path), 403, challenge: true);
+    httpError(_entry.resolve(path), 403, main: true);
+    httpError(_entry.resolve(path), 403, method: 'POST');
+    await fail();
+    expect(reports, hasLength(2));
+    expect(reports.last.containsKey('httpStatus'), isFalse);
+    expect(reports.last.containsKey('cfChallenge'), isFalse);
+    params.onLoadStart!(controller, _entry);
+    await tester.pump();
+    httpError(_entry.resolve(path), 403);
+    await fail();
+    expect(reports.last['cfChallenge'], isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('小程序创建回调到达前退出也释放原保活编号', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final previous = WebViewPlatform.instance;
+    final platform = _RefreshPlatform();
+    WebViewPlatform.instance = platform;
+    addTearDown(() {
+      WebViewPlatform.instance = previous;
+    });
+    final session = MiniAppTabSession(
+      details: _details,
+      entry: _entry,
+      engine: MiniAppEngine.web,
+    );
+    final token = session.keepAlive;
+    await _pumpRunner(tester, prefs, session);
+    final view = platform.views.single;
+    final controller = platform.controller;
+    expect(view.params.keepAlive, same(token));
+    expect(controller.released, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(session.isClosed, isTrue);
+    expect(controller.released, [token]);
+    view.params.onWebViewCreated!(controller);
+    await tester.pump();
+    expect(session.hasWebView, isFalse);
+    expect(controller.loadedUrl, isNull);
+    expect(controller.released, [token]);
+  });
 
   for (final engine in MiniAppEngine.values) {
     for (final desktop in [false, true]) {
@@ -229,10 +380,10 @@ void main() {
           'pref_mini_app_engine': MiniAppEngine.web.name,
         });
         final prefs = await SharedPreferences.getInstance();
-        final previousPlatform = InAppWebViewPlatform.instance;
+        final previousPlatform = WebViewPlatform.instance;
         final previousSession = MiniAppWindowSession.current;
         final platform = _RefreshPlatform();
-        InAppWebViewPlatform.instance = platform;
+        WebViewPlatform.instance = platform;
         PlatformUtils.debugDesktopOverride = desktop;
         var primes = 0;
         MiniAppWindowSession.current = MiniAppWindowSession((
@@ -245,9 +396,7 @@ void main() {
         addTearDown(() {
           PlatformUtils.debugDesktopOverride = null;
           MiniAppWindowSession.current = previousSession;
-          if (previousPlatform != null) {
-            InAppWebViewPlatform.instance = previousPlatform;
-          }
+          WebViewPlatform.instance = previousPlatform;
         });
         final entry = Uri.parse('$_entry&room=42');
         final details = MiniAppDetails(
@@ -270,32 +419,16 @@ void main() {
             MiniAppTabSession(details: details, entry: entry, engine: engine)
               ..initialLoadRequested = true
               ..recorded = true;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              sharedPreferencesProvider.overrideWithValue(prefs),
-              currentUserProvider.overrideWith(_Guest.new),
-            ],
-            child: TranslationProvider(
-              child: MaterialApp(
-                theme: ThemeData(extensions: const [M3eFlags()]),
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
-                supportedLocales: AppLocaleUtils.supportedLocales,
-                home: MiniAppRunnerPage(
-                  details: details,
-                  launchUri: entry,
-                  tabSession: session,
-                  initialEngine: engine,
-                  independentWindow: desktop,
-                ),
-              ),
-            ),
-          ),
+        await _pumpRunner(
+          tester,
+          prefs,
+          session,
+          launchUri: entry,
+          independentWindow: desktop,
         );
-        await tester.pump();
         final previous = platform.controller;
         final firstView = platform.views.single;
-        firstView.params.onWebViewCreated!(previous.wrapped);
+        firstView.params.onWebViewCreated!(previous);
         await tester.pumpAndSettle();
         expect(primes, 0);
         await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
@@ -311,14 +444,11 @@ void main() {
           _id,
         );
         for (final view in platform.views) {
-          final script = view.params.initialUserScripts!.singleWhere(
+          final script = view.params.initialUserScripts.singleWhere(
             (script) => script.source == compat,
           );
           expect(script.forMainFrameOnly, isFalse);
-          expect(
-            script.injectionTime,
-            UserScriptInjectionTime.AT_DOCUMENT_START,
-          );
+          expect(script.injectionTime, UserScriptInjectionTime.start);
         }
         expect(previous.stopped, true);
         expect(previous.released, [firstView.params.keepAlive]);
@@ -329,7 +459,7 @@ void main() {
           platform.views.last.params.keepAlive,
           isNot(firstView.params.keepAlive),
         );
-        platform.views.last.params.onWebViewCreated!(current.wrapped);
+        platform.views.last.params.onWebViewCreated!(current);
         await tester.pumpAndSettle();
         expect(primes, 1);
         expect(current.loadedUrl.toString(), entry.toString());
@@ -347,7 +477,7 @@ void main() {
     testWidgets('两套引擎共用状态事件，慢速兜底与旧文档隔离 (${engine.name})', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final previousPlatform = InAppWebViewPlatform.instance;
+      final previousPlatform = WebViewPlatform.instance;
       final platform = _Platform();
       platform.controller.eventsEnabled = true;
       platform.controller.installedState = {
@@ -356,41 +486,19 @@ void main() {
         'loading': true,
         'stage': '首屏绘制',
       };
-      InAppWebViewPlatform.instance = platform;
+      WebViewPlatform.instance = platform;
       PlatformUtils.debugDesktopOverride = false;
       addTearDown(() {
         PlatformUtils.debugDesktopOverride = null;
-        if (previousPlatform != null) {
-          InAppWebViewPlatform.instance = previousPlatform;
-        }
+        WebViewPlatform.instance = previousPlatform;
       });
       final session =
           MiniAppTabSession(details: _details, entry: _entry, engine: engine)
             ..initialLoadRequested = true
             ..recorded = true;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPreferencesProvider.overrideWithValue(prefs),
-            currentUserProvider.overrideWith(_Guest.new),
-          ],
-          child: TranslationProvider(
-            child: MaterialApp(
-              theme: ThemeData(extensions: const [M3eFlags()]),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              supportedLocales: AppLocaleUtils.supportedLocales,
-              home: MiniAppRunnerPage(
-                details: _details,
-                tabSession: session,
-                initialEngine: session.engine,
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
+      await _pumpRunner(tester, prefs, session);
       final controller = platform.controller;
-      platform.webView!.params.onWebViewCreated!(controller.wrapped);
+      platform.webView!.params.onWebViewCreated!(controller);
       await tester.pump();
       expect(controller.eventToken, isNotNull);
       expect(find.text('首屏绘制'), findsOneWidget, reason: '首次读取采用公共首屏等待状态');
@@ -449,8 +557,8 @@ void main() {
       expect(controller.sendState(_ready, sequence: 1), false);
       final oldToken = controller.eventToken;
       platform.webView!.params.onLoadStart!(
-        controller.wrapped,
-        WebUri(_entry.toString()),
+        controller,
+        Uri.parse(_entry.toString()),
       );
       await tester.pump();
       expect(controller.eventToken, isNot(oldToken));
@@ -472,9 +580,9 @@ void main() {
     ) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final previousPlatform = InAppWebViewPlatform.instance;
+      final previousPlatform = WebViewPlatform.instance;
       final platform = _Platform();
-      InAppWebViewPlatform.instance = platform;
+      WebViewPlatform.instance = platform;
       PlatformUtils.debugDesktopOverride = false;
       final messages = <String>[];
       final previousPrint = debugPrint;
@@ -485,9 +593,7 @@ void main() {
       addTearDown(() {
         debugPrint = previousPrint;
         PlatformUtils.debugDesktopOverride = null;
-        if (previousPlatform != null) {
-          InAppWebViewPlatform.instance = previousPlatform;
-        }
+        WebViewPlatform.instance = previousPlatform;
       });
       try {
         final session =
@@ -498,28 +604,8 @@ void main() {
               )
               ..initialLoadRequested = true
               ..recorded = true;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              sharedPreferencesProvider.overrideWithValue(prefs),
-              currentUserProvider.overrideWith(_Guest.new),
-            ],
-            child: TranslationProvider(
-              child: MaterialApp(
-                theme: ThemeData(extensions: const [M3eFlags()]),
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
-                supportedLocales: AppLocaleUtils.supportedLocales,
-                home: MiniAppRunnerPage(
-                  details: _details,
-                  tabSession: session,
-                  initialEngine: session.engine,
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.pump();
-        platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
+        await _pumpRunner(tester, prefs, session);
+        platform.webView!.params.onWebViewCreated!(platform.controller);
         await tester.pump();
         expect(platform.controller.reads, 1);
 

@@ -1,10 +1,12 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/pending_post.dart';
 import '../../../models/topic.dart';
+import '../../../services/composer_message_controller.dart';
 import '../../../services/toast_service.dart';
 import '../../../widgets/post/reply_sheet.dart';
 import '../controllers/topic_reply_session.dart';
@@ -32,6 +34,28 @@ class TopicDockedComposerController extends ChangeNotifier {
   bool _initialContentIsComplete = false;
   GlobalKey _editorKey = GlobalKey();
   double? _height;
+  ComposerMessageController? _message;
+
+  /// 插入引用会重建整个编辑器，但回复对象没变时不重复请求或重置提示。
+  ComposerMessageController _messageFor(int topicId) {
+    final current = _message;
+    if (current != null &&
+        current.topicId == topicId &&
+        current.postId == _target?.id) {
+      return current;
+    }
+    current?.dispose();
+    return _message = ComposerMessageController(
+      topicId: topicId,
+      postId: _target?.id,
+    );
+  }
+
+  @override
+  void dispose() {
+    _message?.dispose();
+    super.dispose();
+  }
 
   bool get isOpen => _open;
   bool get minimized => _minimized;
@@ -132,6 +156,8 @@ class TopicDockedComposerController extends ChangeNotifier {
 
   /// 编辑器自行关闭（关闭按钮 / 发送完成）
   void handleClosed() {
+    _message?.dispose();
+    _message = null;
     _open = false;
     _minimized = false;
     _target = null;
@@ -183,7 +209,7 @@ class TopicDockedComposer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxHeight =
@@ -207,10 +233,10 @@ class TopicDockedComposer extends StatelessWidget {
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
                 height: height,
-                child: Material(
+                child: FluxSurface(
                   color: theme.colorScheme.surface,
                   elevation: 8,
-                  shadowColor: Colors.black38,
+                  shadowColor: FluxSwatches.black38,
                   clipBehavior: Clip.antiAlias,
                   shape: RoundedSuperellipseBorder(
                     borderRadius: BorderRadius.vertical(
@@ -227,6 +253,7 @@ class TopicDockedComposer extends StatelessWidget {
                           child: ReplySheet(
                             key: controller.editorKey,
                             topicId: topicId,
+                            composerMessage: controller._messageFor(topicId),
                             categoryId: categoryId,
                             replyToPost: controller.target,
                             initialContent: controller.initialContent,
@@ -255,7 +282,7 @@ class TopicDockedComposer extends StatelessWidget {
   }
 
   /// 顶部手柄：拖动调整高度；最小化时显示回复对象，点击恢复
-  Widget _buildHandle(BuildContext context, ThemeData theme, double maxHeight) {
+  Widget _buildHandle(BuildContext context, FluxThemeData theme, double maxHeight) {
     final l10n = context.l10n;
     final target = controller.target;
     final minimized = controller.minimized;
@@ -290,8 +317,8 @@ class TopicDockedComposer extends StatelessWidget {
                         style: theme.textTheme.labelLarge,
                       ),
                     ),
-                    Icon(
-                      Symbols.keyboard_arrow_up_rounded,
+                    AppIcon(
+                      AppIcons.chevronUp,
                       size: 18,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -315,13 +342,13 @@ class TopicDockedComposer extends StatelessWidget {
                       right: 16,
                       top: 0,
                       bottom: 0,
-                      child: Tooltip(
+                      child: FluxTooltip(
                         message: l10n.topicDetail_quickReplyCollapse,
-                        child: InkResponse(
+                        child: FluxPressable(
+                          shape: FluxTheme.of(context).shapes.circle(),
                           onTap: controller.toggleMinimized,
-                          radius: 14,
-                          child: Icon(
-                            Symbols.keyboard_arrow_down_rounded,
+                          child: AppIcon(
+                            AppIcons.chevronDown,
                             size: 18,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),

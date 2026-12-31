@@ -1,7 +1,7 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'floating_widget_mixin.dart';
 
@@ -14,7 +14,7 @@ class DraggableFloatingPill extends StatefulWidget {
   final bool tapToExpand;
 
   /// 前导图标。
-  final IconData icon;
+  final AppIconSpec? icon;
 
   /// 自带颜色的标志（如品牌 logo），提供时取代 [icon]，不跟随内容色。
   final Widget? mark;
@@ -33,7 +33,7 @@ class DraggableFloatingPill extends StatefulWidget {
     this.initialTop = 100,
     this.initiallyExpanded = false,
     this.tapToExpand = true,
-    this.icon = Symbols.gpp_maybe_rounded,
+    this.icon,
     this.mark,
     this.busy = false,
     this.emphasized = false,
@@ -125,7 +125,7 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
   Widget build(BuildContext context) {
     final borderRadius = context.shapes.borderRadius(999);
     final pos = floatingPosition();
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final backgroundColor = widget.emphasized
         ? colorScheme.primary
         : colorScheme.inverseSurface;
@@ -167,7 +167,7 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                 decoration: ShapeDecoration(
                   shadows: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.2),
+                      color: FluxSwatches.black.withValues(alpha: 0.2),
                       blurRadius: 6,
                       spreadRadius: 1,
                       offset: const Offset(0, 2),
@@ -185,8 +185,8 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                 child: child,
               );
             },
-            child: Material(
-              color: Colors.transparent,
+            child: FluxSurface(
+              color: FluxSwatches.transparent,
               elevation: 0,
               shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
               child: AnimatedContainer(
@@ -207,21 +207,21 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (widget.busy)
-                      // 进度环包住标志；M3E 开关关闭时组件内部回退为经典转圈
+                      // 进度环包住标志
                       SizedBox.square(
                         dimension: _busyRingSize,
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
-                            M3eCircularProgress(
+                            FluxCircularProgress(
                               size: _busyRingSize,
                               strokeWidth: 1.5,
                               color: contentColor,
                               trackColor: contentColor.withValues(alpha: 0.2),
                             ),
                             widget.mark ??
-                                Icon(
-                                  widget.icon,
+                                AppIcon(
+                                  widget.icon ?? AppIcons.securityAlert,
                                   fill: 1,
                                   size: 12,
                                   color: contentColor,
@@ -231,8 +231,8 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                       )
                     else
                       widget.mark ??
-                          Icon(
-                            widget.icon,
+                          AppIcon(
+                            widget.icon ?? AppIcons.securityAlert,
                             fill: _isExpanded ? 1 : 0,
                             size: _iconSize,
                             color: contentColor,
@@ -246,7 +246,7 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                           child: SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: DefaultTextStyle(
-                              style: Theme.of(context).textTheme.labelLarge!
+                              style: FluxTheme.of(context).textTheme.labelLarge!
                                   .copyWith(
                                     color: contentColor,
                                     fontWeight: FontWeight.w600,
@@ -260,8 +260,8 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                     if (_isExpanded)
                       Padding(
                         padding: const EdgeInsets.only(left: 4),
-                        child: Icon(
-                          Symbols.chevron_right_rounded,
+                        child: AppIcon(
+                          AppIcons.chevronRight,
                           size: 16,
                           color: contentColor.withValues(alpha: 0.7),
                         ),

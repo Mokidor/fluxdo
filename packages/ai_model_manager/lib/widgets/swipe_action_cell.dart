@@ -1,12 +1,14 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import '../utils/dialog_utils.dart';
 
 /// 滑动操作按钮数据
 class SwipeAction {
-  final IconData icon;
+  final Object icon;
   final Color color;
   final String? label;
   final Color foregroundColor;
@@ -17,7 +19,7 @@ class SwipeAction {
     required this.color,
     required this.onPressed,
     this.label,
-    this.foregroundColor = Colors.white,
+    this.foregroundColor = FluxSwatches.white,
   });
 }
 
@@ -291,8 +293,8 @@ class _SwipeActionCellState extends State<SwipeActionCell>
     showAppBottomSheet<void>(
       context: context,
       builder: (ctx) {
-        final cs = Theme.of(ctx).colorScheme;
-        return AppSheetScaffold(
+        final cs = FluxTheme.of(ctx).colorScheme;
+        return FluxSheetScaffold(
           showCloseButton: false,
           contentPadding: EdgeInsets.zero,
           child: ListView(
@@ -300,8 +302,8 @@ class _SwipeActionCellState extends State<SwipeActionCell>
             padding: EdgeInsets.zero,
             children: [
               ...actions.map((action) {
-                return ListTile(
-                  leading: Icon(action.icon, color: action.color),
+                return FluxListRow(
+                  leading: AppIcon(action.icon, color: action.color),
                   title: Text(
                     action.label ?? '',
                     style: TextStyle(color: action.color),
@@ -312,10 +314,10 @@ class _SwipeActionCellState extends State<SwipeActionCell>
                   },
                 );
               }),
-              const Divider(height: 1, indent: 16, endIndent: 16),
-              ListTile(
+              const FluxDivider(height: 1, indent: 16, endIndent: 16),
+              FluxListRow(
                 title: Text(
-                  MaterialLocalizations.of(ctx).cancelButtonLabel,
+                  ControlLocalizations.of(ctx).cancelButtonLabel,
                   textAlign: TextAlign.center,
                   style: TextStyle(color: cs.onSurfaceVariant),
                 ),
@@ -330,7 +332,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final revealWidth = _dragExtent.abs();
     final hasReveal = revealWidth > 0.5;
 
@@ -384,7 +386,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
                 offset: Offset(_dragExtent, 0),
                 child: GestureDetector(
                   onTap: hasReveal ? _closeActions : null,
-                  child: Material(
+                  child: FluxSurface(
                     color: theme.cardTheme.color ??
                         theme.colorScheme.surfaceContainerLow,
                     elevation: theme.cardTheme.elevation ?? 1,
@@ -415,7 +417,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   /// 扩展模式下最后一个按钮的图标抖一下
   Widget _buildActionIcon(
       SwipeAction action, bool isLast, double expandProgress) {
-    final icon = Icon(action.icon, color: action.foregroundColor, size: 22);
+    final icon = AppIcon(action.icon, color: action.foregroundColor, size: 22);
     if (!isLast || expandProgress <= 0) return icon;
 
     return AnimatedBuilder(
@@ -472,9 +474,9 @@ class _SwipeActionCellState extends State<SwipeActionCell>
 
       return SizedBox(
         width: buttonWidth,
-        child: Material(
+        child: FluxSurface(
           color: action.color,
-          child: InkWell(
+          child: FluxPressable(
             onTap: () {
               _animateTo(0);
               action.onPressed();

@@ -3,12 +3,12 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import '../constants.dart';
 import '../providers/preferences_provider.dart';
 import '../services/account/account_manager_service.dart';
@@ -22,11 +22,11 @@ import '../services/network/cookie/csrf_token_service.dart';
 import '../services/network/cookie/webview_cookie_priming.dart';
 import '../services/toast_service.dart';
 import '../services/webview_settings.dart';
+import '../widgets/browser/app_webview.dart';
 import '../services/webview_session_cookie_refresh_service.dart';
 import '../services/windows_webview_environment_service.dart';
 import '../services/log/log_writer.dart';
 import '../services/login_ready_coordinator.dart';
-import 'package:common_ui/common_ui.dart';
 import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
 
@@ -193,7 +193,7 @@ const String readLoginPreloadedSnapshotScript = '''
 })()
 ''';
 
-/// WebView 登录页面（统一使用 flutter_inappwebview）
+/// WebView 登录页面
 class WebViewLoginPage extends ConsumerStatefulWidget {
   /// 初始加载的 URL，默认为登录页面
   /// 用于邮箱链接登录等场景，可传入 email-login URL
@@ -213,7 +213,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   final _credentialStore = CredentialStoreService();
   final int _flowGeneration = AuthSession().generation;
   final Uri _baseUri = Uri.parse(AppConstants.baseUrl);
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   bool _isLoading = true;
   bool _loginHandled = false;
   bool _loginInProgress = false;
@@ -285,28 +285,19 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final windowsWebViewEnvironment =
-        WindowsWebViewEnvironmentService.instance.environment;
-
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.webviewLogin_title),
         actions: [
-          IconButton(
-            icon: const Icon(Symbols.content_paste_rounded),
-            tooltip: context.l10n.webviewLogin_emailLoginPaste,
+          FluxIconButton(
+            icon: AppIcon(AppIcons.clipboard),
+            label: context.l10n.webviewLogin_emailLoginPaste,
             onPressed: _pasteEmailLoginLink,
           ),
           if (_savedUsername != null)
-            SwipeDismissiblePopupMenuButton<String>(
-              icon: const Icon(Symbols.key_rounded),
+            FluxMenuButton<String>(
+              icon: AppIcon(AppIcons.key),
               tooltip: context.l10n.webviewLogin_savedPassword,
               onSelected: (value) {
                 if (value == 'clear') {
@@ -314,18 +305,18 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                 }
               },
               itemBuilder: (context) => [
-                PopupMenuItem(
+                FluxMenuItem(
                   enabled: false,
                   child: Text(
                     context.l10n.webviewLogin_lastLogin(_savedUsername!),
                   ),
                 ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
+                const FluxMenuDivider(),
+                FluxMenuItem(
                   value: 'clear',
                   child: Row(
                     children: [
-                      const Icon(Symbols.delete_rounded, size: 20),
+                      AppIcon(AppIcons.trash, size: 20),
                       const SizedBox(width: 8),
                       Text(context.l10n.webviewLogin_clearSaved),
                     ],
@@ -333,26 +324,26 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                 ),
               ],
             ),
-          IconButton(
-            icon: const Icon(Symbols.refresh_rounded),
+          FluxIconButton(
+            icon: AppIcon(AppIcons.reload),
             onPressed: () => _controller?.reload(),
-            tooltip: context.l10n.common_refresh,
+            label: context.l10n.common_refresh,
           ),
         ],
       ),
       body: Column(
         children: [
           if (_isLoading || _isCompletingLogin)
-            M3eLinearProgress(
+            FluxLinearProgress(
               value: _isCompletingLogin ? null : _progress,
             ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            color: FluxTheme.of(context).colorScheme.surfaceContainerHighest,
             child: Row(
               children: [
-                Icon(
-                  Symbols.lock_rounded,
+                AppIcon(
+                  AppIcons.topicClosed,
                   size: 14,
                   color: context.emphasis.accent,
                 ),
@@ -360,7 +351,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                 Expanded(
                   child: Text(
                     _url,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: FluxTheme.of(context).textTheme.bodySmall,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -377,7 +368,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                       children: [
                         Text(context.l10n.common_loadFailed),
                         const SizedBox(height: 12),
-                        FilledButton(
+                        FluxButton(
                           onPressed: _retryWebViewInit,
                           child: Text(context.l10n.common_retry),
                         ),
@@ -385,27 +376,22 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                     ),
                   )
                 else if (!_webViewReady)
-                  const Center(child: CircularProgressIndicator())
+                  const Center(child: FluxCircularProgress(size: 36, ))
                 else
                   Offstage(
                     offstage: _webViewSnapshot != null,
                     child: WebViewSettings.wrapWithScrollFix(
-                      InAppWebView(
-                      webViewEnvironment: windowsWebViewEnvironment,
+                      buildAppWebView(
                       initialSettings: WebViewSettings.visible,
                       initialUserScripts: UnmodifiableListView([
                         ...WebViewSettings.initialScripts(discourse: true),
                         UserScript(
                           source: loginPreloadedSnapshotScript,
                           injectionTime:
-                              UserScriptInjectionTime.AT_DOCUMENT_START,
+                              UserScriptInjectionTime.start,
                           forMainFrameOnly: true,
                         ),
                       ]),
-                      onReceivedServerTrustAuthRequest: (_, challenge) =>
-                          WebViewSettings.handleServerTrustAuthRequest(
-                            challenge,
-                          ),
                       onWebViewCreated: (controller) async {
                         _controller = controller;
                         // 老 WKWebView 的 JS 运行时错误回传到 LogWriter，
@@ -448,7 +434,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                         await _awaitInitialCookieFlush();
                         await controller.loadUrl(
                           urlRequest: URLRequest(
-                            url: WebUri(
+                            url: Uri.parse(
                               widget.initialUrl ??
                                   '${AppConstants.baseUrl}/login',
                             ),
@@ -516,20 +502,20 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                 if (_isCompletingLogin)
                   Positioned.fill(
                     child: ColoredBox(
-                      color: Theme.of(
+                      color: FluxTheme.of(
                         context,
                       ).colorScheme.surface.withValues(alpha: 0.88),
                       child: Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const CircularProgressIndicator(),
+                            const FluxCircularProgress(size: 36, ),
                             const SizedBox(height: 16),
                             Text(context.l10n.webviewLogin_loginSuccess),
                             const SizedBox(height: 8),
                             Text(
                               '正在同步登录状态...',
-                              style: Theme.of(context).textTheme.bodySmall,
+                              style: FluxTheme.of(context).textTheme.bodySmall,
                             ),
                           ],
                         ),
@@ -554,15 +540,16 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     try {
       confirmed = await showAppDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => FluxAlertDialog(
           title: Text(context.l10n.webviewLogin_clearSavedTitle),
           content: Text(context.l10n.webviewLogin_clearSavedContent),
           actions: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(context).pop(false),
               child: Text(context.l10n.common_cancel),
             ),
-            FilledButton(
+            FluxButton(
               onPressed: () => Navigator.of(context).pop(true),
               child: Text(context.l10n.common_delete),
             ),
@@ -598,13 +585,13 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     }
 
     // 在 WebView 中加载该链接
-    _controller?.loadUrl(urlRequest: URLRequest(url: WebUri(text)));
+    _controller?.loadUrl(urlRequest: URLRequest(url: Uri.parse(text)));
   }
 
   /// 自动填充登录表单 + 注入凭证捕获脚本
   Future<void> _autoFillLoginForm(
-    InAppWebViewController controller,
-    WebUri? url,
+    WebViewController controller,
+    Uri? url,
   ) async {
     final autoFill = ref.read(preferencesProvider).autoFillLogin;
     if (!autoFill) return;
@@ -679,7 +666,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
 
   /// 检测登录状态，登录成功自动关闭
   Future<void> _checkLoginStatus(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     String? currentUrl,
   }) async {
     if (_loginHandled || _loginInProgress) return;
@@ -777,7 +764,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   Future<String> _finalizeLoginBeforeExit(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     required String username,
     required String? currentUrl,
     required String webViewToken,
@@ -829,7 +816,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   Future<void> _syncAuthCookiesFromWebView(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     required String? currentUrl,
     required int requestGeneration,
   }) async {
@@ -843,7 +830,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   Future<bool> _syncRuntimeCookiesBeforeLoginReady(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     required String? currentUrl,
     required int requestGeneration,
     required String token,
@@ -1122,7 +1109,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   Future<String?> _readCurrentUsername(
-    InAppWebViewController controller,
+    WebViewController controller,
   ) async {
     try {
       final result = await controller.evaluateJavascript(
@@ -1154,7 +1141,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     }
   }
 
-  Future<void> _syncCsrfFromPage(InAppWebViewController controller) async {
+  Future<void> _syncCsrfFromPage(WebViewController controller) async {
     try {
       final csrf = await controller.evaluateJavascript(
         source: '''
@@ -1172,7 +1159,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     } catch (_) {}
   }
 
-  void _injectFingerprintHook(InAppWebViewController controller) {
+  void _injectFingerprintHook(WebViewController controller) {
     controller.evaluateJavascript(
       source: '''
       (function() {
@@ -1222,7 +1209,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   Future<void> _handleLoadedResource(
-    InAppWebViewController controller,
+    WebViewController controller,
     LoadedResource resource,
   ) async {
     final resourceUrl = resource.url?.toString();
@@ -1248,7 +1235,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   Future<String?> _readTTokenFromWebView(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     String? currentUrl,
   }) async {
     final cookieManager =
@@ -1260,7 +1247,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     };
 
     for (final url in candidates) {
-      final cookies = await cookieManager.getCookies(url: WebUri(url));
+      final cookies = await cookieManager.getCookies(url: Uri.parse(url));
 
       for (final cookie in cookies) {
         if (cookie.name == '_t' && cookie.value.isNotEmpty) {
@@ -1280,7 +1267,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   static const _maxRechecks = 15;
   static const _recheckInterval = Duration(milliseconds: 500);
 
-  void _scheduleLoginRecheck(InAppWebViewController controller) {
+  void _scheduleLoginRecheck(WebViewController controller) {
     if (_recheckCount >= _maxRechecks) {
       debugPrint('[Login] 已达最大重试次数($_maxRechecks)，停止重试');
       return;

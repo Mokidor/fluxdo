@@ -4,9 +4,10 @@
 /// 对称算法输出 ENC1（默认）或 OpenSSL 兼容格式；编码/哈希/经典直接输出。
 library;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -32,7 +33,7 @@ Future<String?> showCryptoEncryptSheet({
 }) {
   return AppBottomSheet.show<String>(
     context: context,
-    style: AppSheetStyle.card,
+    style: FluxSheetVariant.card,
     title: context.l10n.crypto_encryptTitle,
     builder: (sheetContext) =>
         CryptoEncryptSheet(initialPlaintext: initialPlaintext),
@@ -158,7 +159,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final s = context.l10n;
     final algo = _algorithm;
 
@@ -168,7 +169,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextField(
+          FluxTextField(
             key: const ValueKey('crypto-encrypt-plaintext-input'),
             controller: _plaintextController,
             minLines: 3,
@@ -176,7 +177,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
             decoration: cryptoSheetInputDecoration(
               theme,
               labelText: s.crypto_plaintext,
-              prefixIcon: const Icon(Icons.edit_note_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.editNote, size: 20),
             ),
           ),
           const SizedBox(height: 12),
@@ -197,17 +198,17 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
           _buildRememberRow(theme, s, algo),
           const SizedBox(height: 12),
           Center(
-            child: FilledButton.icon(
+            child: FluxButton(
               key: const ValueKey('crypto-encrypt-action'),
               onPressed: _encrypt,
-              icon: const Icon(Icons.key_rounded, size: 18),
-              label: Text(s.crypto_encrypt),
-              style: FilledButton.styleFrom(
+              icon: AppIcon(AppIcons.key, size: 18),
+              style: FluxButtonStyle.fixed(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 28,
                   vertical: 12,
                 ),
               ),
+              child: Text(s.crypto_encrypt),
             ),
           ),
           if (_error != null) ...[
@@ -225,7 +226,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
   }
 
   Widget _buildKeyFields(
-    ThemeData theme,
+    FluxThemeData theme,
     AppLocalizations s,
     CryptoAlgorithm algo,
   ) {
@@ -241,7 +242,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
                   spacing: 8,
                   children: [
                     for (final pw in _rememberedPasswords.take(3))
-                      ActionChip(
+                      FluxActionChip(
                         key: ValueKey(
                           'crypto-enc-remembered-pw-${pw.hashCode}',
                         ),
@@ -256,7 +257,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
                   ],
                 ),
               ),
-            TextField(
+            FluxTextField(
               key: const ValueKey('crypto-encrypt-password-input'),
               controller: _passwordController,
               obscureText: _obscurePassword,
@@ -264,12 +265,12 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
               decoration: cryptoSheetInputDecoration(
                 theme,
                 labelText: s.crypto_password,
-                prefixIcon: const Icon(Icons.key_rounded, size: 18),
-                suffixIcon: IconButton(
-                  icon: Icon(
+                prefixIcon: AppIcon(AppIcons.key, size: 18),
+                suffixIcon: FluxIconButton(
+                  icon: AppIcon(
                     _obscurePassword
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
+                        ? AppIcons.preview
+                        : AppIcons.visibilityOff,
                   ),
                   onPressed: () =>
                       setState(() => _obscurePassword = !_obscurePassword),
@@ -282,7 +283,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
       case CryptoAlgorithmCategory.asymmetric:
         return Column(
           children: [
-            TextField(
+            FluxTextField(
               key: const ValueKey('crypto-encrypt-pem-input'),
               controller: _pemController,
               minLines: 3,
@@ -302,7 +303,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
         return Column(
           children: [
             if (algo.id == 'caesar')
-              TextField(
+              FluxTextField(
                 key: const ValueKey('crypto-encrypt-caesar-input'),
                 controller: _caesarController,
                 keyboardType: TextInputType.number,
@@ -312,7 +313,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
                 ),
               )
             else if (algo.id == 'vigenere')
-              TextField(
+              FluxTextField(
                 key: const ValueKey('crypto-encrypt-vigenere-input'),
                 controller: _vigenereController,
                 decoration: cryptoSheetInputDecoration(
@@ -321,7 +322,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
                 ),
               )
             else if (algo.id == 'railfence')
-              TextField(
+              FluxTextField(
                 key: const ValueKey('crypto-encrypt-rail-input'),
                 controller: _railCountController,
                 keyboardType: TextInputType.number,
@@ -341,11 +342,11 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
 
   /// 输出格式选择：与输入框同风格的填充卡片二选一
   /// （替代 SegmentedButton 的描边胶囊，与整体表单视觉统一）。
-  Widget _buildFormatSelector(ThemeData theme, AppLocalizations s) {
+  Widget _buildFormatSelector(FluxThemeData theme, AppLocalizations s) {
     Widget option(CryptoOutputFormat format, String label) {
       final selected = _outputFormat == format;
       return Expanded(
-        child: Material(
+        child: FluxSurface(
           key: ValueKey('crypto-format-${format.name}'),
           color: selected
               ? theme.colorScheme.primaryContainer.withValues(alpha: 0.6)
@@ -353,8 +354,8 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
           shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(12),
           ),
-          child: InkWell(
-            customBorder: RoundedSuperellipseBorder(
+          child: FluxPressable(
+            shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(12),
             ),
             onTap: () => setState(() {
@@ -367,9 +368,10 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   if (selected) ...[
-                    Icon(
-                      Icons.check_circle_rounded,
+                    AppIcon(
+                      AppIcons.checkCircle,
                       size: 16,
+                      fill: 1,
                       color: context.emphasis.selected,
                     ),
                     const SizedBox(width: 6),
@@ -422,7 +424,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
   }
 
   Widget _buildRememberRow(
-    ThemeData theme,
+    FluxThemeData theme,
     AppLocalizations s,
     CryptoAlgorithm? algo,
   ) {
@@ -432,7 +434,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
     }
     return Row(
       children: [
-        M3eSwitch(
+        FluxSwitch(
           value: _rememberPassword,
           onChanged: (v) => setState(() => _rememberPassword = v),
         ),
@@ -449,7 +451,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
     );
   }
 
-  Widget _buildResultCard(ThemeData theme, AppLocalizations s) {
+  Widget _buildResultCard(FluxThemeData theme, AppLocalizations s) {
     final result = _result ?? '';
     return CryptoSheetResultCard(
       key: const ValueKey('crypto-encrypt-result'),
@@ -458,28 +460,29 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
       monospace: true,
       maxContentHeight: 160,
       actions: [
-        FilledButton.tonalIcon(
+        FluxButton(
+          variant: FluxButtonVariant.tonal,
           key: const ValueKey('crypto-encrypt-copy'),
           onPressed: () {
             Clipboard.setData(ClipboardData(text: result));
             ToastService.showSuccess(s.common_copiedToClipboard);
           },
-          icon: const Icon(Icons.copy_rounded, size: 18),
-          label: Text(s.common_copy),
+          icon: AppIcon(AppIcons.copy, size: 18),
+          child: Text(s.common_copy),
         ),
-        FilledButton.icon(
+        FluxButton(
           key: const ValueKey('crypto-encrypt-use'),
           onPressed: () => Navigator.of(context).pop(result),
-          icon: const Icon(Icons.check_rounded, size: 18),
-          label: Text(s.crypto_insertToEditor),
+          icon: AppIcon(AppIcons.check, size: 18),
+          child: Text(s.crypto_insertToEditor),
         ),
       ],
     );
   }
 
-  Widget _buildErrorCard(ThemeData theme, String text) {
+  Widget _buildErrorCard(FluxThemeData theme, String text) {
     return CryptoSheetMessageCard(
-      icon: Icons.error_outline_rounded,
+      icon: AppIcons.error,
       color: theme.colorScheme.error,
       text: text,
     );

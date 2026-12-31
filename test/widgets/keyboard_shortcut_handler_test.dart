@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,10 +17,12 @@ class _ShortcutTextFieldHost extends ConsumerStatefulWidget {
   const _ShortcutTextFieldHost({
     required this.kind,
     required this.onClose,
+    this.body,
     this.onNext,
   });
 
   final _RegistrationKind kind;
+  final Widget? body;
   final VoidCallback onClose;
   final VoidCallback? onNext;
 
@@ -89,7 +93,9 @@ class _ShortcutTextFieldHostState
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: TextField(autofocus: true));
+    return FluxScaffold(
+      body: widget.body ?? const FluxTextField(autofocus: true),
+    );
   }
 }
 
@@ -97,6 +103,7 @@ Future<void> _pumpShortcutHost(
   WidgetTester tester, {
   required _RegistrationKind kind,
   required VoidCallback onClose,
+  Widget? body,
   VoidCallback? onNext,
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -108,11 +115,12 @@ Future<void> _pumpShortcutHost(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: KeyboardShortcutHandler(
         navigatorKey: navigatorKey,
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           home: _ShortcutTextFieldHost(
             kind: kind,
             onClose: onClose,
+            body: body,
             onNext: onNext,
           ),
         ),
@@ -125,6 +133,29 @@ Future<void> _pumpShortcutHost(
 void main() {
   setUp(() => PlatformUtils.debugDesktopOverride = true);
   tearDown(() => PlatformUtils.debugDesktopOverride = null);
+
+  testWidgets('原位编辑时 Esc 只退出编辑，不触发外层快捷键', (tester) async {
+    var pageCloses = 0;
+    var cancels = 0;
+    await _pumpShortcutHost(
+      tester,
+      kind: _RegistrationKind.detailScope,
+      onClose: () => pageCloses++,
+      body: FluxInlineTextEditor(
+        initialValue: '旧名称',
+        label: '名称',
+        saveLabel: '保存',
+        cancelLabel: '取消',
+        onSave: (_) async => true,
+        onClose: () => cancels++,
+      ),
+    );
+    await tester.enterText(find.byType(EditableText), '未保存');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(cancels, 1);
+    expect(pageCloses, 0);
+  });
 
   testWidgets('搜索页文本框聚焦时 Esc 仍关闭搜索页', (tester) async {
     var closeCalls = 0;
@@ -149,7 +180,7 @@ void main() {
     );
 
     // 模拟不合规输入法:组字中（composing 区间有效）Esc 被原样放行到框架
-    await tester.showKeyboard(find.byType(TextField));
+    await tester.showKeyboard(find.byType(FluxTextField));
     tester.testTextInput.updateEditingValue(
       const TextEditingValue(
         text: 'nihao',
@@ -207,7 +238,7 @@ void main() {
 
     // 焦点/活跃面板切到左栏列表——master 侧没有注册 closeOverlay,
     // Esc 应回退命中 detail 的关闭回调(关掉右栏);导航动作不回退。
-    final element = tester.element(find.byType(TextField));
+    final element = tester.element(find.byType(FluxTextField));
     final container = ProviderScope.containerOf(element, listen: false);
     container.read(activePaneProvider.notifier).state = ActivePane.master;
 

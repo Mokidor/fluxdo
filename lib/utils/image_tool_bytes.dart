@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../services/avif_image_provider.dart';
-import '../services/svg_image_cache.dart';
+import '../services/prepared_svg.dart';
 import 'image_format.dart';
 import 'svg_utils.dart';
 
@@ -34,34 +34,41 @@ abstract final class ImageToolBytes {
     debugOnCodecCreated = null;
   }
 
-  static Future<Uint8List> png(Uint8List bytes) async {
+  /// 粘贴前实际解一帧，避免只有文件头的残缺数据进入确认框。
+  /// 位图保留原始字节和动画，SVG 按编辑工具的像素预算转换。
+  static Future<(Uint8List, String)> prepareInlineImage(
+    String src,
+    String ext,
+  ) async {
+    final bytes = await ImageDataUri.decode(src);
+    if (ext == 'svg') return (await png(bytes), 'png');
+    if (ext == 'avif') {
+      final frame = await AvifImageProvider.decodeFirstFrame(bytes, maxDim: 1);
+      frame.dispose();
+    } else {
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 1,
+        targetHeight: 1,
+      );
+      try {
+        final frame = await codec.getNextFrame();
+        frame.image.dispose();
+      } finally {
+        codec.dispose();
+      }
+    }
+    return (bytes, ext);
+  }
+
+  /// 解码一帧交给画布，使用方持有并释放图像，避免先压 PNG 再解码。
+  static Future<ui.Image> decodeFrame(Uint8List bytes) async {
     final ui.Image image;
     if (SvgUtils.isSvgBytes(bytes)) {
-      final svg = await SvgImageCache.load(
-        SvgUtils.sanitize(
-          SvgUtils.stripActiveContent(SvgUtils.decodeSvgBytes(bytes)),
-        ),
+      final svg = await PreparedSvg.fromBytes(bytes);
+      image = await svg.rasterize(
+        outputSize: (size) => size * _ratio(size.width, size.height),
       );
-      final size = svg.viewport.size;
-      if (size.isEmpty) throw const FormatException('图片尺寸为空');
-      final ratio = _ratio(size.width, size.height);
-      await svg.prepareImages();
-      try {
-        final recorder = ui.PictureRecorder();
-        final canvas = ui.Canvas(recorder)..scale(ratio);
-        svg.paint(canvas);
-        final picture = recorder.endRecording();
-        try {
-          image = await picture.toImage(
-            math.max(1, (size.width * ratio).round()),
-            math.max(1, (size.height * ratio).round()),
-          );
-        } finally {
-          picture.dispose();
-        }
-      } finally {
-        svg.unprepareImages();
-      }
     } else if (bytesLookLikeAvif(bytes)) {
       image = await AvifImageProvider.decodeFirstFrame(bytes, maxDim: 4096);
     } else {
@@ -96,6 +103,11 @@ abstract final class ImageToolBytes {
         buffer?.dispose();
       }
     }
+    return image;
+  }
+
+  static Future<Uint8List> png(Uint8List bytes) async {
+    final image = await decodeFrame(bytes);
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw const FormatException('无法转换图片');

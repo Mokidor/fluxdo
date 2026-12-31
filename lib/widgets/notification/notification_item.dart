@@ -1,5 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../models/notification.dart';
@@ -28,18 +28,18 @@ class NotificationItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final selectedAccent = context.emphasis.selected;
     final unread = !notification.read;
     final backgroundColor = selected
         ? selectedAccent.withValues(alpha: 0.12)
         : unread
         ? selectedAccent.withValues(alpha: 0.055)
-        : Colors.transparent;
+        : FluxSwatches.transparent;
 
-    return Ink(
+    return ColoredBox(
       color: backgroundColor,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -83,7 +83,7 @@ class NotificationContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final secondary = colorScheme.onSurfaceVariant;
     final metaStyle = theme.textTheme.bodySmall?.copyWith(
@@ -181,7 +181,7 @@ class _ActionLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cs = theme.colorScheme;
     final bodyMedium = theme.textTheme.bodyMedium;
     final fontSize = compact
@@ -238,75 +238,77 @@ class NotificationAvatar extends StatelessWidget {
     this.radius = 18,
   });
 
-  IconData _getNotificationIcon() {
+  AppIconSpec _getNotificationIcon() {
     switch (notification.notificationType) {
       case NotificationType.mentioned:
-        return Symbols.alternate_email_rounded;
+        return AppIcons.mention;
       case NotificationType.replied:
-        return Symbols.reply_rounded;
+        return AppIcons.reply;
       case NotificationType.quoted:
-        return Symbols.format_quote_rounded;
+        return AppIcons.quote;
       case NotificationType.liked:
       case NotificationType.likedConsolidated:
-        return Symbols.favorite_rounded;
+        return AppIcons.heart;
       case NotificationType.reaction:
-        return Symbols.add_reaction_rounded;
+        return AppIcons.react;
       case NotificationType.privateMessage:
       case NotificationType.invitedToPrivateMessage:
-        return Symbols.mail_rounded;
+        return AppIcons.mail;
       case NotificationType.posted:
-        return Symbols.post_add_rounded;
+        return AppIcons.newFile;
       case NotificationType.grantedBadge:
-        return Symbols.military_tech_rounded;
+        return AppIcons.medal;
       case NotificationType.linked:
-        return Symbols.link_rounded;
+        return AppIcons.link;
       case NotificationType.bookmarkReminder:
-        return Symbols.bookmark_rounded;
+        return AppIcons.bookmark;
       case NotificationType.groupMentioned:
-        return Symbols.group_rounded;
+        return AppIcons.people;
       case NotificationType.watchingFirstPost:
-        return Symbols.visibility_rounded;
+        return AppIcons.preview;
       case NotificationType.following:
+        return AppIcons.addUser;
       case NotificationType.followingCreatedTopic:
+        return AppIcons.followedUserTopic;
       case NotificationType.followingReplied:
-        return Symbols.person_add_rounded;
+        return AppIcons.followedUserReply;
       case NotificationType.watchingCategoryOrTag:
-        return Symbols.label_rounded;
+        return AppIcons.tag;
       case NotificationType.newFeatures:
-        return Symbols.new_releases_rounded;
+        return AppIcons.appBadge;
       case NotificationType.adminProblems:
-        return Symbols.warning_rounded;
+        return AppIcons.warning;
       case NotificationType.linkedConsolidated:
-        return Symbols.link_rounded;
+        return AppIcons.link;
       case NotificationType.chatWatchedThread:
-        return Symbols.chat_bubble_rounded;
+        return AppIcons.comment;
       case NotificationType.invitedToTopic:
-        return Symbols.mail_rounded;
+        return AppIcons.mail;
       case NotificationType.inviteeAccepted:
-        return Symbols.check_circle_rounded;
+        return AppIcons.checkCircle;
       case NotificationType.movedPost:
-        return Symbols.drive_file_move_rounded;
+        return AppIcons.moveFile;
       case NotificationType.topicReminder:
-        return Symbols.alarm_rounded;
+        return AppIcons.reminder;
       case NotificationType.eventReminder:
       case NotificationType.eventInvitation:
-        return Symbols.event_rounded;
+        return AppIcons.calendar;
       case NotificationType.chatMention:
       case NotificationType.chatMessage:
       case NotificationType.chatInvitation:
       case NotificationType.chatGroupMention:
       case NotificationType.chatQuotedPost:
-        return Symbols.chat_rounded;
+        return AppIcons.chat;
       case NotificationType.boost:
-        return Symbols.rocket_launch_rounded;
+        return AppIcons.boost;
       case NotificationType.assignedTopic:
-        return Symbols.assignment_rounded;
+        return AppIcons.clipboard;
       case NotificationType.questionAnswerUserCommented:
-        return Symbols.question_answer_rounded;
+        return AppIcons.chat;
       case NotificationType.circlesActivity:
-        return Symbols.groups_rounded;
+        return AppIcons.people;
       default:
-        return Symbols.notifications_rounded;
+        return AppIcons.notification;
     }
   }
 
@@ -320,27 +322,9 @@ class NotificationAvatar extends StatelessWidget {
     return null;
   }
 
-  /// 构建角标图标，follow 类型使用 SVG，其他使用 Material Icon
-  Widget _buildBadgeIcon(Color color) {
-    final asset = switch (notification.notificationType) {
-      NotificationType.following => 'assets/icons/follow_new_follower.svg',
-      NotificationType.followingCreatedTopic =>
-        'assets/icons/follow_new_topic.svg',
-      NotificationType.followingReplied => 'assets/icons/follow_new_reply.svg',
-      _ => null,
-    };
-    if (asset == null) {
-      return Icon(_getNotificationIcon(), size: _badgeIconSize, color: color);
-    }
-    return SizedBox.square(
-      dimension: _badgeIconSize,
-      child: AppSvgAsset(asset, tint: color),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final selected = context.emphasis.selected;
@@ -379,7 +363,11 @@ class NotificationAvatar extends StatelessWidget {
                 shape: BoxShape.circle,
                 border: Border.all(color: colorScheme.surface, width: 1.5),
               ),
-              child: _buildBadgeIcon(badgeForeground),
+              child: AppIcon(
+                _getNotificationIcon(),
+                size: _badgeIconSize,
+                color: badgeForeground,
+              ),
             ),
           ),
         ],

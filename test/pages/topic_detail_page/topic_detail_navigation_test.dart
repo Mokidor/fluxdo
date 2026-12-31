@@ -1,21 +1,31 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' show GestureSettings;
 
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+
+import '../../support/bar_blur.dart';
+import '../../support/flux_ui_finders.dart';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/nested_topic.dart';
 import 'package:fluxdo/models/read_later_item.dart';
+import 'package:fluxdo/models/search_result.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/pages/topic_detail_page/topic_detail_page.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_bar_gestures.dart';
+import 'package:fluxdo/pages/topic_detail_page/widgets/topic_detail_header.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_post_list.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/ai_chat_page.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/nested_post_list.dart';
@@ -34,9 +44,23 @@ import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/read_later_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/topic_detail_provider.dart';
+import 'package:fluxdo/providers/user_content_providers.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
+import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/festival_calendar.dart';
+import 'package:fluxdo/theme/scene/theme_scene.dart';
+import 'package:fluxdo/theme/theme_registry.dart';
+import 'package:fluxdo/theme/theme_resolver.dart';
+import 'package:fluxdo/theme/theme_spec.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/fullscreen_swipe_back.dart';
+import 'package:fluxdo/widgets/common/smart_avatar.dart';
+import 'package:fluxdo/widgets/common/theme_scene_background.dart';
+import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
+import 'package:fluxdo/widgets/share/share_image_preview.dart';
+import 'package:fluxdo/widgets/share/share_image_widget.dart';
+import 'package:fluxdo/widgets/share/share_post_selection.dart';
 import 'package:fluxdo/widgets/nested/nested_reading_scope.dart';
 import 'package:fluxdo/widgets/post/inline_posts_scope.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/embedded_posts.dart';
@@ -47,7 +71,6 @@ import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_item_builder.dart';
 import 'package:fluxdo/widgets/topic/topic_preview_dialog.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -75,6 +98,7 @@ TopicDetail _detail(int first, int last, {int total = 120}) =>
 class _DetailNotifier extends TopicDetailNotifier {
   _DetailNotifier(super.arg, this.initialDetail);
   final TopicDetail initialDetail;
+  Future<void>? waitForDetail;
   bool previousEnabled = false;
   bool nextEnabled = false;
   int get firstLoadedPost =>
@@ -88,6 +112,7 @@ class _DetailNotifier extends TopicDetailNotifier {
       loadPreviousFailedListenable.dispose();
       loadMoreFailedListenable.dispose();
     });
+    if (waitForDetail case final wait?) await wait;
     return initialDetail;
   }
 
@@ -100,6 +125,18 @@ class _DetailNotifier extends TopicDetailNotifier {
 }
 
 class _PagingService extends Fake implements DiscourseService {
+  @override
+  Future<SearchResult> search({
+    required String query,
+    int page = 1,
+    String? typeFilter,
+  }) async => SearchResult.fromJson({
+    'posts': [
+      for (var i = 1; i <= 20; i++)
+        {'id': i, 'username': 'author', 'blurb': '搜索结果 $i'},
+    ],
+  });
+
   late Completer<PostStream> previous;
   int previousCalls = 0;
   final nextPages = <Completer<PostStream>>[];
@@ -108,6 +145,14 @@ class _PagingService extends Fake implements DiscourseService {
   late Completer<NestedContextResponse> nestedContext;
   int detailCalls = 0;
   final firstPost = Completer<String?>();
+  final singlePosts = <({int topicId, int number, Completer<Post> result})>[];
+
+  @override
+  Future<Post> getPostByNumber(int topicId, int postNumber) {
+    final result = Completer<Post>();
+    singlePosts.add((topicId: topicId, number: postNumber, result: result));
+    return result.future;
+  }
 
   @override
   Future<String?> getTopicFirstPostCooked(int topicId) => firstPost.future;
@@ -170,6 +215,10 @@ class _PagingService extends Fake implements DiscourseService {
 class _CurrentUser extends CurrentUserNotifier {
   @override
   User? build() => null;
+
+  void signIn() {
+    state = AsyncValue.data(User(id: 1, username: 'alice', trustLevel: 2));
+  }
 }
 
 class _TopicChannel extends TopicChannelNotifier {
@@ -213,6 +262,7 @@ void main() {
   var enableNext = false;
   var failNestedContext = false;
   var hasAiModel = false;
+  Completer<void>? detailLoad;
   final pendingContexts = <int, Completer<void>>{};
 
   setUp(() async {
@@ -226,6 +276,7 @@ void main() {
     enableNext = false;
     failNestedContext = false;
     hasAiModel = false;
+    detailLoad = null;
     pendingContexts.clear();
     container = ProviderContainer(
       overrides: [
@@ -240,6 +291,7 @@ void main() {
         topicChannelProvider(42).overrideWith(() => _TopicChannel(42)),
         topicTrackingStateProvider.overrideWith(_Tracking.new),
         messageBusInitProvider.overrideWith(_MessageBusInit.new),
+        userStatusProvider.overrideWithBuild((_, _) => const {}),
         nestedTopicProvider.overrideWith2(
           (params) => _NestedNotifier(
             params,
@@ -265,12 +317,14 @@ void main() {
         topicDetailProvider(
           const TopicDetailParams(42, instanceId: 'navigation-test'),
         ).overrideWith(
-          () => notifier = _DetailNotifier(
-            const TopicDetailParams(42, instanceId: 'navigation-test'),
-            initialDetail,
-          )
-            ..previousEnabled = enablePrevious
-            ..nextEnabled = enableNext,
+          () => notifier =
+              _DetailNotifier(
+                  const TopicDetailParams(42, instanceId: 'navigation-test'),
+                  initialDetail,
+                )
+                ..waitForDetail = detailLoad?.future
+                ..previousEnabled = enablePrevious
+                ..nextEnabled = enableNext,
         ),
       ],
     );
@@ -285,6 +339,8 @@ void main() {
     bool parentActive = true,
     bool nestedNavigator = false,
     bool withBubble = false,
+    FluxThemeData? theme,
+    bool split = false,
   }) {
     final detail = TopicDetailPage(
       topicId: 42,
@@ -302,28 +358,37 @@ void main() {
     return UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          builder: withBubble
-              ? (_, child) => Stack(children: [child!, const ReadLaterBubble()])
-              : null,
+          builder: (_, child) => withBubble
+              ? Stack(children: [child!, const ReadLaterBubble()])
+              : child!,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           theme: withFullscreenBack
-              ? ThemeData(
+              ? FluxThemeData.standard(
                   platform: TargetPlatform.android,
-                  pageTransitionsTheme: const PageTransitionsTheme(
-                    builders: {
-                      TargetPlatform.android:
-                          FullscreenSwipeBackTransitionsBuilder(
-                            PredictiveBackCupertinoPageTransitionsBuilder(),
-                          ),
-                    },
-                  ),
+                  extensions: [
+                    const AppRouteTransitions(
+                      builders: {
+                        TargetPlatform.android:
+                            FullscreenSwipeBackTransitionsBuilder(
+                              PredictiveBackCupertinoPageTransitionsBuilder(),
+                            ),
+                      },
+                    ),
+                  ],
                 )
-              : null,
-          home: withFullscreenBack ? const SizedBox.shrink() : home,
+              : theme,
+          home: withFullscreenBack
+              ? const SizedBox.shrink()
+              : split
+              ? MasterDetailLayout(
+                  master: const SizedBox.expand(),
+                  detail: home,
+                  projectDetailWhenNarrow: true,
+                )
+              : home,
           initialRoute: withFullscreenBack ? '/topic' : null,
           routes: {if (withFullscreenBack) '/topic': (_) => detail},
         ),
@@ -349,6 +414,864 @@ void main() {
     // 详情页销毁后，内联帖子缓存还有 30 秒的保活期。
     await tester.pump(const Duration(seconds: 31));
   }
+
+  Future<void> startImageSelection(WidgetTester tester) async {
+    await tester.tap(
+      find.descendant(
+        of: find.byType(FluxPageBar),
+        matching: find.byTooltip(S.current.topicDetail_moreOptions),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final action = find.text(S.current.topicDetail_generateShareImage);
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openImageSelection(WidgetTester tester, {int floor = 60}) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app(initialFloor: floor, embedded: false));
+    await tester.pumpAndSettle();
+    await startImageSelection(tester);
+  }
+
+  List<Post> sharedPosts(WidgetTester tester) =>
+      tester.widget<ShareImageWidget>(find.byType(ShareImageWidget)).posts;
+
+  for (final (mode, available, swipe) in const [
+    ('无模型', false, false),
+    ('左滑 AI', true, true),
+    ('按钮 AI', true, false),
+  ]) {
+    testWidgets('详情顶栏在加载前后保持操作位置，$mode', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      addTearDown(() => disposePage(tester));
+      hasAiModel = available;
+      detailLoad = Completer<void>();
+      await prefs.setBool('ai_chat_guide_shown', true);
+      await container.read(preferencesProvider.notifier).setAiSwipeEntry(swipe);
+      await tester.pumpWidget(app(embedded: false));
+      final bar = find.byType(FluxPageBar);
+      final menu = find.descendant(
+        of: bar,
+        matching: find.byType(FluxMenuButton<String>),
+      );
+      final group = find.ancestor(
+        of: menu,
+        matching: find.byType(FluxBarActionGroup),
+      );
+      final buttons = find.descendant(
+        of: group,
+        matching: find.byType(FluxIconButton),
+      );
+      final labels = [
+        if (available && !swipe) S.current.topicDetail_aiAssistant,
+        S.current.topicDetail_searchTopic,
+        S.current.topicDetail_moreOptions,
+      ];
+      List<Rect> geometry({required bool ready}) {
+        final actions = tester.widgetList<FluxIconButton>(buttons);
+        expect(actions.map((button) => button.label), labels);
+        expect(
+          actions.map((button) => button.onPressed != null),
+          everyElement(ready),
+        );
+        return [
+          tester.getRect(group),
+          for (var i = 0; i < labels.length; ++i) tester.getRect(buttons.at(i)),
+        ];
+      }
+
+      final first = geometry(ready: false);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(geometry(ready: false), first);
+      detailLoad!.complete();
+      await tester.pumpAndSettle();
+      expect(geometry(ready: true), first);
+    });
+  }
+
+  testWidgets('手机阅读顶栏等待大标题末行离开再显示，搜索和展开均保留阅读位置', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.display.devicePixelRatio = 1;
+    tester.view.display.size = tester.view.physicalSize;
+    tester.view.viewPadding = const FakeViewPadding(top: 44);
+    tester.view.padding = tester.view.viewPadding;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.view.display.reset);
+    addTearDown(() => disposePage(tester));
+    const title =
+        'A long heading that should fit across several lines in a phone layout';
+    initialDetail = _detail(1, 28, total: 28).copyWith(title: title);
+    await tester.pumpWidget(
+      app(initialFloor: 1, embedded: false, withFullscreenBack: true),
+    );
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(FluxPageBar);
+    FluxPageBarMode mode() => tester.widget<FluxPageBar>(bar).mode;
+    final barTitle = find.descendant(
+      of: bar,
+      matching: find.text(title, findRichText: true),
+    );
+    final compact = barTitle.hitTestable();
+    final heading = find
+        .descendant(
+          of: find.byType(TopicDetailHeader),
+          matching: find.byType(FluxSelectableText),
+        )
+        .first;
+    final rect = tester.getRect(heading);
+    final edge = tester.getRect(bar).bottom;
+    final scroll = tester
+        .widget<TopicPostList>(find.byType(TopicPostList))
+        .scrollController;
+    final top = scroll.offset;
+    final search = find.byTooltip(S.current.topicDetail_searchTopic);
+    final searchRect = tester.getRect(search);
+    final filters = find.descendant(
+      of: bar,
+      matching: find.byType(BackdropFilter),
+    );
+    expect(mode(), FluxPageBarMode.floating);
+    expect(filters, findsNothing);
+    expect(compact, findsNothing);
+
+    scroll.jumpTo(top + rect.center.dy - edge);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(heading).bottom, greaterThan(edge));
+    expect(mode(), FluxPageBarMode.pinned);
+    expect(filters, findsOneWidget);
+    expect(tester.getRect(filters), tester.getRect(bar));
+    expect(compact, findsNothing);
+    expect(tester.getRect(search), searchRect);
+
+    scroll.jumpTo(top + rect.bottom - edge + 1);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final entering = tester.widget<BlurFadeTransition>(
+      find.ancestor(of: barTitle, matching: find.byType(BlurFadeTransition)),
+    );
+    expect(entering.animation.value, allOf(greaterThan(0), lessThan(1)));
+    final enteringY = tester.getCenter(barTitle).dy;
+    expect(tester.getRect(search), searchRect);
+    await tester.pumpAndSettle();
+    final offset = scroll.offset;
+    expect(compact, findsOneWidget);
+    expect(tester.getCenter(compact).dy, lessThan(enteringY));
+    final label = tester.widget<RichText>(
+      find.descendant(
+        of: bar,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is RichText && widget.text.toPlainText() == title,
+        ),
+      ),
+    );
+    expect(label.text.style?.fontSize, FluxBarTheme.titleSize);
+    expect(label.text.style?.fontWeight, FontWeight.w600);
+    expect(label.overflow, TextOverflow.ellipsis);
+    // 长标题应占满返回键与操作组之间的空间，避免在还有余宽时就省略。
+    final groups = find.descendant(
+      of: bar,
+      matching: find.byType(FluxBarActionGroup),
+    );
+    expect(groups, findsNWidgets(2));
+    final titleRect = tester.getRect(compact);
+    expect(
+      titleRect.left - tester.getRect(groups.first).right,
+      FluxSpacing.small,
+    );
+    expect(
+      tester.getRect(groups.last).left - titleRect.right,
+      FluxSpacing.small,
+    );
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(mode(), FluxPageBarMode.search);
+    expect(filters, findsNothing);
+    final input = find.byType(FluxSearchBar);
+    final field = tester.widget<FluxSearchBar>(input);
+    expect(field.focusNode!.hasFocus, isTrue);
+    await tester.enterText(input, 'Flux');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    final results = find.byType(ListView);
+    expect(tester.getRect(results).top, closeTo(0, .1));
+    expect(tester.getRect(find.text(S.current.search_resultCount(20, ''))).top,
+        greaterThanOrEqualTo(edge));
+    expect(filters, findsNothing);
+    tester.widget<ListView>(results).controller!.jumpTo(230);
+    await tester.pumpAndSettle();
+    expect(filters, findsOneWidget);
+    await tester.tap(find.byTooltip(S.current.common_clear));
+    await tester.pumpAndSettle();
+    expect(filters, findsNothing);
+    expect(field.controller!.text, isEmpty);
+    expect(field.focusNode!.hasFocus, isTrue);
+    await tester.tap(find.byTooltip(S.current.common_close));
+    await tester.pumpAndSettle();
+    expect(mode(), FluxPageBarMode.pinned);
+    expect(scroll.offset, closeTo(offset, .5));
+    final expanded = find.byWidgetPredicate(
+      (widget) => widget is TopicDetailHeader && widget.expanded,
+    );
+    final anchor = tester.getCenter(compact);
+    final barRect = tester.getRect(bar);
+    await tester.tap(compact);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(filters, findsNothing);
+    await tester.pumpAndSettle();
+    expect(expanded, findsOneWidget);
+    expect(tester.getRect(bar), barRect);
+    expect(tester.getRect(search), searchRect);
+    expect(tester.getTopLeft(expanded).dy, closeTo(barRect.bottom, .01));
+    expect(mode(), FluxPageBarMode.floating);
+    final surface = tester.widget<FluxBarSurface>(
+      find.descendant(of: bar, matching: find.byType(FluxBarSurface)),
+    );
+    expect(surface.mode, FluxBarBackground.solid);
+    expect(
+      surface.color,
+      FluxTheme.of(tester.element(expanded)).colorScheme.surface,
+    );
+    await tester.tapAt(anchor);
+    await tester.pumpAndSettle();
+    expect(expanded, findsNothing);
+    expect(filters, findsOneWidget);
+    expect(mode(), FluxPageBarMode.pinned);
+    await tester.tap(compact);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(expanded, findsNothing);
+    expect(compact, findsOneWidget);
+    await tester.tap(compact);
+    await tester.pumpAndSettle();
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(mode(), FluxPageBarMode.search);
+    await tester.tap(find.byTooltip(S.current.common_close));
+    await tester.pumpAndSettle();
+    expect(expanded, findsNothing);
+    expect(compact, findsOneWidget);
+    expect(filters, findsOneWidget);
+    expect(scroll.offset, closeTo(offset, .5));
+  });
+
+  for (final swipe in [false, true]) {
+    testWidgets('AI ${swipe ? '滑动' : '按钮'}入口下，吸顶后正文连续补画到状态栏上沿', (tester) async {
+      PlatformUtils.debugDesktopOverride = false;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 870);
+      tester.view.display.devicePixelRatio = 1;
+      tester.view.display.size = tester.view.physicalSize;
+      tester.view.viewPadding = const FakeViewPadding(top: 48, bottom: 24);
+      tester.view.padding = tester.view.viewPadding;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.view.display.reset);
+      addTearDown(() => disposePage(tester));
+      hasAiModel = true;
+      final title = swipe ? '短标题' : '题';
+      initialDetail = _detail(1, 28, total: 28).copyWith(title: title);
+      await prefs.setBool('ai_chat_guide_shown', true);
+      await container.read(preferencesProvider.notifier).setAiSwipeEntry(swipe);
+      await tester.pumpWidget(app(initialFloor: 1, embedded: false));
+      await tester.pumpAndSettle();
+
+      final list = find.byType(TopicPostList);
+      final scroll = tester.widget<TopicPostList>(list).scrollController;
+      scroll.jumpTo(scroll.position.minScrollExtent + 500);
+      await tester.pumpAndSettle();
+      final bar = find.byType(FluxPageBar);
+      expect(tester.widget<FluxPageBar>(bar).mode, FluxPageBarMode.pinned);
+      final heading = find.descendant(
+        of: bar,
+        matching: find.text(title, findRichText: true),
+      );
+      expect(
+        tester.getCenter(heading).dx,
+        closeTo(tester.getCenter(bar).dx, 1),
+      );
+      final target = find.ancestor(
+        of: heading,
+        matching: find.byType(FluxPressable),
+      );
+      expect(
+        tester.getSize(target).shortestSide,
+        greaterThanOrEqualTo(FluxSpacing.touchTarget),
+      );
+      expect(
+        find.byTooltip(S.current.topicDetail_aiAssistant),
+        swipe ? findsNothing : findsOneWidget,
+      );
+      final viewportTop = tester.getTopLeft(list).dy;
+      final extent = tester.widget<TopicPostList>(list).leadingPaintExtent;
+      expect(viewportTop, 48 + FluxPageBar.standardHeight);
+      expect(viewportTop, tester.getBottomLeft(bar).dy);
+      expect(viewportTop - extent, 0);
+      await expectScrollingBarBlur(tester);
+    });
+  }
+
+  late final themes = [
+    for (final file in Directory('assets/themes').listSync().whereType<File>())
+      if (file.path.endsWith('.json'))
+        ThemeSpec.fromJson(jsonDecode(file.readAsStringSync())),
+  ];
+  for (final brightness in Brightness.values) {
+    for (final (scene, split, target) in [
+      for (final scene in ThemeScene.values)
+        for (final split in [false, true]) (scene, split, 1),
+      (ThemeScene.winter, false, 60),
+      (ThemeScene.spring, true, 60),
+    ]) {
+      final layout = '${scene.name} ${split ? '分栏' : '单栏'}';
+      testWidgets('$layout 从首帧进入第 $target 楼，顶栏随阅读位置铺底且状态栏明暗稳定 $brightness', (
+        tester,
+      ) async {
+        const wide = Size(1144, 760);
+        const narrow = Size(390, 812);
+        PlatformUtils.debugDesktopOverride = false;
+        addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = split ? wide : narrow;
+        tester.view.display.devicePixelRatio = 1;
+        tester.view.display.size = tester.view.physicalSize;
+        addTearDown(tester.view.display.reset);
+        const padding = FakeViewPadding(top: 46, bottom: 19);
+        if (!split) {
+          tester.view.viewPadding = padding;
+          tester.view.padding = padding;
+        }
+        addTearDown(tester.view.reset);
+        ThemeRegistry.setFixed(themes);
+        FestivalCalendar.setAll(
+          FestivalCalendar.parse(
+            File(FestivalCalendar.assetPath).readAsStringSync(),
+          ),
+        );
+        addTearDown(() {
+          ThemeRegistry.setFixed(const []);
+          FestivalCalendar.setAll(const []);
+        });
+        addTearDown(() => disposePage(tester));
+        if (target == 1) initialDetail = _detail(1, 60);
+        final notifier = container.read(themeProvider.notifier);
+        if (scene.isFestival) {
+          notifier.setDebugFestival(scene.name);
+        } else {
+          await notifier.setFestivalEnabled(false);
+          final spec = themes.firstWhere((s) => s.style.texture.scene == scene);
+          await notifier.setThemeId(spec.id);
+        }
+        final state = container.read(themeProvider);
+        expect(state.pageScene, scene);
+        final colors = ThemeResolver.resolve(
+          spec: state.effectiveColorSpec,
+          mode: state.mode,
+          black: false,
+          seed: state.effectiveSeedColor,
+          variant: state.schemeVariant,
+        );
+        final dark = brightness == Brightness.dark;
+        final theme = buildAppTheme(
+          dark ? colors.dark : colors.light,
+          dark ? colors.darkColors : colors.lightColors,
+          state.effectiveShapes,
+          state,
+          fullscreenSwipeBack: false,
+          pageBackground: state.hasPageBackground,
+          style: state.effectiveStyle,
+        );
+        await tester.pumpWidget(
+          PageBackgroundScope(
+            transparentContent: state.transparentContent,
+            backgroundBuilder: (_) => Consumer(
+              builder: (context, ref, _) {
+                final active = ref.watch(themeProvider).pageScene;
+                return active == null
+                    ? ColoredBox(color: theme.colorScheme.surface)
+                    : ThemeSceneBackground(
+                        scene: active,
+                        scheme: theme.colorScheme,
+                      );
+              },
+            ),
+            child: app(
+              initialFloor: target,
+              embedded: split,
+              split: split,
+              theme: theme,
+            ),
+          ),
+        );
+        void checkBar({required bool transparent}) {
+          final bar = find.byType(FluxPageBar);
+          final reading = !split && tester.view.physicalSize == narrow;
+          expect(
+            tester.widget<FluxPageBar>(bar).mode,
+            !reading
+                ? FluxPageBarMode.standard
+                : transparent
+                ? FluxPageBarMode.floating
+                : FluxPageBarMode.pinned,
+          );
+          expect(
+            tester.widget<FluxPageBar>(bar).backgroundColor,
+            transparent
+                ? FluxSwatches.transparent
+                : theme.colorScheme.surfaceContainerLow,
+          );
+          if (transparent) {
+            final layer = find.descendant(
+              of: bar,
+              matching: find.byType(FluxBarSurface),
+            );
+            expect(
+              tester.widget<FluxBarSurface>(layer).mode,
+              FluxBarBackground.translucent,
+            );
+          }
+          final overlay = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+            find.descendant(
+              of: bar,
+              matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+            ),
+          );
+          expect(
+            overlay.value.statusBarIconBrightness,
+            brightness == Brightness.light ? Brightness.dark : Brightness.light,
+          );
+          expect(overlay.value.statusBarBrightness, brightness);
+        }
+
+        // 贴底回复栏也会用 PageBackdrop 画一份对齐的背景，只检查路由本身。
+        final backdrop = find.byElementPredicate((element) {
+          final widget = element.widget;
+          final painter = widget is CustomPaint ? widget.painter : null;
+          return painter is ThemeScenePainter &&
+              painter.view == ThemeSceneView.panorama &&
+              element.findAncestorWidgetOfExactType<PageBackdrop>() == null;
+        });
+        final showScene = target == 1;
+        checkBar(transparent: showScene);
+        await tester.pumpAndSettle();
+        if (target == 60) expectFloorAtTop(tester, 60);
+        checkBar(transparent: showScene);
+        expect(backdrop, split ? findsNothing : findsOneWidget);
+        if (!split && showScene) {
+          final painter = tester.widget<CustomPaint>(backdrop).painter;
+          expect((painter! as ThemeScenePainter).scene, scene);
+          final sky = Rect.fromLTWH(
+            0,
+            0,
+            narrow.width,
+            padding.top + ThemeScenePainter.height,
+          );
+          expect(tester.getRect(backdrop), sky);
+          final ai = find.byTooltip(S.current.topicDetail_aiAssistant);
+          expect(ai, findsNothing);
+          hasAiModel = true;
+          container.invalidate(hasAvailableAiModelProvider);
+          await tester.pumpAndSettle();
+          expect(ai, findsOneWidget);
+          expect(tester.getRect(backdrop), sky);
+          checkBar(transparent: true);
+        }
+        if (showScene) {
+          final scroll = tester
+              .widget<TopicPostList>(find.byType(TopicPostList))
+              .scrollController;
+          final top = scroll.position.minScrollExtent;
+          scroll.jumpTo(top + 160);
+          await tester.pumpAndSettle();
+          checkBar(transparent: false);
+          scroll.jumpTo(top);
+          await tester.pumpAndSettle();
+          checkBar(transparent: true);
+          tester.view.physicalSize = split ? narrow : wide;
+          await tester.pumpAndSettle();
+          checkBar(transparent: false);
+          expect(backdrop, split ? findsOneWidget : findsNothing);
+          tester.view.physicalSize = split ? wide : narrow;
+          await tester.pumpAndSettle();
+          checkBar(transparent: true);
+          expect(backdrop, split ? findsNothing : findsOneWidget);
+        }
+        if (!split && showScene) {
+          await notifier.setBackgroundImage('user-wallpaper.png');
+          await notifier.setTransparentEnabled(true);
+          await tester.pumpAndSettle();
+          expect(backdrop, findsNothing);
+          checkBar(transparent: true);
+        }
+      });
+    }
+  }
+
+  testWidgets('图片分享等菜单收回后切换工具行，退出时不闪回空选提示', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app(embedded: false));
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(FluxPageBar);
+    final original = tester.element(bar);
+    final before = tester.getRect(floor(60));
+    final more = find.descendant(
+      of: bar,
+      matching: find.byTooltip(S.current.topicDetail_moreOptions),
+    );
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    final action = find.text(S.current.topicDetail_generateShareImage);
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await tester.pump();
+    expect(find.byType(ShareSelectionBar), findsNothing);
+    for (
+      var i = 0;
+      i < 40 && find.byType(ShareSelectionBar).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.byType(ShareSelectionBar), findsOneWidget);
+    expect(more, findsOneWidget);
+    expect(more.hitTestable(), findsNothing);
+    expect(tester.element(bar), same(original));
+    expect(tester.getRect(floor(60)), before);
+
+    await tester.pumpAndSettle();
+    expect(more, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('share-post-60')));
+    await tester.pumpAndSettle();
+    final chip = find.widgetWithText(FluxInputChip, '#60');
+    final start = tester.getTopLeft(chip);
+    final second = find.byKey(const ValueKey('share-post-61'));
+    await tester.tap(second);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final moving = tester.getTopLeft(chip);
+    await tester.pumpAndSettle();
+    expect(moving.dx, greaterThan(start.dx));
+    expect(moving.dx, lessThan(tester.getTopLeft(chip).dx));
+    await tester.tap(second);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(chip), start);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(find.widgetWithText(FluxInputChip, '#60'), findsOneWidget);
+    expect(find.text(S.current.share_tapAvatar), findsNothing);
+    expect(find.text('生成图片 (1)').hitTestable(), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareSelectionBar), findsNothing);
+    expect(more, findsOneWidget);
+    expect(tester.getRect(floor(60)), before);
+  });
+
+  testWidgets('图片分享从第 60 楼只补取主帖，返回后原位加选回复', (tester) async {
+    await openImageSelection(tester);
+    final before = tester.getTopLeft(floor(60));
+    final shortcut = find.text('分享主帖');
+    final button = find.widgetWithText(FluxButton, '分享主帖');
+    final beforeLoading = tester.getRect(button);
+    await tester.tap(shortcut);
+    await tester.tap(shortcut);
+    await tester.pump();
+    expect(
+      tester.getRect(
+        find.ancestor(
+          of: find.descendant(
+            of: find.byType(ShareSelectionBar),
+            matching: find.byType(FluxSpinner),
+          ),
+          matching: find.byType(FluxButton),
+        ),
+      ),
+      beforeLoading,
+    );
+    final request = service.singlePosts.single;
+    expect((request.topicId, request.number), (42, 1));
+    expect(find.byType(ShareImagePreview), findsNothing);
+    final first = _detail(1, 1).postStream.posts.single.copyWith(id: 1234);
+    request.result.complete(first);
+    await tester.pumpAndSettle();
+    expect(sharedPosts(tester), [first]);
+    expect(find.text('https://linux.do/t/42/1'), findsOneWidget);
+    await tester.tap(find.text('已选 1 层'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(floor(60)), before);
+    expect(find.widgetWithText(FluxInputChip, '#1'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('share-post-60')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('生成图片 (2)'));
+    await tester.pumpAndSettle();
+    expect(sharedPosts(tester).map((p) => p.postNumber), [1, 60]);
+    expect(service.singlePosts, hasLength(1));
+    expect(service.previousCalls, 0);
+    expect(service.windows, isEmpty);
+    expect(service.detailCalls, 0);
+    expect(notifier.firstLoadedPost, 40);
+  });
+
+  testWidgets('图片分享已加载主帖时直接预览，关闭后保留当前楼层', (tester) async {
+    initialDetail = _detail(1, 99);
+    await openImageSelection(tester);
+    await tester.tap(find.text('分享主帖'));
+    await tester.pumpAndSettle();
+    expect(
+      sharedPosts(tester).single,
+      same(initialDetail.postStream.posts.first),
+    );
+    expect(service.singlePosts, isEmpty);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ShareImagePreview),
+        matching: find.byTooltip(S.current.common_close),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareSelectionBar), findsNothing);
+    expectFloorAtTop(tester, 60);
+  });
+
+  testWidgets('图片分享树形阅读优先用树中更新的主帖', (tester) async {
+    initialDetail = _detail(1, 25, total: 25);
+    final first = initialDetail.postStream.posts.first.copyWith(
+      version: 2,
+      cooked: '<p>新正文</p>',
+    );
+    nestedState = NestedTopicState(
+      opPost: first,
+      roots: [NestedNode(post: initialDetail.postStream.posts[1])],
+    );
+    await container
+        .read(preferencesProvider.notifier)
+        .setDefaultNestedView(true);
+    await openImageSelection(tester, floor: 1);
+    await tester.tap(find.text('分享主帖'));
+    await tester.pumpAndSettle();
+    expect(sharedPosts(tester).single, same(first));
+    expect(service.singlePosts, isEmpty);
+  });
+
+  testWidgets('图片分享补取主帖时改选或退出，迟到的请求不会打开预览', (tester) async {
+    await openImageSelection(tester);
+    final first = _detail(1, 1).postStream.posts.single;
+    await tester.tap(find.text('分享主帖'));
+    await tester.pump();
+    final avatar = find.byKey(const ValueKey('share-post-60'));
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    service.singlePosts.single.result.complete(first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareImagePreview), findsNothing);
+    expect(find.widgetWithText(FluxInputChip, '#60'), findsOneWidget);
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分享主帖'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await startImageSelection(tester);
+    service.singlePosts.last.result.complete(first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareImagePreview), findsNothing);
+    expect(find.text('分享主帖'), findsOneWidget);
+  });
+
+  testWidgets('图片分享主帖加载失败可重试，隐藏的主帖不会出图', (tester) async {
+    await openImageSelection(tester);
+    await tester.tap(find.text('分享主帖'));
+    service.singlePosts.single.result.completeError(StateError('暂时离线'));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.share_getPostFailed), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分享主帖'));
+    service.singlePosts.last.result.complete(
+      _detail(1, 1).postStream.posts.single.copyWith(hidden: true),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.share_postUnavailable), findsOneWidget);
+    expect(find.byType(ShareImagePreview), findsNothing);
+    expect(find.text('分享主帖'), findsOneWidget);
+  });
+
+  testWidgets('图片分享在详情页原位勾选，跨屏生成后可以回到阅读位置继续选', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app(embedded: false));
+    await tester.pumpAndSettle();
+    final list = tester.widget<TopicPostList>(find.byType(TopicPostList));
+    final position = list.scrollController.offset;
+    final before = tester.getTopLeft(floor(60));
+
+    await startImageSelection(tester);
+    expect(find.byType(ShareImagePreview), findsNothing);
+    expect(find.byType(ShareSelectionBar), findsOneWidget);
+    expect(list.scrollController.offset, position);
+    expect(tester.getTopLeft(floor(60)), before);
+    expect(find.text('分享主帖'), findsOneWidget);
+    final groups = find.descendant(
+      of: find.byType(ShareSelectionBar),
+      matching: find.byType(FluxBarActionGroup),
+    );
+    expect(groups, findsNWidgets(2));
+    final close = tester.getRect(groups.first);
+    final share = tester.getRect(groups.last);
+    final hint = tester.getRect(find.text('点击头像选择楼层'));
+    expect(hint.left - close.right, greaterThanOrEqualTo(FluxSpacing.small));
+    expect(share.left, greaterThan(hint.right));
+    expect(share.height, close.height);
+    // 主操作由按钮自身绘制，分组不能再包一层底色。
+    expect(
+      tester.widget<FluxBarActionGroup>(groups.last).child,
+      isA<FluxButton>(),
+    );
+    expect(service.singlePosts, isEmpty);
+    final first = find.byKey(const ValueKey('share-post-60'));
+    expect(
+      find.descendant(of: first, matching: find.byType(SmartAvatar)),
+      findsWidgets,
+    );
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    expect(find.text('生成图片 (1)'), findsOneWidget);
+    expect(find.text('分享主帖'), findsNothing);
+    expect(
+      tester.widget<FluxBarActionGroup>(groups.last).child,
+      isA<FluxButton>(),
+    );
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    expect(find.text('点击头像选择楼层'), findsOneWidget);
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+
+    list.scrollController.jumpTo(position + 940);
+    await tester.pumpAndSettle();
+    final next = find.byType(ShareSelectableAvatar).hitTestable().first;
+    final other = tester.widget<ShareSelectableAvatar>(next).post;
+    expect(other.postNumber, greaterThan(60));
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    final after = list.scrollController.offset;
+    await tester.tap(find.text('生成图片 (2)'));
+    await tester.pumpAndSettle();
+    final poster = tester.widget<ShareImageWidget>(
+      find.byType(ShareImageWidget),
+    );
+    expect(poster.posts.map((post) => post.postNumber), [60, other.postNumber]);
+    expect(find.text('https://linux.do/t/42/60'), findsOneWidget);
+    await tester.tap(find.text('已选 2 层'));
+    await tester.pumpAndSettle();
+    expect(list.scrollController.offset, after);
+    expect(find.text('生成图片 (2)'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareSelectionBar), findsNothing);
+    expect(find.byType(TopicPostList), findsOneWidget);
+    expect(list.scrollController.offset, after);
+    expect(service.detailCalls, 0);
+    expect(service.singlePosts, isEmpty);
+  });
+
+  testWidgets('图片分享单楼入口默认勾选当前回复，关闭海报后恢复普通头像', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final actions = tester.widget<PostActionBar>(
+      find.byWidgetPredicate(
+        (widget) => widget is PostActionBar && widget.post.postNumber == 60,
+      ),
+    );
+    final target = actions.post;
+    await tester.tap(
+      find.descendant(
+        of: find.byWidget(actions),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is AppIcon && widget.icon == AppIcons.moreHoriz,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.current.post_generateShareImage));
+    await tester.pumpAndSettle();
+    expect(find.text('生成图片 (1)'), findsOneWidget);
+    await tester.tap(find.text('生成图片 (1)'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ShareImageWidget>(find.byType(ShareImageWidget))
+          .posts
+          .single,
+      target,
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ShareImagePreview),
+        matching: find.byTooltip(S.current.common_close),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareSelectionBar), findsNothing);
+    expect(find.byKey(const ValueKey('share-post-60')), findsNothing);
+    expectFloorAtTop(tester, 60);
+  });
+
+  testWidgets('图片分享树形模式的主帖和回复头像都能勾选', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    initialDetail = _detail(1, 25, total: 25);
+    nestedState = NestedTopicState(
+      opPost: initialDetail.postStream.posts.first,
+      roots: [
+        for (final post in initialDetail.postStream.posts.skip(1))
+          NestedNode(post: post),
+      ],
+    );
+    await container
+        .read(preferencesProvider.notifier)
+        .setDefaultNestedView(true);
+    await tester.pumpWidget(app(initialFloor: 1));
+    await tester.pumpAndSettle();
+    await startImageSelection(tester);
+    for (final n in [2, 1]) {
+      final avatar = find.byKey(ValueKey('share-post-$n')).hitTestable();
+      await tester.tap(avatar);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('生成图片 (2)'));
+    await tester.pumpAndSettle();
+    final poster = tester.widget<ShareImageWidget>(
+      find.byType(ShareImageWidget),
+    );
+    expect(poster.posts.map((p) => p.postNumber), [1, 2]);
+  });
 
   Future<void> toggleReadLater(WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;
@@ -398,11 +1321,11 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            builder: (context, child) =>
+            builder: (_, child) =>
                 Stack(children: [child!, const ReadLaterBubble()]),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Center(
                 child: Builder(
                   builder: (context) => buildTopicItem(
@@ -628,7 +1551,7 @@ void main() {
     unawaited(
       root.push<void>(
         InteractionPageRoute(
-          builder: (_) => const Scaffold(body: Text('其他页面')),
+          builder: (_) => const FluxScaffold(body: Text('其他页面')),
         ),
       ),
     );
@@ -652,6 +1575,34 @@ void main() {
     root.pop();
     await tester.pumpAndSettle();
     expectFloorAtTop(tester, 60);
+  });
+
+  testWidgets('本机最近浏览只记录实际显示的话题，退出时更新阅读楼层', (tester) async {
+    addTearDown(() => disposePage(tester));
+    (container.read(currentUserProvider.notifier) as _CurrentUser).signIn();
+    await tester.pumpWidget(app(parentActive: false));
+    await tester.pumpAndSettle();
+    expect(container.read(recentlyViewedTopicsProvider), isEmpty);
+
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final topic = container.read(recentlyViewedTopicsProvider).single;
+    expect(topic.id, 42);
+    expect(topic.lastReadPostNumber, 60);
+    expect(
+      prefs.getString('recently_viewed_topics_v1'),
+      isNot(contains('Content for floor')),
+    );
+
+    await tester.pumpWidget(app(initialFloor: 70));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    container.invalidate(recentlyViewedTopicsProvider);
+    expect(
+      container.read(recentlyViewedTopicsProvider).single.lastReadPostNumber,
+      70,
+    );
   });
 
   testWidgets('后台标签不接管续读，切回前台后才复用原实例', (tester) async {
@@ -760,12 +1711,12 @@ void main() {
     await container.read(preferencesProvider.notifier).setAiSwipeEntry(true);
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
-    final pager = tester.widget<DirectionalPageView>(
-      find.byType(DirectionalPageView),
-    ).controller!;
-    final scroll = tester.widget<TopicPostList>(
-      find.byType(TopicPostList),
-    ).scrollController;
+    final pager = tester
+        .widget<DirectionalPageView>(find.byType(DirectionalPageView))
+        .controller!;
+    final scroll = tester
+        .widget<TopicPostList>(find.byType(TopicPostList))
+        .scrollController;
     final before = scroll.offset;
     final diagonal = await tester.startGesture(const Offset(250, 400));
     await diagonal.moveBy(const Offset(-24, -12));
@@ -915,7 +1866,9 @@ void main() {
       opPost: posts.first,
       roots: [for (final post in posts.skip(1)) NestedNode(post: post)],
     );
-    await container.read(preferencesProvider.notifier).setDefaultNestedView(true);
+    await container
+        .read(preferencesProvider.notifier)
+        .setDefaultNestedView(true);
     await tester.pumpWidget(app(initialFloor: 1));
     await tester.pumpAndSettle();
     final source = find.byWidgetPredicate(
@@ -946,7 +1899,9 @@ void main() {
     service.nestedContext.complete(
       NestedContextResponse(
         targetPost: NestedNode(
-          post: posts.firstWhere((post) => post.postNumber == origin.postNumber),
+          post: posts.firstWhere(
+            (post) => post.postNumber == origin.postNumber,
+          ),
         ),
       ),
     );
@@ -968,7 +1923,9 @@ void main() {
           NestedNode(post: post),
       ],
     );
-    await container.read(preferencesProvider.notifier).setDefaultNestedView(true);
+    await container
+        .read(preferencesProvider.notifier)
+        .setDefaultNestedView(true);
     await tester.pumpWidget(app(initialFloor: 1));
     await tester.pumpAndSettle();
     var list = tester.widget<NestedPostList>(find.byType(NestedPostList));
@@ -1325,7 +2282,9 @@ void main() {
     final bar = tester.widget<TopicBarGestures>(find.byType(TopicBarGestures));
     bar.onScrubCommit(110);
     final window = service.windows.single;
-    window.result.complete(_detail(window.ids.first, window.ids.last).postStream);
+    window.result.complete(
+      _detail(window.ids.first, window.ids.last).postStream,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('回到 #60'));
     await tester.pump();
@@ -1377,7 +2336,9 @@ void main() {
     final bar = tester.widget<TopicBarGestures>(find.byType(TopicBarGestures));
     bar.onScrubCommit(110);
     final window = service.windows.single;
-    window.result.complete(_detail(window.ids.first, window.ids.last).postStream);
+    window.result.complete(
+      _detail(window.ids.first, window.ids.last).postStream,
+    );
     await tester.pumpAndSettle();
     final overlay = tester.widget<TopicDetailOverlay>(
       find.byType(TopicDetailOverlay),
@@ -1402,6 +2363,50 @@ void main() {
     expect(find.byType(TopicPostList), findsOneWidget);
     expect(tester.getTopLeft(floor(60)).dy, closeTo(origin, .5));
     expect(find.text('回到 #60'), findsNothing);
+    await disposePage(tester);
+  });
+
+  testWidgets('带目录的长首帖滚到底时，末尾内容能完整移到两个悬浮按钮上方', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.reset);
+    final detail = _detail(1, 1, total: 1);
+    initialDetail = detail.copyWith(
+      postStream: PostStream(
+        stream: detail.postStream.stream,
+        posts: [
+          detail.postStream.posts.single.copyWith(
+            cooked: List.generate(
+              16,
+              (i) => '<h2>章节 ${i + 1}</h2><p>章节内容</p>',
+            ).join(),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(app(initialFloor: 1));
+    await tester.pumpAndSettle();
+    final list = tester.widget<TopicPostList>(find.byType(TopicPostList));
+    final scroll = list.scrollController;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final toc = find.byType(TopicTocFab);
+    expect(toc.hitTestable(), findsOneWidget);
+    expect(findFluxTooltip('回到顶部').hitTestable(), findsOneWidget);
+    final padding = find.byKey(const ValueKey('bottom-padding'));
+    expect(
+      tester.getTopLeft(toc).dy - tester.getTopLeft(padding).dy,
+      closeTo(TopicBottomBarMetrics.gap, 0.5),
+    );
+    final extent = scroll.position.maxScrollExtent;
+    final overlay = tester.widget<TopicDetailOverlay>(
+      find.byType(TopicDetailOverlay),
+    );
+    (overlay.showBottomBarListenable as ValueNotifier<bool>).value = false;
+    await tester.pumpAndSettle();
+    expect(scroll.position.maxScrollExtent, extent);
+    expect(scroll.offset, closeTo(extent, 0.5));
     await disposePage(tester);
   });
 
@@ -1445,10 +2450,10 @@ void main() {
     await tester.pumpAndSettle();
 
     final nextFab = find.byWidgetPredicate(
-      (widget) => widget is FloatingActionButton && widget.tooltip == '下一条主回复',
+      (widget) => widget is FluxFloatingButton && widget.tooltip == '下一条主回复',
     );
     final topFab = find.byWidgetPredicate(
-      (widget) => widget is FloatingActionButton && widget.tooltip == '回到顶部',
+      (widget) => widget is FluxFloatingButton && widget.tooltip == '回到顶部',
     );
     final nextRect = tester.getRect(nextFab);
     final topRect = tester.getRect(topFab);
@@ -1498,7 +2503,15 @@ void main() {
     expect(list.session?.position?.rootPostNumber, 3);
     expect(nextFab.hitTestable(), findsNothing);
     bottomBar.value = true;
+    list.scrollController.jumpTo(
+      list.scrollController.position.maxScrollExtent,
+    );
     await tester.pumpAndSettle();
+    final padding = find.byKey(const ValueKey('bottom-inset'));
+    expect(
+      tester.getTopLeft(topFab).dy - tester.getTopLeft(padding).dy,
+      closeTo(TopicBottomBarMetrics.gap, 0.5),
+    );
     await tester.tap(topFab);
     await tester.pumpAndSettle();
     expect(list.scrollController.offset, 0);
@@ -1863,20 +2876,23 @@ void main() {
     ).copyWith(title: '读书会', archetype: 'private_message');
     await tester.pumpWidget(app(initialFloor: 1));
     await tester.pumpAndSettle();
-    final bar = find.byType(AppBar);
-    expect(tester.widget<AppBar>(bar).centerTitle, isFalse);
+    final bar = find.byType(FluxPageBar);
+    expect(tester.widget<FluxPageBar>(bar).centerTitle, isFalse);
     expect(find.descendant(of: bar, matching: find.text('私信')), findsNothing);
     final title = find.descendant(
       of: bar,
       matching: find.textContaining('读书会'),
     );
-    final opacity = find
-        .ancestor(of: title, matching: find.byType(Opacity))
-        .first;
-    expect(tester.widget<Opacity>(opacity).opacity, 0);
+    double progress() => tester
+        .widget<BlurFadeTransition>(
+          find.ancestor(of: title, matching: find.byType(BlurFadeTransition)),
+        )
+        .animation
+        .value;
+    expect(progress(), 0);
     tester.widget<TopicPostList>(find.byType(TopicPostList)).onJumpToPost(60);
     await tester.pumpAndSettle();
-    expect(tester.widget<Opacity>(opacity).opacity, 1);
+    expect(progress(), 1);
     await disposePage(tester);
   });
 
@@ -1944,9 +2960,15 @@ void main() {
     final current = tester.widget<TopicPostList>(find.byType(TopicPostList));
     expect(current.positionRevision, list.positionRevision);
     expect(current.highlightPostNumber, 99);
-    expect(current.listController.overscrollSpace, (leading: 0.0, trailing: 0.0));
+    expect(current.listController.overscrollSpace, (
+      leading: 0.0,
+      trailing: 0.0,
+    ));
     final top = tester.getTopLeft(floor(99)).dy;
-    expect(top, greaterThan(tester.getTopLeft(find.byType(TopicPostList)).dy + 1));
+    expect(
+      top,
+      greaterThan(tester.getTopLeft(find.byType(TopicPostList)).dy + 1),
+    );
 
     service.nextPages.single.complete(_detail(100, 120).postStream);
     await tester.pumpAndSettle();
@@ -1975,7 +2997,7 @@ void main() {
       final indicator = find.byKey(const ValueKey('load-previous'));
       final spinner = find.descendant(
         of: indicator,
-        matching: find.byType(LoadingSpinner),
+        matching: find.byType(FluxSpinner),
       );
       expect(
         indicator,
@@ -2102,7 +3124,7 @@ void main() {
       expect(notifier.isLoadingPrevious, isTrue);
       final spinner = find.descendant(
         of: indicator,
-        matching: find.byType(LoadingSpinner),
+        matching: find.byType(FluxSpinner),
       );
       expect(spinner, findsOneWidget);
       expect(

@@ -1,42 +1,57 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/adaptive_menu.dart';
 import '../common/app_bottom_sheet.dart';
 
-List<(String, IconData, String, bool)> _browserTools(
+List<(AdaptiveMenuItem<String>, bool)> _browserTools(
   AppLocalizations l10n, {
   required bool hasPage,
   required bool bookmarked,
   bool compact = false,
-}) => [
-  (
-    'toggle_bookmark',
-    Symbols.star_rounded,
-    bookmarked ? l10n.webview_removeBookmark : l10n.webview_addBookmark,
-    hasPage,
-  ),
-  ('bookmarks', Symbols.bookmarks_rounded, l10n.myBrowser_bookmarks, true),
-  ('history', Symbols.history_rounded, l10n.myBrowser_history, true),
-  (
-    'find',
-    Symbols.search_rounded,
-    compact ? l10n.webview_findInPageShort : l10n.webview_findInPage,
-    hasPage,
-  ),
-  ('new_tab', Symbols.add_rounded, l10n.webview_newPage, true),
-  ('share', Symbols.share_rounded, l10n.common_share, hasPage),
-  ('copy_url', Symbols.content_copy_rounded, l10n.common_copyLink, hasPage),
-  (
-    'open_external',
-    Symbols.open_in_browser_rounded,
-    compact ? l10n.webview_openExternalShort : l10n.webview_openExternal,
-    hasPage,
-  ),
-];
+}) {
+  (AdaptiveMenuItem<String>, bool) tool(
+    String id,
+    AppIconSpec icon,
+    String label, {
+    bool enabled = true,
+    double? fill,
+  }) => (
+    AdaptiveMenuItem(value: id, icon: icon, label: label, iconFill: fill),
+    enabled,
+  );
 
-List<PopupMenuEntry<String>> browserToolMenuEntries(
+  return [
+    tool(
+      'toggle_bookmark',
+      AppIcons.star,
+      bookmarked ? l10n.webview_removeBookmark : l10n.webview_addBookmark,
+      enabled: hasPage,
+      fill: bookmarked ? 1 : 0,
+    ),
+    tool('bookmarks', AppIcons.bookmarks, l10n.myBrowser_bookmarks),
+    tool('history', AppIcons.history, l10n.myBrowser_history),
+    tool(
+      'find',
+      AppIcons.magnifier,
+      compact ? l10n.webview_findInPageShort : l10n.webview_findInPage,
+      enabled: hasPage,
+    ),
+    tool('new_tab', AppIcons.add, l10n.webview_newPage),
+    tool('share', AppIcons.share, l10n.common_share, enabled: hasPage),
+    tool('copy_url', AppIcons.copy, l10n.common_copyLink, enabled: hasPage),
+    tool(
+      'open_external',
+      AppIcons.openInNew,
+      compact ? l10n.webview_openExternalShort : l10n.webview_openExternal,
+      enabled: hasPage,
+    ),
+  ];
+}
+
+List<FluxMenuEntry<String>> browserToolMenuEntries(
   BuildContext context, {
   required bool hasPage,
   required bool bookmarked,
@@ -47,30 +62,30 @@ List<PopupMenuEntry<String>> browserToolMenuEntries(
     if (hasPage)
       AdaptiveMenuItem(
         value: 'home',
-        icon: Symbols.home_rounded,
+        icon: AppIcons.home,
         label: l10n.webview_startPage,
       ),
-    for (final (id, icon, label, enabled) in _browserTools(
+    for (final (item, enabled) in _browserTools(
       l10n,
       hasPage: hasPage,
       bookmarked: bookmarked,
     ))
-      if (enabled) AdaptiveMenuItem(value: id, icon: icon, label: label),
+      if (enabled) item,
     if (canReopen)
       AdaptiveMenuItem(
         value: 'reopen',
-        icon: Symbols.history_rounded,
+        icon: AppIcons.reopenTab,
         label: l10n.webview_reopenTab,
       ),
-    const AdaptiveMenuDivider<String>(),
+    AdaptiveMenuDivider<String>(),
     AdaptiveMenuItem(
       value: 'close_tab',
-      icon: Symbols.close_rounded,
+      icon: AppIcons.close,
       label: l10n.webview_closePage,
     ),
     AdaptiveMenuItem(
       value: 'close_all',
-      icon: Symbols.close_fullscreen_rounded,
+      icon: AppIcons.closeAll,
       label: l10n.webview_closeAll,
       destructive: true,
     ),
@@ -92,7 +107,6 @@ Future<String?> showBrowserMenu(
   return AppBottomSheet.show<String>(
     context: context,
     title: l10n.webview_tools,
-    blur: false,
     builder: (context) => SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -109,21 +123,22 @@ Future<String?> showBrowserMenu(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final (id, icon, label, enabled) in actions)
+                  for (final (item, enabled) in actions)
                     SizedBox(
                       width:
                           (constraints.maxWidth - 8 * (columns - 1)) / columns,
-                      child: TextButton(
+                      child: FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: enabled
-                            ? () => Navigator.of(context).pop(id)
+                            ? () => Navigator.of(context).pop(item.value)
                             : null,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           child: Column(
                             children: [
-                              Icon(icon),
+                              item.buildIcon(),
                               const SizedBox(height: 8),
-                              Text(label, textAlign: TextAlign.center),
+                              Text(item.label, textAlign: TextAlign.center),
                             ],
                           ),
                         ),
@@ -133,23 +148,24 @@ Future<String?> showBrowserMenu(
               );
             },
           ),
-          const Divider(),
+          const FluxDivider(),
           Row(
             children: [
               Expanded(
                 child: Align(
                   alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => Navigator.of(context).pop('close_tab'),
-                    icon: const Icon(Symbols.close_rounded),
-                    label: Text(l10n.webview_closePage),
+                    icon: AppIcon(AppIcons.close),
+                    child: Text(l10n.webview_closePage),
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: l10n.common_close,
+              FluxIconButton(
+                label: l10n.common_close,
                 onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+                icon: AppIcon(AppIcons.chevronDown),
               ),
             ],
           ),

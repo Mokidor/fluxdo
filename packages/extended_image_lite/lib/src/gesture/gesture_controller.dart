@@ -1,9 +1,14 @@
+import 'dart:ui' as ui show Image;
+
 import 'package:flutter/widgets.dart';
 
 import 'utils.dart';
 
 /// 将图片当前绘制范围转换到指定覆盖层的局部坐标。
 typedef ImageRectResolver = Rect? Function(RenderBox target);
+
+/// 高清局部和它在原图中的相对矩形，各边取值在 0 到 1 之间。
+typedef GestureImageDetail = ({ui.Image image, Rect fraction});
 
 /// 双击缩放动画的驱动目标。
 ///
@@ -74,6 +79,44 @@ class ImageGestureController extends ChangeNotifier {
   }
 
   final List<ImageRectResolver> _imageRectResolvers = [];
+
+  /// 双击动画的落点。局部高清图可提前准备，绘制和命中测试仍使用实时手势。
+  GestureDetails? _doubleTapTarget;
+  GestureDetails? get doubleTapTarget => _doubleTapTarget;
+
+  void beginDoubleTapZoom(double scale, Offset position) {
+    final current = details;
+    final layout = current?.layoutRect;
+    final raw = current?.rawDestinationRect;
+    if (current == null || layout == null || raw == null) return;
+
+    // 与手势更新共用锚点和边界算法。在副本上计算，不能改动当前帧的 offset。
+    final anchor = (position - current.offset!) / current.totalScale!;
+    _doubleTapTarget = GestureDetails(
+      gestureDetails: current,
+      totalScale: scale,
+      offset: position - anchor * scale,
+      actionType: ActionType.zoom,
+    )..calculateFinalDestinationRect(layout, raw);
+    notifyListeners();
+  }
+
+  void endDoubleTapZoom() {
+    if (_doubleTapTarget == null) return;
+    _doubleTapTarget = null;
+    notifyListeners();
+  }
+
+  GestureImageDetail? _detail;
+  GestureImageDetail? get detail => _detail;
+
+  /// 接管局部纹理的所有权，只触发重绘，不改变缩放、位移或图片边界。
+  void replaceDetail(GestureImageDetail? value) {
+    if (value == _detail) return;
+    if (!identical(_detail?.image, value?.image)) _detail?.image.dispose();
+    _detail = value;
+    notifyListeners();
+  }
 
   /// 图片绘制节点挂载时注册，支持缩略图与原图交接时同时存在多个节点。
   void attachImageRectResolver(ImageRectResolver resolver) {
@@ -151,6 +194,9 @@ class ImageGestureController extends ChangeNotifier {
 
   /// 重置回初始状态(如画廊翻页离场时,与旧行为「离页即重置缩放」一致)
   void reset() {
+    _doubleTapTarget = null;
+    _detail?.image.dispose();
+    _detail = null;
     _slideOffset = Offset.zero;
     _slideScale = 1.0;
     details = GestureDetails(
@@ -158,5 +204,12 @@ class ImageGestureController extends ChangeNotifier {
       offset: Offset.zero,
       initialAlignment: _config.initialAlignment,
     );
+  }
+
+  @override
+  void dispose() {
+    _detail?.image.dispose();
+    _detail = null;
+    super.dispose();
   }
 }

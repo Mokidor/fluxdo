@@ -1,5 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -13,16 +14,16 @@ class TopicStateSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final entries = <(IconData, String)>[
+    final entries = <(AppIconSpec, String)>[
       if (detail.archived)
-        (Symbols.inventory_2_rounded, l10n.topicDetail_archivedNotice),
+        (AppIcons.archive, l10n.topicDetail_archivedNotice),
       if (!detail.visible)
-        (Symbols.visibility_off_rounded, _visibilityText(context)),
+        (AppIcons.visibilityOff, _visibilityText(context)),
       if (detail.isWarning)
-        (Symbols.warning_rounded, l10n.topicDetail_officialWarningNotice),
+        (AppIcons.warning, l10n.topicDetail_officialWarningNotice),
     ];
     if (entries.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
@@ -34,7 +35,7 @@ class TopicStateSummary extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ExcludeSemantics(
-                    child: Icon(
+                    child: AppIcon(
                       icon,
                       size: 18,
                       color: theme.colorScheme.onSurfaceVariant,

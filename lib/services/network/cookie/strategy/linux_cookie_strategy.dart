@@ -1,13 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../cookie_jar_service.dart';
 import 'default_cookie_strategy.dart';
 
-/// Linux (WPE WebView) cookie 策略
-///
-/// WPE WebView 的 getCookies(url:) URL 过滤不可靠，
-/// 改用 getAllCookies() 读取全部再按 domain 过滤。
+/// Linux 需要同步主站不同路径下的 Cookie，先读取整个会话，再按域名筛选。
 class LinuxCookieStrategy extends DefaultCookieStrategy {
   @override
   Future<List<Cookie>> readCookiesFromWebView(

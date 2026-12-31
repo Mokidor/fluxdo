@@ -1,10 +1,11 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:just_audio/just_audio.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/media_compat_service.dart';
@@ -202,7 +203,7 @@ class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
   /// 语音条:胶囊气泡,整条可点(播/停),伪波形显进度(无真波形数据,
   /// 按 url 稳定伪随机生成条高 —— 同一条消息形状恒定)。
   Widget _buildVoice(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     if (_error != null) {
       return Padding(
@@ -210,7 +211,7 @@ class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.error_outline_rounded, size: 18, color: scheme.error),
+            AppIcon(AppIcons.error, size: 18, color: scheme.error),
             const SizedBox(width: 6),
             Text(
               context.l10n.mediaPlayer_voiceLoadFailed,
@@ -228,13 +229,13 @@ class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 240),
-          child: Material(
+          child: FluxSurface(
             color: scheme.primaryContainer,
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(22),
             ),
-            child: InkWell(
-              customBorder: RoundedSuperellipseBorder(
+            child: FluxPressable(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(22),
               ),
               onTap: !_ready
@@ -249,10 +250,9 @@ class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
                     return Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
+                        AppIcon(
+                          playing ? AppIcons.pause : AppIcons.play,
+                          fill: 1,
                           size: 28,
                           color: scheme.onPrimaryContainer,
                         ),
@@ -441,7 +441,7 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final style = context.themeStyle;
     final emphasisColor = context.emphasis.accent;
@@ -489,8 +489,8 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
 
   Widget _buildError(
     BuildContext context,
-    ThemeData theme,
-    ColorScheme scheme,
+    FluxThemeData theme,
+    FluxPalette scheme,
   ) {
     final pillShape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(100),
@@ -499,7 +499,7 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
       constraints: const BoxConstraints(minHeight: 40),
       child: Row(
         children: [
-          Icon(Icons.error_outline_rounded, size: 20, color: scheme.error),
+          AppIcon(AppIcons.error, size: 20, color: scheme.error),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -511,11 +511,11 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
           ),
           if (widget.onRetry != null) ...[
             const SizedBox(width: 8),
-            Material(
+            FluxSurface(
               color: scheme.onSurface.withValues(alpha: 0.06),
               shape: pillShape,
-              child: InkWell(
-                customBorder: pillShape,
+              child: FluxPressable(
+                shape: pillShape,
                 onTap: widget.onRetry,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -540,12 +540,11 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
 
   Widget _buildControls(
     BuildContext context,
-    ThemeData theme,
-    ColorScheme scheme,
+    FluxThemeData theme,
+    FluxPalette scheme,
     Color emphasisColor,
     Color onEmphasisColor,
   ) {
-    final expressive = M3eFlags.of(context).enabled;
     final dragging = _previewPosition != null;
     final displayPosition = _previewPosition ?? widget.position;
     final timeStyle = theme.textTheme.labelSmall?.copyWith(
@@ -572,7 +571,6 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
                 duration: widget.duration,
                 isPlaying: widget.isPlaying,
                 enabled: widget.ready,
-                expressive: expressive,
                 activeColor: emphasisColor,
                 trackColor: scheme.onSurface.withValues(alpha: 0.14),
                 bufferColor: scheme.onSurface.withValues(alpha: 0.24),
@@ -622,7 +620,7 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
 
   Widget _buildPlayButton(
     BuildContext context,
-    ColorScheme scheme,
+    FluxPalette scheme,
     Color emphasisColor,
     Color onEmphasisColor,
   ) {
@@ -641,45 +639,46 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
 
     final Widget icon;
     if (widget.isBuffering) {
-      icon = LoadingSpinner(
+      icon = FluxSpinner(
         key: const ValueKey('loading'),
         size: 18,
         color: fgColor,
       );
     } else if (widget.isPlaying) {
-      icon = Icon(
-        Icons.pause_rounded,
+      icon = AppIcon(
+        AppIcons.pause,
         key: const ValueKey('pause'),
         size: 22,
         color: fgColor,
       );
     } else if (widget.isCompleted) {
-      icon = Icon(
-        Icons.replay_rounded,
+      icon = AppIcon(
+        AppIcons.replay,
         key: const ValueKey('replay'),
         size: 20,
         color: fgColor,
       );
     } else {
-      icon = Icon(
-        Icons.play_arrow_rounded,
+      icon = AppIcon(
+        AppIcons.play,
+        fill: 1,
         key: const ValueKey('play'),
         size: 24,
         color: fgColor,
       );
     }
 
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
       child: Semantics(
         button: true,
         enabled: widget.ready,
         label: tooltip,
-        child: Material(
+        child: FluxSurface(
           color: fillColor,
           shape: shape,
-          child: InkWell(
-            customBorder: shape,
+          child: FluxPressable(
+            shape: shape,
             onTap: widget.ready ? widget.onTogglePlay : null,
             child: SizedBox(
               width: 40,
@@ -701,8 +700,8 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
 
   Widget _buildSpeedPill(
     BuildContext context,
-    ThemeData theme,
-    ColorScheme scheme,
+    FluxThemeData theme,
+    FluxPalette scheme,
     Color emphasisColor,
   ) {
     final isCustom = widget.speed != 1.0;
@@ -718,11 +717,11 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
 
     return Opacity(
       opacity: widget.ready ? 1.0 : 0.45,
-      child: Material(
+      child: FluxSurface(
         color: bgColor,
         shape: pillShape,
         clipBehavior: Clip.antiAlias,
-        child: SwipeDismissiblePopupMenuButton<double>(
+        child: FluxMenuButton<double>(
           enabled: enabled,
           initialValue: widget.speed,
           borderRadius: pillRadius,

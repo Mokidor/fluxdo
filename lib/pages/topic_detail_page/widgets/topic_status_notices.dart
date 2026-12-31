@@ -1,8 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -59,20 +58,20 @@ class _TopicStatusNoticesState extends ConsumerState<TopicStatusNotices> {
     final notices = <Widget>[
       if (detail.slowModeSeconds > 0 && !detail.closed)
         _NoticeRow(
-          icon: Symbols.hourglass_top_rounded,
+          icon: AppIcons.hourglass,
           text: l10n.topicDetail_slowModeNotice(
             _formatDuration(context, Duration(seconds: detail.slowModeSeconds)),
           ),
         ),
       if (timerText != null)
-        Tooltip(
+        FluxTooltip(
           message: TimeUtils.formatTooltipTime(timer!.executeAt),
-          child: _NoticeRow(icon: Symbols.schedule_rounded, text: timerText),
+          child: _NoticeRow(icon: AppIcons.clock, text: timerText),
         ),
       // 该字段由服务端按审核权限下发，不能从个人待审回复数量推导。
       if (detail.queuedPostsCount > 0)
         _NoticeRow(
-          icon: Symbols.pending_actions_rounded,
+          icon: AppIcons.pending,
           text: l10n.topicDetail_queuedPostsNotice(detail.queuedPostsCount),
         ),
     ];
@@ -80,11 +79,11 @@ class _TopicStatusNoticesState extends ConsumerState<TopicStatusNotices> {
 
     return Padding(
       padding: const EdgeInsets.all(16),
-      child: SegmentedCardGroup(
+      child: FluxListGroup(
         animateChanges: false,
         color: PageBackgroundScope.contentColor(
           context,
-          Theme.of(context).colorScheme.surfaceContainerLow,
+          FluxTheme.of(context).colorScheme.surfaceContainerLow,
         ),
         children: notices,
       ),
@@ -166,19 +165,19 @@ class _TopicStatusNoticesState extends ConsumerState<TopicStatusNotices> {
 class _NoticeRow extends StatelessWidget {
   const _NoticeRow({required this.icon, required this.text});
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ExcludeSemantics(
-            child: Icon(
+            child: AppIcon(
               icon,
               size: 20,
               color: theme.colorScheme.onSurfaceVariant,

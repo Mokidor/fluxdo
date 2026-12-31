@@ -6,14 +6,11 @@ enum AppearanceSection {
   colors({'themeOptions'}),
   fonts({'fontBody', 'fontMono', 'fontSource'}),
   background({
+    'backgroundBlurEnabled',
     'customBackground',
     'pageTransition',
     'predictiveBackMode',
     'fullscreenSwipeBack',
-    'm3eStyle',
-    'glassEnabled',
-    'glassEffectLevel',
-    'dialogBlur',
   }),
   interface({
     'appIcon',
@@ -63,9 +60,12 @@ class AppearanceSectionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsGroupPage(
     title: section.title(context.l10n),
+    isSubpage: true,
     groupsBuilder: (context) => buildAppearanceSectionGroups(context, section),
     highlightId: highlightId,
-    maxContentWidth: section == AppearanceSection.themes ? 960 : 720,
+    maxContentWidth: section == AppearanceSection.themes
+        ? 960
+        : SettingsPresentation.defaultContentWidthOf(context) ?? 720,
   );
 }
 
@@ -89,10 +89,8 @@ List<SettingsGroup> buildAppearanceSectionGroups(
       AppearanceSection.colors,
     }.contains(section))
       SettingsGroup(
-        title: section == AppearanceSection.fonts
-            ? context.l10n.appearance_fontPreview
-            : context.l10n.appearance_theme,
-        icon: Symbols.preview_rounded,
+        title: '',
+        icon: AppIcons.preview,
         wrapInCard: false,
         items: [
           CustomModel(
@@ -107,6 +105,8 @@ List<SettingsGroup> buildAppearanceSectionGroups(
         SettingsGroup(
           title: group.title,
           icon: group.icon,
+          trailing: group.trailing,
+          footnote: group.footnote,
           wrapInCard: group.wrapInCard,
           items: [
             for (final item in group.items)
@@ -124,7 +124,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
   };
   ActionModel entry(
     AppearanceSection section,
-    IconData icon, {
+    AppIconSpec icon, {
     String? Function(WidgetRef)? subtitle,
   }) => ActionModel(
     id: 'appearance_${section.name}',
@@ -136,20 +136,22 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
 
   return [
     SettingsGroup(
-      title: l10n.appearance_themeMode,
-      icon: Symbols.brightness_6_rounded,
+      title: '',
+      icon: AppIcons.themeMode,
       wrapInCard: false,
+      desktopColumnMinWidth: 320,
       items: [items['themePreview']!, items['themeMode']!],
     ),
     SettingsGroup(
       title: l10n.appearance_theme,
-      icon: Symbols.color_lens_rounded,
+      icon: AppIcons.palette,
       wrapInCard: false,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           const _ThemeResetButton(),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () =>
                 _openAppearanceSection(context, AppearanceSection.themes),
             child: Text(l10n.appearance_themeLibrary),
@@ -171,25 +173,25 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.appearance_shape,
-      icon: Symbols.rounded_corner_rounded,
+      icon: AppIcons.corner,
       wrapInCard: false,
       items: [items['shapePreset']!],
     ),
     SettingsGroup(
-      title: l10n.appearance_surfaceStyle,
-      icon: Symbols.contrast_rounded,
+      title: '',
+      icon: AppIcons.contrast,
       items: [
         items['black']!,
-        entry(AppearanceSection.festival, Symbols.celebration_rounded),
+        entry(AppearanceSection.festival, AppIcons.festival),
       ],
     ),
     SettingsGroup(
-      title: l10n.appearance_interface,
-      icon: Symbols.tune_rounded,
+      title: '',
+      icon: AppIcons.tune,
       items: [
         entry(
           AppearanceSection.fonts,
-          Symbols.font_download_rounded,
+          AppIcons.textSize,
           subtitle: (ref) {
             final state = ref.watch(themeProvider);
             String name(String? id, String fallback) {
@@ -203,7 +205,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
         ),
         entry(
           AppearanceSection.background,
-          Symbols.wallpaper_rounded,
+          AppIcons.photo,
           subtitle: (ref) {
             final bg = ref.watch(themeProvider).isTransparentActive
                 ? l10n.appearance_styleTransparent
@@ -217,7 +219,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
         ),
         entry(
           AppearanceSection.interface,
-          Symbols.style_rounded,
+          AppIcons.cards,
           subtitle: (ref) =>
               '${l10n.appearance_emojiStyle} · ${l10n.topicCardStyle_title} · ${l10n.contentDisplayStyle_title}',
         ),
@@ -242,21 +244,22 @@ class _ThemeResetButton extends ConsumerWidget {
           ScaleTransition(scale: animation, child: child),
       child: isDefault
           ? const SizedBox.shrink()
-          : IconButton(
-              tooltip: l10n.common_reset,
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Symbols.restart_alt_rounded, size: 20),
+          : FluxIconButton(
+              label: l10n.common_reset,
+              density: FluxDensity.compact,
+              icon: AppIcon(AppIcons.reset, size: 20),
               onPressed: () async {
                 final confirmed = await showAppDialog<bool>(
                   context: context,
-                  builder: (dialogContext) => AlertDialog(
+                  builder: (dialogContext) => FluxAlertDialog(
                     content: Text(l10n.appearance_themeResetConfirm),
                     actions: [
-                      TextButton(
+                      FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () => Navigator.of(dialogContext).pop(false),
                         child: Text(l10n.common_cancel),
                       ),
-                      FilledButton(
+                      FluxButton(
                         onPressed: () => Navigator.of(dialogContext).pop(true),
                         child: Text(l10n.common_reset),
                       ),
@@ -294,23 +297,33 @@ class _ThemeQuickGallery extends ConsumerWidget {
         if (state.activeFestival != null) const _FestivalBanner(),
         LayoutBuilder(
           builder: (context, constraints) {
-            final width =
-                (constraints.maxWidth - 12 * (choices.length - 1)) /
-                choices.length;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
+            final columns = _AppearancePreviewRow.columnsFor(
+              constraints.maxWidth,
+            );
+            final visible = [...choices];
+            // 宽栏按画廊列数补充不同主题族，切换配色时各入口的位置保持稳定。
+            if (SettingsPresentation.defaultContentWidthOf(context) != null &&
+                visible.length < columns) {
+              for (final spec in ThemeRegistry.all) {
+                if (spec.group == ThemeGroup.festival ||
+                    visible.any((item) => item.familyId == spec.familyId)) {
+                  continue;
+                }
+                visible.add(spec.familyId == current.familyId ? current : spec);
+                if (visible.length == columns) break;
+              }
+            }
+            return _AppearancePreviewRow(
               children: [
-                for (final spec in choices)
+                for (final spec in visible)
                   _ThemeCard(
                     key: ValueKey('quick-theme-${spec.familyId}'),
-                    width: width,
                     previewHeight: 56,
                     name: _themeName(context, spec),
                     scheme: _galleryScheme(
                       spec,
                       state,
-                      Theme.of(context).brightness,
+                      FluxTheme.of(context).brightness,
                     ),
                     shapes: (state.shapeOverride ?? spec.shape).shapes,
                     style: spec.style,
@@ -348,29 +361,23 @@ class _CompactThemeOptions extends ConsumerWidget {
     Color color(Color seed) => SeedColorScheme.from(
       seedColor: seed,
       variant: state.schemeVariant,
-      brightness: Theme.of(context).brightness,
+      brightness: FluxTheme.of(context).brightness,
     ).primary;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                l10n.appearance_themeAccent,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () =>
-                  _openAppearanceSection(context, AppearanceSection.colors),
-              icon: const Icon(Symbols.palette_rounded, size: 18),
-              label: Text(l10n.appearance_schemeVariant),
-            ),
-          ],
+        SettingsSectionHeader(
+          title: l10n.appearance_themeAccent,
+          wrapActions: true,
+          trailing: FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: () =>
+                _openAppearanceSection(context, AppearanceSection.colors),
+            icon: AppIcon(AppIcons.palette, size: 18),
+            child: Text(l10n.appearance_schemeVariant),
+          ),
         ),
-        const SizedBox(height: 4),
         _AccentPanel(
           children: [
             _AccentDot(

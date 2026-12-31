@@ -4,12 +4,15 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
@@ -24,11 +27,11 @@ import 'package:fluxdo/utils/share_utils.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
 import 'package:fluxdo/widgets/common/image_live_overlay.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
-import 'package:pro_image_editor/pro_image_editor.dart';
+import 'package:fluxdo/widgets/markdown_editor/app_image_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/preview_fonts.dart';
+import '../helpers/app_icon_finder.dart';
 
 class _UnavailableOcrModels extends Fake implements OcrModelStore {
   @override
@@ -103,7 +106,8 @@ void main() {
 
   Future<void> show(
     WidgetTester tester,
-    Future<Uint8List> Function() load, {
+    Future<Uint8List> Function()? load, {
+    Future<void> Function(BuildContext context)? open,
     bool dark = false,
     double scale = 1,
     Size size = const Size(360, 800),
@@ -124,10 +128,10 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_UnavailableOcrModels()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             navigatorObservers: [appRouteObserver, contentPageRouteObserver],
-            theme: ThemeData(
+            theme: FluxThemeData.standard(
               brightness: dark ? Brightness.dark : Brightness.light,
               fontFamily: 'MiSans',
             ),
@@ -139,18 +143,21 @@ void main() {
               ),
             ),
             home: Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
+              builder: (context) => FluxScaffold(
+                body: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   child: const Text('查看图片'),
-                  onPressed: () => ImageViewerPage.openWithLoader(
-                    context,
-                    closeWhen: closeWhen,
-                    evictOnClose: closeWhen != null,
-                    loadImage: () {
-                      loads++;
-                      return load();
-                    },
-                  ),
+                  onPressed: () =>
+                      open?.call(context) ??
+                      ImageViewerPage.openWithLoader(
+                        context,
+                        closeWhen: closeWhen,
+                        evictOnClose: closeWhen != null,
+                        loadImage: () {
+                          loads++;
+                          return load!();
+                        },
+                      ),
                 ),
               ),
             ),
@@ -166,10 +173,11 @@ void main() {
         find.byType(GestureImageView),
       );
       if (views.isNotEmpty) {
+        if (views.single.image == null) break;
         var decoded = false;
         unawaited(
           precacheImage(
-            views.single.image,
+            views.single.image!,
             tester.element(find.byType(ImageViewerPage)),
           ).then((_) => decoded = true),
         );
@@ -212,6 +220,138 @@ void main() {
     });
   }
 
+  Future<void> save(WidgetTester tester) async {
+    savedBytes = null;
+    await tester.runAsync(() async {
+      await tester.tap(findAppIcon(AppIcons.download));
+      for (var i = 0; i < 100 && savedBytes == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    await tester.pump(const Duration(milliseconds: 400));
+    // 相册收到图片后，临时目录仍在异步清理。等保存按钮从忙碌状态恢复。
+    final button = findAppIcon(AppIcons.download);
+    for (var i = 0; i < 100 && button.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(button, findsOneWidget);
+  }
+
+  testWidgets('已解码的图在来源释放后仍能查看和保存，退场后才释放句柄', (tester) async {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(const Color(0xff337799), BlendMode.src);
+    final picture = recorder.endRecording();
+    final source = picture.toImageSync(120, 80);
+    picture.dispose();
+    await show(
+      tester,
+      null,
+      open: (context) {
+        final closed = ImageViewerPage.openDecoded(context, source);
+        source.dispose();
+        return closed;
+      },
+    );
+    final raw = tester.widget<RawGestureImage>(find.byType(RawGestureImage));
+    final handle = raw.image!;
+    expect(handle.debugDisposed, isFalse);
+    expect(find.byType(ExtendedImageSlidePage), findsOneWidget);
+    await save(tester);
+    final png = img.decodePng(savedBytes!)!;
+    expect((png.width, png.height), (120, 80));
+    expect(png.getPixel(5, 5).b, 0x99);
+    expect(savedPath, endsWith('.png'));
+    await tester.tap(findAppIcon(AppIcons.close));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(handle.debugDisposed, isFalse);
+    await tester.pumpAndSettle();
+    expect(handle.debugDisposed, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('矢量图复用缩放与下滑关闭，仅首次保存时导出且不重复绘制', (tester) async {
+    var paints = 0;
+    var exports = 0;
+    final png = img.encodePng(img.Image(width: 240, height: 120));
+    await show(
+      tester,
+      null,
+      open: (context) => ImageViewerPage.openCanvas(
+        context,
+        size: const Size(240, 120),
+        paint: (canvas, size) {
+          paints++;
+          canvas.drawRect(
+            Offset.zero & size,
+            Paint()..color = const Color(0xff337799),
+          );
+        },
+        exportPng: () async {
+          exports++;
+          return png;
+        },
+      ),
+    );
+    final raw = tester.widget<RawGestureImage>(find.byType(RawGestureImage));
+    final controller = raw.controller;
+    final target = tester.renderObject<RenderBox>(find.byType(RawGestureImage));
+    final original = controller.imageRectIn(target)!;
+    expect(original.size, const Size(360, 180));
+    final center = tester.getCenter(find.byType(RawGestureImage));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+    expect(controller.imageRectIn(target)!.width, greaterThan(original.width));
+    controller.zoomTo(1);
+    await tester.pumpAndSettle();
+    expect(controller.imageRectIn(target), original);
+    expect(paints, 1);
+    expect(exports, 0);
+    await save(tester);
+    expect(savedBytes, png);
+    await save(tester);
+    expect(savedBytes, png);
+    expect(exports, 1);
+    await tester.flingFrom(center, const Offset(0, 310), 1200);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(raw.picture!.picture.debugDisposed, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('矢量图导出失败后可在当前查看器重试保存', (tester) async {
+    final png = img.encodePng(img.Image(width: 20, height: 30));
+    var attempts = 0;
+    await show(
+      tester,
+      null,
+      open: (context) => ImageViewerPage.openCanvas(
+        context,
+        size: const Size(20, 30),
+        paint: (_, _) {},
+        exportPng: () async {
+          if (++attempts == 1) throw const FormatException();
+          return png;
+        },
+      ),
+    );
+    await tester.tap(findAppIcon(AppIcons.download));
+    await tester.pumpAndSettle();
+    expect(attempts, 1);
+    expect(savedBytes, isNull);
+    await save(tester);
+    expect(savedBytes, png);
+    expect(attempts, 2);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('桌面受控图片复用三分区查看器并在撤权时关闭', (tester) async {
     final revoked = Completer<void>();
     final bytes = img.encodeJpg(img.Image(width: 200, height: 400));
@@ -219,9 +359,9 @@ void main() {
       size: const Size(1000, 700), closeWhen: revoked.future);
     expect(find.byType(ExtendedImageSlidePage), findsNothing);
     expect(find.text('200 × 400'), findsOneWidget);
-    expect(find.byIcon(Symbols.rotate_right_rounded), findsOneWidget);
-    expect(find.byIcon(Symbols.document_scanner_rounded), findsOneWidget);
-    await tester.tap(find.byIcon(Symbols.add_rounded));
+    expect(findAppIcon(AppIcons.rotateRight), findsOneWidget);
+    expect(findAppIcon(AppIcons.scanText), findsOneWidget);
+    await tester.tap(findAppIcon(AppIcons.add));
     await tester.pumpAndSettle();
     expect(find.text('150%'), findsOneWidget);
     expect(loads, 1);
@@ -248,7 +388,7 @@ void main() {
     await show(tester, () async => bytes);
     final cookieRevision = SvgImageCookies.revision;
     final routeRevision = appRouteObserver.topRouteRevision.value;
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
     expect(appRouteObserver.topRouteRevision.value, greaterThan(routeRevision));
@@ -275,7 +415,7 @@ void main() {
       await show(tester, () async => bytes, animated: animated);
       if (ShareUtils.canShareFiles) {
         await tester.runAsync(() async {
-          await tester.tap(find.byIcon(Symbols.share_rounded));
+          await tester.tap(findAppIcon(AppIcons.share));
           for (var i = 0; i < 100 && sharedBytes == null; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 10));
           }
@@ -285,20 +425,14 @@ void main() {
         final share = platformCalls.singleWhere((call) => call.method == 'share');
         expect((share.arguments as Map)['mimeTypes'], ['image/$format']);
       } else {
-        expect(find.byIcon(Symbols.share_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.share), findsNothing);
       }
-      await tester.runAsync(() async {
-        await tester.tap(find.byIcon(Symbols.save_alt_rounded));
-        for (var i = 0; i < 100 && savedBytes == null; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-      });
-      await tester.pump(const Duration(milliseconds: 400));
+      await save(tester);
       expect(savedBytes, bytes);
       if (animated) expect(img.decodeGif(savedBytes!)!.numFrames, 2);
       expect(savedPath, endsWith(animated ? '.gif' : '.jpg'));
       expect(loads, 1);
-      await tester.tap(find.byIcon(Symbols.close_rounded));
+      await tester.tap(findAppIcon(AppIcons.close));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -350,9 +484,13 @@ void main() {
           size: svg ? const Size(320, 700) : const Size(360, 800),
           scale: svg ? 1.6 : 1,
         );
-        await tester.tap(find.byIcon(mode == ImageLiveOverlayMode.liveText
-            ? Symbols.document_scanner_rounded
-            : Symbols.translate_rounded));
+        await tester.tap(
+          findAppIcon(
+            mode == ImageLiveOverlayMode.liveText
+                ? AppIcons.scanText
+                : AppIcons.translate,
+          ),
+        );
         await tester.pumpAndSettle();
         final overlay = tester.widget<ImageLiveOverlay>(find.byType(ImageLiveOverlay));
         expect(overlay.mode, mode);
@@ -372,15 +510,15 @@ void main() {
 
   testWidgets('受控读取器的图片可直接进入编辑器且不重复加载', (tester) async {
     await show(tester, () async => img.encodeJpg(img.Image(width: 24, height: 32)));
-    await tester.tap(find.byIcon(Symbols.more_vert_rounded));
+    await tester.tap(findAppIcon(AppIcons.moreVert));
     await tester.pumpAndSettle();
     await tester.tap(find.text(S.current.imageUpload_editImage));
-    for (var i = 0; i < 100 && find.byType(ProImageEditor).evaluate().isEmpty; i++) {
+    for (var i = 0; i < 100 && find.byType(AppImageEditor).evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump(const Duration(milliseconds: 50));
     }
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(ProImageEditor), findsOneWidget);
+    expect(find.byType(AppImageEditor), findsOneWidget);
     expect(loads, 1);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
@@ -396,26 +534,22 @@ void main() {
     );
     expect(find.text(S.current.common_retry), findsOneWidget);
     expect(
-      tester
-          .widget<IconButton>(
-            find.widgetWithIcon(IconButton, Symbols.save_alt_rounded),
-          )
-          .onPressed,
+      tester.widget<FluxIconButton>(findAppIconButton(AppIcons.download)).onPressed,
       isNull,
     );
     for (final icon in [
-      Symbols.more_vert_rounded,
-      Symbols.edit_rounded,
-      Symbols.document_scanner_rounded,
-      Symbols.translate_rounded,
+      AppIcons.moreVert,
+      AppIcons.compose,
+      AppIcons.scanText,
+      AppIcons.translate,
     ]) {
       expect(
-        tester.widget<IconButton>(find.widgetWithIcon(IconButton, icon)).onPressed,
+        tester.widget<FluxIconButton>(findAppIconButton(icon)).onPressed,
         isNull,
       );
     }
     await snapshot(tester, 'error-light');
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });

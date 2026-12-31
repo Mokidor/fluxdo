@@ -1,7 +1,11 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, ScrollDirection;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -20,8 +24,8 @@ import '../common/app_bottom_sheet.dart';
 import '../common/cached_image.dart';
 import '../common/error_view.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
-
+import 'picker_interaction.dart';
+import 'picker_tab_indicator.dart';
 import 'sticker_favorite_ui.dart';
 import 'sticker_group_preview_sheet.dart';
 import 'sticker_manage_sheet.dart';
@@ -35,13 +39,17 @@ import '../../../../../l10n/s.dart';
 /// 单个滚动列表展示所有已订阅分组（带文字标题），
 /// 顶部图标 Tab 作为锚点快速跳转。
 class StickerPicker extends ConsumerStatefulWidget {
-  final ValueChanged<String> onStickerSelected;
+  final ValueChanged<String>? onStickerSelected;
+  final ValueChanged<StickerItem>? onImageSelected;
 
-  /// 底部额外 padding（用于给悬浮 Tab 留空间）
+  /// 列表末尾的留白，方便将最后一排滚到悬浮工具栏上方。
   final double bottomPadding;
 
   /// 紧凑模式(桌面悬浮弹层):顶部圆角交给弹层壳,分类栏收紧
   final bool compact;
+
+  /// 组合面板统一从底栏搜索，独立选择器保留顶部入口。
+  final bool showSearchButton;
 
   /// 请求宿主收起面板(桌面悬浮弹层场景:打开表情包市场 sheet 前调用,
   /// sheet 走 Navigator 路由层,会被 root overlay 的弹层压住)
@@ -53,18 +61,30 @@ class StickerPicker extends ConsumerStatefulWidget {
 
   const StickerPicker({
     super.key,
-    required this.onStickerSelected,
+    required ValueChanged<String> this.onStickerSelected,
     this.bottomPadding = 0,
     this.compact = false,
+    this.showSearchButton = true,
     this.onDismissRequested,
     this.inlineSearch = false,
-  });
+  }) : onImageSelected = null;
+
+  /// 直接取用原图，不生成帖子内容或触发站外图片转存。
+  const StickerPicker.images({
+    super.key,
+    required ValueChanged<StickerItem> this.onImageSelected,
+    this.inlineSearch = false,
+  }) : onStickerSelected = null,
+       bottomPadding = 0,
+       compact = true,
+       showSearchButton = true,
+       onDismissRequested = null;
 
   @override
-  ConsumerState<StickerPicker> createState() => _StickerPickerState();
+  ConsumerState<StickerPicker> createState() => StickerPickerState();
 }
 
-class _StickerPickerState extends ConsumerState<StickerPicker>
+class StickerPickerState extends ConsumerState<StickerPicker>
     with AutomaticKeepAliveClientMixin {
   final ScrollController _scrollController = ScrollController();
   final ScrollController _tabScrollController = ScrollController();
@@ -92,7 +112,10 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
 
   /// 面板打开时快照，避免实时刷新影响体验
   List<StickerItem>? _recentSnapshot;
-  bool _isProgrammaticScroll = false;
+  final _navigation = PickerGroupNavigation();
+
+  /// 点击后保持标题位置，直到用户接管滚动或分组顺序改变。
+  GlobalKey? _pinnedGroup;
 
   /// 内联搜索态(仅 [StickerPicker.inlineSearch])。
   bool _searching = false;
@@ -156,6 +179,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     Future<void> Function(BuildContext context) show,
   ) async {
     if (_sheetOpen) return;
+    _pinnedGroup = null;
     setState(() => _sheetOpen = true);
     stickerPanelClosed();
     StickerThumbnailProvider.cancelInflight();
@@ -174,9 +198,6 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
   }
 
   Future<void> _openMarket() => _openForegroundSheet(
-    // 市场面板带搜索框,必须走可拖拽外壳(expandToFill):固定高度那条分支会
-    // 叠加 viewInsets,键盘弹出时把标题栏与搜索框顶出屏幕。initialSize 沿用
-    // 原先的 0.8,打开时观感不变。
     (context) => AppBottomSheet.showDraggable(
       context: context,
       title: S.current.sticker_marketTitle,
@@ -185,19 +206,20 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
       actions: [
         // 「我的表情包」(排序、移除、收藏分类)放在市场里,面板顶栏只留「+」
         Builder(
-          builder: (sheetContext) => IconButton(
-            icon: const Icon(Symbols.tune_rounded, size: 20),
-            visualDensity: VisualDensity.compact,
-            tooltip: S.current.sticker_manageTooltip,
+          builder: (sheetContext) => FluxIconButton(
+            icon: AppIcon(AppIcons.tune, size: 20),
+            density: FluxDensity.compact,
+            label: S.current.sticker_manageTooltip,
             onPressed: () => StickerManageSheet.show(sheetContext),
           ),
         ),
         Builder(
-          builder: (sheetContext) => TextButton(
+          builder: (sheetContext) => FluxButton(
+            variant: FluxButtonVariant.plain,
             // 按钮属于市场路由，不能引用已随选择器销毁的 State.context。
             onPressed: () => Navigator.pop(sheetContext),
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
+            style: FluxButtonStyle.fixed(
+              density: FluxDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
             child: Text(S.current.common_done),
@@ -249,13 +271,13 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         .any((c) => c.id != favoriteCategory && !c.isDefault);
     return [
       StickerPreviewAction(
-        icon: Symbols.send_rounded,
+        icon: AppIcons.paperPlane,
         label: S.current.common_send,
         onSelected: () => _onStickerTap(sticker),
       ),
       if (favoriteCategory == null)
         StickerPreviewAction(
-          icon: Symbols.star_rounded,
+          icon: AppIcons.star,
           label: S.current.sticker_favoriteAction,
           onSelected: () => _favorite(sticker),
         )
@@ -263,28 +285,29 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         if (hasOtherCategories ||
             favoriteCategory != StickerFavoriteCategory.defaultId)
           StickerPreviewAction(
-            icon: Symbols.drive_file_move_rounded,
+            icon: AppIcons.moveFile,
             label: S.current.sticker_favoriteMove,
             onSelected: () => _openForegroundSheet(
               (context) => showFavoriteCategoryPicker(context, sticker),
             ),
           ),
         StickerPreviewAction(
-          icon: Symbols.star_rounded,
+          icon: AppIcons.star,
           label: S.current.sticker_unfavorite,
+          selected: true,
           destructive: true,
           onSelected: () => favorites.remove({sticker.url}),
         ),
       ],
       if (sticker.groupId.isNotEmpty)
         StickerPreviewAction(
-          icon: Symbols.photo_library_rounded,
+          icon: AppIcons.gallery,
           label: S.current.sticker_viewGroup,
           onSelected: () => _openGroupPreview(sticker.groupId),
         ),
       if (target.origin == _recentOrigin)
         StickerPreviewAction(
-          icon: Symbols.delete_rounded,
+          icon: AppIcons.trash,
           label: S.current.sticker_removeFromRecent,
           destructive: true,
           onSelected: () => _removeRecent(sticker),
@@ -325,6 +348,11 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         ..remove(sticker.groupId)
         ..add(sticker.groupId);
     }
+    final selectImage = widget.onImageSelected;
+    if (selectImage != null) {
+      selectImage(sticker);
+      return;
+    }
     final scale = ref.read(stickerInsertScaleProvider);
     var toSend = sticker;
     final transfer = ref.read(stickerTransferServiceProvider);
@@ -348,7 +376,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         if (!mounted) return;
       }
     }
-    widget.onStickerSelected(toSend.toMarkdown(scale: scale));
+    widget.onStickerSelected!(toSend.toMarkdown(scale: scale));
   }
 
   // ==================== 搜索 ====================
@@ -397,8 +425,9 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     return sections;
   }
 
-  void _openSearch() {
+  void openSearch() {
     if (widget.inlineSearch) {
+      _pinnedGroup = null;
       setState(() => _searching = true);
       return;
     }
@@ -414,31 +443,23 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
   // ==================== 滚动锚点 ====================
 
   void _onScroll() {
-    if (_isProgrammaticScroll || _scrollThrottled) return;
+    if (!_navigation.isAnimating &&
+        _scrollController.position.userScrollDirection !=
+            ScrollDirection.idle) {
+      _pinnedGroup = null;
+    }
+    if (_pinnedGroup != null || _scrollThrottled) return;
     _scrollThrottled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _scrollThrottled = false;
-      if (mounted) _updateActiveGroup();
+      if (mounted && _pinnedGroup == null) _updateActiveGroup();
     });
   }
 
   void _updateActiveGroup() {
-    if (_groupKeys.isEmpty) return;
-    final contentBox =
-        _contentAreaKey.currentContext?.findRenderObject() as RenderBox?;
-    if (contentBox == null || !contentBox.attached) return;
-    final contentTop = contentBox.localToGlobal(Offset.zero).dy;
-
-    int activeIndex = 0;
-    for (int i = 0; i < _groupKeys.length; i++) {
-      final ctx = _groupKeys[i].currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject();
-      if (box == null || box is! RenderBox || !box.attached) continue;
-      if (box.localToGlobal(Offset.zero).dy <= contentTop + 20) {
-        activeIndex = i;
-      }
-    }
+    final area = _contentAreaKey.currentContext;
+    if (area == null || _groupKeys.isEmpty) return;
+    final activeIndex = pickerVisibleGroup(_groupKeys, area);
     if (_activeGroupIndex.value != activeIndex) {
       _activeGroupIndex.value = activeIndex; // 只 notify TabBar,不 rebuild panel
       _ensureTabVisible(activeIndex);
@@ -447,9 +468,10 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
 
   Future<void> _scrollToGroup(int index) async {
     if (index < 0 || index >= _groupKeys.length) return;
-    final ctx = _groupKeys[index].currentContext;
+    final key = _groupKeys[index];
+    final ctx = key.currentContext;
     if (ctx == null) return;
-    _isProgrammaticScroll = true;
+    _pinnedGroup = key;
     _activeGroupIndex.value = index;
     _ensureTabVisible(index);
     // 跳转动画期间就开始预热目标分组的首屏缩略图
@@ -462,26 +484,35 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     if (groupId != null && emojis != null) {
       prefetchStickerGroupThumbnails(groupId, emojis);
     }
-    await Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.0,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOut,
-    );
-    _isProgrammaticScroll = false;
+    await _navigation.reveal(ctx);
+    if (!mounted) return;
+    if (_pinnedGroup == key) {
+      _alignPinnedGroup();
+    } else if (_pinnedGroup == null) {
+      _updateActiveGroup();
+    }
+  }
+
+  // 分组详情异步到达时，前面的占位可能替换为多行网格。仅校正最新目标，
+  // 在滚动动画进行中先等待它结束，避免提前打断或覆盖用户手势。
+  void _alignPinnedGroup() {
+    if (_navigation.isAnimating || !_scrollController.hasClients) return;
+    final box = _pinnedGroup?.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final position = _scrollController.position;
+    final target = RenderAbstractViewport.of(box)
+        .getOffsetToReveal(box, 0)
+        .offset
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((target - position.pixels).abs() > 0.5) position.jumpTo(target);
   }
 
   void _ensureTabVisible(int index) {
-    if (!_tabScrollController.hasClients) return;
-    final tabWidth = widget.compact ? 34.0 : 40.0;
-    final target =
-        index * tabWidth -
-        _tabScrollController.position.viewportDimension / 2 +
-        tabWidth / 2;
-    _tabScrollController.animateTo(
-      target.clamp(0.0, _tabScrollController.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOut,
+    centerPickerTab(
+      _tabScrollController,
+      index,
+      widget.compact ? 34.0 : 40.0,
+      reduced: isReducedMotionEnabled(context),
     );
   }
 
@@ -506,7 +537,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     return ClipRect(
       child: Container(
         decoration: ShapeDecoration(
-          color: Theme.of(context).colorScheme.surface,
+          color: FluxTheme.of(context).colorScheme.surface,
           shape: RoundedSuperellipseBorder(
             borderRadius: widget.compact
                 ? null
@@ -521,13 +552,13 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
   }
 
   Widget _buildEmptyState() {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Symbols.sticky_note_2_rounded,
+          AppIcon(
+            AppIcons.stickerOutline,
             size: 48,
             color: theme.colorScheme.outline.withValues(alpha: 0.5),
           ),
@@ -537,10 +568,11 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
             style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
-          FilledButton.tonalIcon(
+          FluxButton(
+            variant: FluxButtonVariant.tonal,
             onPressed: _openMarket,
-            icon: const Icon(Symbols.add_rounded, size: 18),
-            label: Text(S.current.sticker_addFromMarket),
+            icon: AppIcon(AppIcons.add, size: 18),
+            child: Text(S.current.sticker_addFromMarket),
           ),
         ],
       ),
@@ -570,10 +602,12 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     // 分区顺序:最近使用 → 收藏分类 → 已订阅分组;tab 与分区一一对应
     final totalGroups = (hasRecent ? 1 : 0) + favorites.length + groups.length;
 
-    _sectionGroupIds = [
+    final sectionGroupIds = <String?>[
       for (var i = 0; i < totalGroups - groups.length; i++) null,
       for (final group in groups) group.id,
     ];
+    if (!listEquals(_sectionGroupIds, sectionGroupIds)) _pinnedGroup = null;
+    _sectionGroupIds = sectionGroupIds;
     while (_groupKeys.length < totalGroups) {
       _groupKeys.add(GlobalKey());
     }
@@ -586,17 +620,26 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         _buildTabBar(groups, hasRecent, favorites),
         Expanded(
           key: _contentAreaKey,
-          child: CustomScrollView(
-            controller: _scrollController,
-            // 500px ≈ 1 屏,滚动时 off-screen widget 来不及预 build,新 sticker
-            // enter viewport 才开始 _loadThumbnail。1500px ≈ 3 屏,提前 build +
-            // 提前进 worker pool 解码,滚动到时 widget tree 已 ready、图也好或在解。
-            scrollCacheExtent: ScrollCacheExtent.pixels(1500),
-            slivers: _buildSlivers(
-              groups,
-              hasRecent,
-              recentStickers,
-              favorites,
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (notification) {
+              if (notification.depth == 0) _alignPinnedGroup();
+              return false;
+            },
+            child: Listener(
+              // 按下即会停止滚动动画，不能等到手指移动才取消校正。
+              onPointerDown: (_) => _pinnedGroup = null,
+              onPointerSignal: (_) => _pinnedGroup = null,
+              child: CustomScrollView(
+                controller: _scrollController,
+                // 只提前构建约两行，跨组跳转的缩略图由目标组单独预热。
+                scrollCacheExtent: const ScrollCacheExtent.pixels(176),
+                slivers: _buildSlivers(
+                  groups,
+                  hasRecent,
+                  recentStickers,
+                  favorites,
+                ),
+              ),
             ),
           ),
         ),
@@ -609,7 +652,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     bool hasRecent,
     List<StickerFavoriteCategory> favorites,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final compact = widget.compact;
     // 排在分组前面的固定分区数(最近使用 + 收藏分类),它们不参与拖拽排序
     final leading = (hasRecent ? 1 : 0) + favorites.length;
@@ -624,18 +667,19 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     return RepaintBoundary(
       child: Row(
         children: [
-          // 搜索在最左,与表情面板同一位置
-          IconButton(
-            icon: const Icon(Symbols.search_rounded, size: 20),
-            visualDensity: compact ? VisualDensity.compact : null,
-            onPressed: _openSearch,
-            tooltip: S.current.sticker_searchTooltip,
-          ),
-          Container(
-            height: 20,
-            width: 1,
-            color: theme.colorScheme.outlineVariant,
-          ),
+          if (widget.showSearchButton) ...[
+            FluxIconButton(
+              icon: AppIcon(AppIcons.magnifier, size: 20),
+              density: compact ? FluxDensity.compact : null,
+              onPressed: openSearch,
+              label: S.current.sticker_searchTooltip,
+            ),
+            Container(
+              height: 20,
+              width: 1,
+              color: theme.colorScheme.outlineVariant,
+            ),
+          ],
           Expanded(
             child: SizedBox(
               key: _tabStripKey,
@@ -643,48 +687,35 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
               child: SingleChildScrollView(
                 controller: _tabScrollController,
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: pickerTabPadding,
+                ),
                 child: SizedBox(
                   width: totalTabs * tabSlotWidth,
                   height: barHeight,
                   child: Stack(
                     children: [
-                      // 滑动指示器 — 跟随 activeIndex
-                      ValueListenableBuilder<int>(
-                        valueListenable: _activeGroupIndex,
-                        builder: (_, raw, _) {
-                          final activeIndex = raw.clamp(0, totalTabs - 1);
-                          return AnimatedPositioned(
-                            duration: const Duration(milliseconds: 200),
-                            curve: Curves.easeOut,
-                            left: activeIndex * tabSlotWidth + tabMargin,
-                            top: 4,
-                            bottom: 4,
-                            width: tabWidth,
-                            child: DecoratedBox(
-                              decoration: ShapeDecoration(
-                                color: theme.colorScheme.primaryContainer
-                                    .withValues(alpha: 0.5),
-                                shape: RoundedSuperellipseBorder(
-                                  borderRadius: context.shapes.borderRadius(8),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
+                      PickerTabIndicator(
+                        activeIndex: _activeGroupIndex,
+                        count: totalTabs,
+                        slotWidth: tabSlotWidth,
+                        width: tabWidth,
+                        margin: tabMargin,
                       ),
                       // Tab 图标 — 整体结构不依赖 activeIndex(各 icon 不变),
                       // icon 颜色变化用内部 ValueListenableBuilder 局部更新
                       Row(
                         children: List.generate(totalTabs, (index) {
+                          final String label;
                           Widget icon;
                           if (hasRecent && index == 0) {
+                            label = S.current.common_recentlyUsed;
                             icon = ValueListenableBuilder<int>(
                               valueListenable: _activeGroupIndex,
                               builder: (_, raw, _) {
                                 final activeIndex = raw.clamp(0, totalTabs - 1);
-                                return Icon(
-                                  Symbols.access_time_rounded,
+                                return AppIcon(
+                                  AppIcons.clock,
                                   size: 20,
                                   color: activeIndex == index
                                       ? theme.colorScheme.primary
@@ -693,18 +724,25 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
                               },
                             );
                           } else if (index < leading) {
+                            final category =
+                                favorites[index - (hasRecent ? 1 : 0)];
+                            label = stickerFavoriteCategoryLabel(category);
                             icon = _buildFavoriteTabIcon(
-                              favorites[index - (hasRecent ? 1 : 0)],
+                              category,
                               index,
                               totalTabs,
                             );
                           } else {
-                            icon = _buildGroupTabIcon(groups[index - leading]);
+                            final group = groups[index - leading];
+                            label = group.name.isEmpty ? group.id : group.name;
+                            icon = _buildGroupTabIcon(group);
                           }
-                          final tab = GestureDetector(
+                          final tab = PickerTabButton(
+                            label: label,
                             onTap: () => _scrollToGroup(index),
                             child: SizedBox(
                               width: tabSlotWidth,
+                              height: barHeight,
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: tabMargin,
@@ -735,11 +773,11 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
             width: 1,
             color: theme.colorScheme.outlineVariant,
           ),
-          IconButton(
-            icon: const Icon(Symbols.add_circle_rounded, size: 20),
-            visualDensity: compact ? VisualDensity.compact : null,
+          FluxIconButton(
+            icon: AppIcon(AppIcons.plusCircle, size: 20),
+            density: compact ? FluxDensity.compact : null,
             onPressed: _openMarket,
-            tooltip: S.current.sticker_addTooltip,
+            label: S.current.sticker_addTooltip,
           ),
         ],
       ),
@@ -754,7 +792,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     required double slotWidth,
     required double height,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return DragTarget<int>(
       onWillAcceptWithDetails: (details) => details.data != groupIndex,
       onAcceptWithDetails: (details) {
@@ -771,8 +809,8 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         onDragUpdate: (details) => _autoScrollTabs(details.globalPosition),
         onDragEnd: (_) => _stopTabAutoScroll(),
         onDraggableCanceled: (_, _) => _stopTabAutoScroll(),
-        feedback: Material(
-          type: MaterialType.transparency,
+        feedback: FluxSurface(
+          kind: FluxSurfaceKind.clear,
           child: SizedBox(
             width: slotWidth,
             height: height,
@@ -838,17 +876,20 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     int totalTabs,
   ) {
     if (category.isDefault) {
-      final theme = Theme.of(context);
+      final theme = FluxTheme.of(context);
       return ValueListenableBuilder<int>(
         valueListenable: _activeGroupIndex,
-        builder: (_, raw, _) => Icon(
-          Symbols.star_rounded,
-          size: 20,
-          fill: 1,
-          color: raw.clamp(0, totalTabs - 1) == index
-              ? theme.colorScheme.primary
-              : theme.colorScheme.onSurfaceVariant,
-        ),
+        builder: (_, raw, _) {
+          final selected = raw.clamp(0, totalTabs - 1) == index;
+          return AppIcon(
+            AppIcons.star,
+            size: 20,
+            fill: selected ? 1 : 0,
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.onSurfaceVariant,
+          );
+        },
       );
     }
     return SizedBox.square(
@@ -889,7 +930,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
       style: TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w600,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
       ),
     );
   }
@@ -906,9 +947,9 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     if (hasRecent) {
       slivers.add(
         SliverToBoxAdapter(
-          child: _buildSectionHeader(
+          child: PickerSectionHeader(
             S.current.common_recentlyUsed,
-            _groupKeys[keyIndex],
+            key: _groupKeys[keyIndex],
           ),
         ),
       );
@@ -919,9 +960,9 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     for (final category in favorites) {
       slivers.add(
         SliverToBoxAdapter(
-          child: _buildSectionHeader(
+          child: PickerSectionHeader(
             stickerFavoriteCategoryLabel(category),
-            _groupKeys[keyIndex],
+            key: _groupKeys[keyIndex],
           ),
         ),
       );
@@ -934,7 +975,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     for (final group in groups) {
       slivers.add(
         SliverToBoxAdapter(
-          child: _buildSectionHeader(group.name, _groupKeys[keyIndex]),
+          child: PickerSectionHeader(group.name, key: _groupKeys[keyIndex]),
         ),
       );
       slivers.add(
@@ -955,21 +996,6 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
     }
 
     return slivers;
-  }
-
-  Widget _buildSectionHeader(String title, GlobalKey key) {
-    return Padding(
-      key: key,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
   }
 
   Widget _buildStickerSliverGrid(List<StickerItem> stickers, Object origin) {
@@ -1023,7 +1049,7 @@ class _StickerGroupSliverContent extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detailAsync = ref.watch(stickerGroupDetailProvider(groupId));
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     final detail = detailAsync.value;
     if (detail != null) return _buildGrid(detail);
@@ -1031,7 +1057,7 @@ class _StickerGroupSliverContent extends ConsumerWidget {
     return detailAsync.when(
       data: _buildGrid,
       loading: () => const SliverToBoxAdapter(
-        child: SizedBox(height: 80, child: Center(child: LoadingSpinner())),
+        child: SizedBox(height: 80, child: Center(child: FluxSpinner())),
       ),
       error: (err, stack) => SliverToBoxAdapter(
         child: SizedBox(
@@ -1040,7 +1066,8 @@ class _StickerGroupSliverContent extends ConsumerWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () =>
                       ref.invalidate(stickerGroupDetailProvider(groupId)),
                   child: Text(
@@ -1048,20 +1075,20 @@ class _StickerGroupSliverContent extends ConsumerWidget {
                     style: TextStyle(color: theme.colorScheme.error),
                   ),
                 ),
-                IconButton(
-                  icon: Icon(
-                    Symbols.info_rounded,
+                FluxIconButton(
+                  icon: AppIcon(
+                    AppIcons.about,
                     size: 18,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
-                  tooltip: S.current.common_viewDetails,
-                  visualDensity: VisualDensity.compact,
+                  label: S.current.common_viewDetails,
+                  density: FluxDensity.compact,
                   onPressed: () {
                     final details = ErrorUtils.getErrorDetails(err, stack);
                     showAppBottomSheet(
                       context: context,
                       isScrollControlled: true,
-                      backgroundColor: Colors.transparent,
+                      backgroundColor: FluxSwatches.transparent,
                       builder: (context) => ErrorDetailsSheet(details: details),
                     );
                   },

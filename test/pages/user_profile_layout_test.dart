@@ -3,13 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import '../support/flux_ui_finders.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/widgets/user/user_profile_header.dart';
@@ -23,11 +28,11 @@ import 'package:fluxdo/pages/topic_detail_page/topic_detail_page.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:fluxdo/widgets/user/user_profile_cover.dart';
 
+import '../helpers/app_icon_finder.dart';
 import '../helpers/preview_fonts.dart';
 
 import 'package:visibility_detector/visibility_detector.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/providers/message_bus/session_channel_providers.dart';
@@ -46,7 +51,6 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 class _ProfileService implements DiscourseService {
   _ProfileService(this.user, {this.failSummary = false});
@@ -300,7 +304,7 @@ void main() {
     _ProfileCase(width: 390, cover: true, dark: true),
     _ProfileCase(width: 390, cover: true, dark: true, topInset: 48),
     _ProfileCase(width: 320, cover: true, textScale: 2, visitor: true),
-    _ProfileCase(width: 390, seedColor: Colors.green, visitor: true),
+    _ProfileCase(width: 390, seedColor: FluxSwatches.green, visitor: true),
     _ProfileCase(width: 390, themeId: 'minimal', visitor: true),
     _ProfileCase(width: 1100, themeId: 'minimal', dark: true, visitor: true),
     _ProfileCase(width: 390, themeId: 'paper', visitor: true),
@@ -377,13 +381,13 @@ void main() {
         addTearDown(() => PaintingBinding.instance.imageCache.clear());
       }
       final themeState = ThemeState(
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         themeId: variant.themeId,
         seedColor: variant.seedColor,
       );
       final resolved = ThemeResolver.resolve(
         spec: themeState.themeSpec,
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         black: false,
         seed: themeState.seedColor,
         variant: themeState.schemeVariant,
@@ -464,7 +468,7 @@ void main() {
             ),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               scrollBehavior: appScrollBehavior,
               navigatorKey: navigatorKey,
               navigatorObservers: [observer],
@@ -472,7 +476,6 @@ void main() {
               theme: theme,
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -511,7 +514,7 @@ void main() {
         addTearDown(
           () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
         );
-        expect(find.byType(SelectableText), findsNothing);
+        expect(find.byType(FluxSelectableText), findsNothing);
         for (final name in [
           displayName,
           find.text('@${user.username}').hitTestable(),
@@ -524,8 +527,8 @@ void main() {
         }
         expect(copied, [user.username, user.username]);
       }
-      expect(find.byIcon(Symbols.fullscreen_rounded), findsNothing);
-      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+      expect(findAppIcon(AppIcons.expand), findsNothing);
+      expect(find.byType(FluxDropdownFormField<String>), findsNothing);
       if (!hidden) {
         expect(service.requestedFilters, isEmpty);
       }
@@ -536,23 +539,17 @@ void main() {
       }
       _expectToolbarColor(tester, theme);
       if (variant.visitor) {
-        final contact = find.widgetWithText(OutlinedButton, '联系');
+        final contact = findFluxButton(FluxButtonVariant.outlined, '联系');
         if (width >= 900) {
           expect(contact, findsNothing);
-          expect(find.widgetWithText(OutlinedButton, '私信'), findsOneWidget);
-          expect(find.widgetWithText(OutlinedButton, '聊天'), findsOneWidget);
+          expect(findFluxButton(FluxButtonVariant.outlined, '私信'), findsOneWidget);
+          expect(findFluxButton(FluxButtonVariant.outlined, '聊天'), findsOneWidget);
         } else {
           await tester.ensureVisible(contact);
           await tester.pumpAndSettle();
-          final follow = find.widgetWithText(FilledButton, '关注').hitTestable();
-          final contactSurface = find.descendant(
-            of: contact,
-            matching: find.byType(Material),
-          );
-          final followSurface = find.descendant(
-            of: follow,
-            matching: find.byType(Material),
-          );
+          final follow = findFluxButton(FluxButtonVariant.filled, '关注').hitTestable();
+          final contactSurface = findFluxButtonFace(contact);
+          final followSurface = findFluxButtonFace(follow);
           expect(
             tester.getSize(contactSurface.first).height,
             tester.getSize(followSurface.first).height,
@@ -560,13 +557,16 @@ void main() {
           await tester.tap(contact);
           await tester.pumpAndSettle();
           expect(
-            find.widgetWithIcon(PopupMenuItem<String>, Symbols.mail_rounded),
+            find.ancestor(
+              of: findAppIcon(AppIcons.mail),
+              matching: find.byType(FluxMenuItem<String>),
+            ),
             findsOneWidget,
           );
           expect(
-            find.widgetWithIcon(
-              PopupMenuItem<String>,
-              Symbols.chat_bubble_rounded,
+            find.ancestor(
+              of: findAppIcon(AppIcons.comment),
+              matching: find.byType(FluxMenuItem<String>),
             ),
             findsOneWidget,
           );
@@ -622,19 +622,25 @@ void main() {
       if (width == 390 && !hidden) {
         await tester.tap(find.byKey(const ValueKey('profile-more-menu')));
         await tester.pumpAndSettle();
-        expect(find.text('关于'), findsNothing);
+        expect(find.widgetWithText(FluxMenuItem<String>, '关于'), findsNothing);
         expect(
-          find.widgetWithIcon(PopupMenuItem<String>, Symbols.settings_rounded),
+          find.ancestor(
+            of: findAppIcon(AppIcons.settings),
+            matching: find.byType(FluxMenuItem<String>),
+          ),
           variant.visitor ? findsNothing : findsOneWidget,
         );
         expect(
-          find.widgetWithText(PopupMenuItem<String>, '分享用户'),
+          find.widgetWithText(FluxMenuItem<String>, '分享用户'),
           findsNothing,
         );
         if (variant.visitor) {
-          expect(find.byType(PopupMenuDivider), findsNothing);
+          expect(find.byType(FluxMenuDivider), findsNothing);
           expect(
-            find.widgetWithIcon(PopupMenuItem<String>, Symbols.mail_rounded),
+            find.ancestor(
+              of: findAppIcon(AppIcons.mail),
+              matching: find.byType(FluxMenuItem<String>),
+            ),
             findsNothing,
           );
         }
@@ -805,7 +811,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('profile-more-menu')));
         await tester.pumpAndSettle();
         expect(
-          find.widgetWithIcon(PopupMenuItem<String>, Symbols.share_rounded),
+          find.ancestor(
+            of: findAppIcon(AppIcons.share),
+            matching: find.byType(FluxMenuItem<String>),
+          ),
           findsOneWidget,
         );
         await tester.tapAt(const Offset(12, 760));
@@ -911,6 +920,11 @@ void main() {
       }
       final toolbarName = find.byKey(const ValueKey('profile-toolbar-name'));
       expect(tester.getTopLeft(toolbarName).dy, lessThan(delegate.minExtent));
+      final nameLabel = tester.widget<RichText>(
+        find.descendant(of: toolbarName, matching: find.byType(RichText)),
+      );
+      expect(nameLabel.text.style?.fontSize, FluxBarTheme.titleSize);
+      expect(nameLabel.text.style?.fontWeight, FontWeight.w600);
       if (!variant.visitor) expect(find.byTooltip('编辑资料'), findsOneWidget);
       await _capture(tester, captureDir, '${variant.name}-collapsed');
       if (variant.visitor && textScale == 1) {
@@ -918,14 +932,19 @@ void main() {
       }
       _expectToolbarColor(tester, theme);
       if (!hidden && !failSummary) {
-        final stat = find.ancestor(
-          of: find.text('获赞'),
-          matching: find.byType(InkWell),
-        ).first;
-        expect(tester.widget<InkWell>(stat).onTap != null, canSeeReceivedLikes);
-        expect(find.descendant(of: stat, matching: find.text('100')), findsOneWidget);
+        final stat = find
+            .ancestor(of: find.text('获赞'), matching: find.byType(FluxPressable))
+            .first;
+        expect(tester.widget<FluxPressable>(stat).onTap != null, canSeeReceivedLikes);
         expect(
-          find.descendant(of: stat, matching: find.byIcon(Symbols.chevron_right_rounded)),
+          find.descendant(of: stat, matching: find.text('100')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: stat,
+            matching: findAppIcon(AppIcons.chevronRight),
+          ),
           canSeeReceivedLikes ? findsOneWidget : findsNothing,
         );
         final summaryScrollable = find.descendant(
@@ -957,22 +976,30 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('profile-more-menu')));
       await tester.pumpAndSettle();
       expect(
-        find.widgetWithIcon(PopupMenuItem<String>, Symbols.share_rounded),
+        find.ancestor(
+          of: findAppIcon(AppIcons.share),
+          matching: find.byType(FluxMenuItem<String>),
+        ),
         findsOneWidget,
       );
-      expect(
-        find.widgetWithIcon(PopupMenuItem<String>, Symbols.search_rounded),
-        findsOneWidget,
+      final menuSearch = find.descendant(
+        of: find.byType(FluxMenuItem<String>),
+        matching: findAppIcon(AppIcons.magnifier),
       );
+      expect(menuSearch, findsOneWidget);
+      expect(tester.getSize(menuSearch), const Size.square(20));
       if (variant.visitor) {
         expect(
-          find.widgetWithIcon(PopupMenuItem<String>, Symbols.mail_rounded),
+          find.ancestor(
+            of: findAppIcon(AppIcons.mail),
+            matching: find.byType(FluxMenuItem<String>),
+          ),
           findsOneWidget,
         );
         expect(
-          find.widgetWithIcon(
-            PopupMenuItem<String>,
-            Symbols.chat_bubble_rounded,
+          find.ancestor(
+            of: findAppIcon(AppIcons.comment),
+            matching: find.byType(FluxMenuItem<String>),
           ),
           findsOneWidget,
         );
@@ -983,24 +1010,24 @@ void main() {
 
       if (variant.visitor) {
         service.pendingFollow = Completer<void>();
-        await tester.tap(find.widgetWithText(FilledButton, '关注').hitTestable());
+        await tester.tap(findFluxButton(FluxButtonVariant.filled, '关注').hitTestable());
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
-        final pendingButton = find.byType(FilledButton).hitTestable();
+        final pendingButton = findFluxButton(FluxButtonVariant.filled).hitTestable();
         final spinner = find.descendant(
           of: pendingButton,
-          matching: find.byType(LoadingSpinner),
+          matching: find.byType(FluxSpinner),
         );
         expect(spinner, findsOneWidget);
         service.pendingFollow!.complete();
         await tester.pumpAndSettle();
         expect(service.followCalls, 1);
         expect(
-          find.widgetWithText(OutlinedButton, '已关注').hitTestable(),
+          findFluxButton(FluxButtonVariant.outlined, '已关注').hitTestable(),
           findsOneWidget,
         );
         final followedLabel = find.descendant(
-          of: find.widgetWithText(OutlinedButton, '已关注').hitTestable(),
+          of: findFluxButton(FluxButtonVariant.outlined, '已关注').hitTestable(),
           matching: find.text('已关注'),
         );
         expect(
@@ -1011,12 +1038,18 @@ void main() {
       expect(tester.takeException(), isNull);
       if (hidden) {
         expect(service.summaryCalls, 0);
-        expect(find.byType(TabBar), findsNothing);
+        expect(find.byType(FluxTabBar), findsNothing);
       } else {
-        expect(tester.widget<TabBar>(find.byType(TabBar)).tabs.length, 4);
-        expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 0);
+        expect(tester.widget<FluxTabBar>(find.byType(FluxTabBar)).tabs.length, 4);
+        for (final label in ['概览', '动态', '徽章', '关于']) {
+          expect(
+            find.descendant(of: find.byType(FluxTabBar), matching: find.text(label)),
+            findsOneWidget,
+          );
+        }
+        expect(tester.widget<FluxTabBar>(find.byType(FluxTabBar)).controller!.index, 0);
         service.pendingActions = Completer<void>();
-        final tabViewRect = tester.getRect(find.byType(TabBarView));
+        final tabViewRect = tester.getRect(find.byType(DirectionalTabBarView));
         final swipe = await tester.startGesture(
           Offset(
             tabViewRect.right - tabViewRect.width * 0.1,
@@ -1034,15 +1067,15 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expect(
-          find.descendant(of: find.byType(TabBar), matching: find.text('动态')),
+          find.descendant(of: find.byType(FluxTabBar), matching: find.text('动态')),
           findsOneWidget,
         );
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
-        expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 1);
+        expect(tester.widget<FluxTabBar>(find.byType(FluxTabBar)).controller!.index, 1);
         expect(find.byType(UserActionListSkeleton), findsOneWidget);
         expect(
-          find.descendant(of: find.byType(TabBar), matching: find.text('动态')),
+          find.descendant(of: find.byType(FluxTabBar), matching: find.text('动态')),
           findsOneWidget,
         );
         service.pendingActions!.complete();
@@ -1050,19 +1083,44 @@ void main() {
         await tester.pumpAndSettle();
         expect(service.requestedFilters, contains('4,5'));
         expect(service.requestedFilters, isNot(contains(null)));
-        expect(find.byType(CheckedPopupMenuItem<String>), findsNothing);
-        await tester.tap(find.byTooltip('动态'));
+        final menu = find.byType(FluxMenuPanel);
+        Finder option(String label) =>
+            find.descendant(of: menu, matching: find.text(label));
+        expect(menu, findsNothing);
+        final trigger = find.byTooltip('动态');
+        TestGesture? slide;
+        if (checkNavigation) {
+          // 资料页的分段外还有纵向滚动视口。按下后直接划入菜单，不等待长按。
+          slide = await tester.startGesture(tester.getCenter(trigger));
+          await slide.moveBy(const Offset(0, 26));
+        } else {
+          await tester.tap(trigger);
+        }
         await tester.pumpAndSettle();
         await _capture(tester, captureDir, '${variant.name}-menu');
-        expect(find.byType(CheckedPopupMenuItem<String>), findsWidgets);
+        expect(menu, findsOneWidget);
         expect(
-          find.widgetWithText(CheckedPopupMenuItem<String>, '获赞'),
+          option('获赞'),
           canSeeReceivedLikes ? findsOneWidget : findsNothing,
         );
-        await tester.tapAt(tester.getCenter(find.text('话题').last));
+        Future<void> selectActivity(String label) async {
+          final item = option(label);
+          await tester.ensureVisible(item);
+          await tester.pumpAndSettle();
+          await tester.tap(item);
+        }
+
+        if (slide != null) {
+          await slide.moveTo(tester.getCenter(option('话题')));
+          await tester.pump();
+          expect(service.requestedFilters, isNot(contains('4')));
+          await slide.up();
+        } else {
+          await selectActivity('话题');
+        }
         await tester.pumpAndSettle();
         expect(service.requestedFilters, contains('4'));
-        expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 1);
+        expect(tester.widget<FluxTabBar>(find.byType(FluxTabBar)).controller!.index, 1);
         var selectedLabel = '话题';
         if (checkNavigation) {
           for (final label in [
@@ -1075,9 +1133,7 @@ void main() {
             await tester.tap(find.byTooltip(selectedLabel));
             await tester.pumpAndSettle();
             if (label == '已解决') service.pendingSolved = Completer<void>();
-            await tester.tap(
-              find.widgetWithText(CheckedPopupMenuItem<String>, label),
-            );
+            await selectActivity(label);
             if (label == '已解决') {
               await tester.pump();
               await tester.pump(const Duration(milliseconds: 500));
@@ -1147,9 +1203,7 @@ void main() {
         await tester.tap(find.byTooltip(selectedLabel));
         await tester.pumpAndSettle();
         service.pendingVotes = Completer<void>();
-        await tester.tap(
-          find.widgetWithText(CheckedPopupMenuItem<String>, '投票'),
-        );
+        await selectActivity('投票');
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expect(
@@ -1161,7 +1215,7 @@ void main() {
           UserActivitySkeletonType.topic,
         );
         final skeletonRect = tester.getRect(
-          find.byType(SegmentedCardItem).first,
+          find.byType(FluxListItem).first,
         );
         await _capture(tester, captureDir, '${variant.name}-votes-skeleton');
         service.pendingVotes!.complete();
@@ -1188,10 +1242,10 @@ void main() {
         expect(cardRect.right, listRect.right - inset);
         expect(cardRect.left, skeletonRect.left);
         expect(cardRect.right, skeletonRect.right);
-        final voteSegment = tester.widget<SegmentedCardItem>(
+        final voteSegment = tester.widget<FluxListItem>(
           find.descendant(
             of: voteCard,
-            matching: find.byType(SegmentedCardItem),
+            matching: find.byType(FluxListItem),
           ),
         );
         expect(voteSegment.index, 0);
@@ -1254,14 +1308,14 @@ void main() {
             const ValueKey('refresh-pull-progress'),
           );
           expect(
-            tester.widget<LoadingSpinner>(pullProgress).progress,
+            tester.widget<FluxSpinner>(pullProgress).progress,
             inExclusiveRange(0, 1),
           );
           expect(service.votesCalls, initialCalls);
           await _capture(tester, captureDir, '${variant.name}-refresh-pulling');
           await drag.moveBy(const Offset(0, 65));
           await tester.pump(const Duration(milliseconds: 80));
-          expect(tester.widget<LoadingSpinner>(pullProgress).progress, 1);
+          expect(tester.widget<FluxSpinner>(pullProgress).progress, 1);
           expect(service.votesCalls, initialCalls);
           await tester.pump(const Duration(milliseconds: 200));
           await _capture(tester, captureDir, '${variant.name}-refresh-armed');
@@ -1345,9 +1399,7 @@ void main() {
           for (final label in ['已解决', '投票', '已解决', '投票']) {
             await tester.tap(find.byTooltip(selected));
             await tester.pumpAndSettle();
-            await tester.tap(
-              find.widgetWithText(CheckedPopupMenuItem<String>, label),
-            );
+            await selectActivity(label);
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 500));
             expect(find.byType(UserActionListSkeleton), findsNothing);
@@ -1361,7 +1413,7 @@ void main() {
           await tester.pump();
           var refreshCompleted = false;
           final refresh = tester
-              .state<M3eRefreshIndicatorState>(find.byType(M3eRefreshIndicator))
+              .state<FluxRefreshIndicatorState>(find.byType(FluxRefreshIndicator))
               .show()
               .then((_) => refreshCompleted = true);
           await tester.pump();
@@ -1413,12 +1465,12 @@ void main() {
             const ValueKey('refresh-pull-progress'),
           );
           expect(
-            tester.widget<LoadingSpinner>(pullProgress).progress,
+            tester.widget<FluxSpinner>(pullProgress).progress,
             inExclusiveRange(0, 1),
           );
           await drag.moveBy(const Offset(0, 65));
           await tester.pump();
-          expect(tester.widget<LoadingSpinner>(pullProgress).progress, 1);
+          expect(tester.widget<FluxSpinner>(pullProgress).progress, 1);
           await drag.up();
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 250));
@@ -1431,13 +1483,13 @@ void main() {
         }
         if (width == 1440) {
           final controller = tester
-              .widget<TabBar>(find.byType(TabBar))
+              .widget<FluxTabBar>(find.byType(FluxTabBar))
               .controller;
           final requests = service.requestedFilters.length;
           tester.view.physicalSize = const Size(520, 850);
           await tester.pumpAndSettle();
           expect(
-            tester.widget<TabBar>(find.byType(TabBar)).controller,
+            tester.widget<FluxTabBar>(find.byType(FluxTabBar)).controller,
             same(controller),
           );
           expect(controller!.index, 1);
@@ -1446,7 +1498,7 @@ void main() {
           tester.view.physicalSize = Size(width, 850);
           await tester.pumpAndSettle();
           expect(
-            tester.widget<TabBar>(find.byType(TabBar)).controller,
+            tester.widget<FluxTabBar>(find.byType(FluxTabBar)).controller,
             same(controller),
           );
         }
@@ -1455,13 +1507,13 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('关于'));
         await tester.pumpAndSettle();
-        expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 3);
+        expect(tester.widget<FluxTabBar>(find.byType(FluxTabBar)).controller!.index, 3);
         expect(
           find.byKey(const PageStorageKey('user_tester_about')),
           findsOneWidget,
         );
         if (checkNavigation) {
-          final group = find.widgetWithText(ActionChip, '开发者交流');
+          final group = find.widgetWithText(FluxActionChip, '开发者交流');
           await tester.scrollUntilVisible(
             group,
             150,
@@ -1503,18 +1555,18 @@ void main() {
   testWidgets('默认封面即时响应明暗和强调色变化', (tester) async {
     final pixels = <Color>[];
     for (final (brightness, accent) in [
-      (Brightness.light, Colors.blue),
-      (Brightness.dark, Colors.blue),
-      (Brightness.dark, Colors.red),
+      (Brightness.light, FluxSwatches.blue),
+      (Brightness.dark, FluxSwatches.blue),
+      (Brightness.dark, FluxSwatches.red),
     ]) {
       await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(
-            colorScheme: ColorScheme.fromSeed(
+        AppWindow(
+          theme: FluxThemeData.standard(
+            colorScheme: buildSeedPalette(
               seedColor: accent,
               brightness: brightness,
             ),
-            extensions: [UiEmphasis(accent: accent, selected: accent)],
+            extensions: [FluxEmphasis(accent: accent, selected: accent)],
           ),
           home: Center(
             child: RepaintBoundary(
@@ -1570,7 +1622,7 @@ class _ProfileCase {
     this.admin = false,
     this.moderator = false,
     this.themeId = 'material',
-    this.seedColor = Colors.blue,
+    this.seedColor = FluxSwatches.blue,
     this.platform,
     this.topInset = 24,
   });
@@ -1616,18 +1668,17 @@ void _expectAvatarPaintBounds(WidgetTester tester, Finder avatar) {
 
 void _expectProfileToolbarGeometry(WidgetTester tester) {
   final buttons = find.descendant(
-    of: find.byType(AppBar),
-    matching: find.byType(IconButton),
+    of: find.byType(FluxPageBar),
+    matching: find.byType(FluxIconButton),
   );
   final paintedBounds = <Rect>[];
   for (final element in buttons.evaluate()) {
     final button = find.byWidget(element.widget);
-    final surface = find
-        .descendant(of: button, matching: find.byType(Material))
+    final surface = findFluxButtonFace(button)
         .first;
     expect(tester.getSize(surface), const Size.square(40));
-    final material = tester.widget<Material>(surface);
-    expect(material.shape, element.shapes.circle());
+    final face = tester.widget<DecoratedBox>(surface).decoration as ShapeDecoration;
+    expect(face.shape, element.shapes.circle());
     final visible = tester
         .widgetList<Opacity>(
           find.ancestor(of: button, matching: find.byType(Opacity)),
@@ -1644,11 +1695,9 @@ void _expectProfileToolbarGeometry(WidgetTester tester) {
   }
 }
 
-void _expectFollowColors(WidgetTester tester, ThemeData theme) {
-  final follow = find.widgetWithText(FilledButton, '关注').hitTestable();
-  final surface = tester.widget<Material>(
-    find.descendant(of: follow, matching: find.byType(Material)).first,
-  );
+void _expectFollowColors(WidgetTester tester, FluxThemeData theme) {
+  final follow = findFluxButton(FluxButtonVariant.filled, '关注').hitTestable();
+  final surface = tester.widget<DecoratedBox>(findFluxButtonFace(follow).first).decoration as ShapeDecoration;
   expect(surface.color, theme.colorScheme.onSurface);
   final label = find.descendant(of: follow, matching: find.text('关注'));
   expect(
@@ -1657,13 +1706,16 @@ void _expectFollowColors(WidgetTester tester, ThemeData theme) {
   );
 }
 
-void _expectToolbarColor(WidgetTester tester, ThemeData theme) {
+void _expectToolbarColor(WidgetTester tester, FluxThemeData theme) {
   final icon = find.descendant(
     of: find.byKey(const ValueKey('profile-more-menu')),
-    matching: find.byType(RichText),
+    matching: findAppIcon(AppIcons.moreVert),
   );
-  final glyph = tester.renderObject<RenderParagraph>(icon);
-  expect(glyph.text.style?.color, theme.appBarTheme.actionsIconTheme?.color);
+  final glyph = tester.widget<AppIcon>(icon);
+  expect(
+    glyph.color ?? IconTheme.of(tester.element(icon)).color,
+    theme.appBarTheme.actionsIconTheme?.color,
+  );
 }
 
 Future<void> _loadCaptureFonts() async {

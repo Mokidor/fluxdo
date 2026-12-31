@@ -1,13 +1,12 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 import '../widgets/content/code_block_card.dart';
 import '../widgets/media_player/live_photo.dart';
 
-import 'package:archive/archive.dart' show ZLibEncoder;
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
@@ -15,17 +14,16 @@ import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:fluxdo_render/editor.dart' show EditorImageScaleBar;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
-import 'package:jovial_svg/jovial_svg.dart';
 import 'package:popover/popover.dart';
 import 'package:visibility_detector/visibility_detector.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import '../constants.dart';
 import '../modules/mini_apps/mini_app_url.dart';
 import '../modules/mini_apps/mini_app_embed_card.dart';
-import '../pages/image_viewer_page.dart';
-import '../pages/mermaid_viewer_page.dart';
+import '../widgets/content/diagram_view.dart';
+import '../widgets/content/plugin_block_preview.dart';
+import '../widgets/markdown_editor/diagram_preview.dart';
 import '../pages/table_viewer_page.dart';
 import '../pages/topic_detail_page/topic_detail_page.dart';
 import '../models/topic.dart' show Post, MentionedUser, LinkCount;
@@ -38,25 +36,22 @@ import '../services/auth_session.dart';
 import '../services/discourse_cache_manager.dart';
 import '../services/emoji_handler.dart';
 import '../services/highlighter_service.dart';
-import '../services/image_decode_spec_memo.dart';
-import '../services/svg_image_cache.dart';
-import '../services/svg_resvg_service.dart';
 import '../theme/app_colors.dart';
 import '../services/media_compat_service.dart';
 import '../utils/discourse_url_parser.dart';
 import '../utils/hero_visibility_controller.dart';
 import '../utils/html_to_markdown.dart';
+import '../utils/image_format.dart';
 import '../utils/image_zoom_cursor.dart';
 import '../utils/link_launcher.dart';
-import '../utils/svg_utils.dart';
 import '../utils/url_helper.dart';
 import '../widgets/common/image_context_menu.dart';
-import '../widgets/common/image_lift_menu.dart';
+import '../widgets/common/image_capture_scope.dart';
+import '../widgets/common/scroll_image_loader.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/post/quote_image_scope.dart';
 import '../widgets/post/post_typography.dart';
 import '../widgets/post/interactive_quote_card.dart';
-import '../widgets/content/animated_svg_view.dart';
 import '../widgets/content/audio/discourse_audio_player.dart';
 import '../widgets/content/svg_view.dart';
 import '../widgets/content/discourse_html_content/builders/iframe_builder.dart'
@@ -113,6 +108,7 @@ class FluxdoRenderCallbacks {
     required this.imageContentBuilder,
     required this.codeBlockHighlighter,
     required this.codeBlockBuilder,
+    required this.pluginBlockBuilder,
     required this.codeBlockCardBuilder,
     required this.quoteAvatarBuilder,
     this.quoteCardBuilder,
@@ -140,6 +136,7 @@ class FluxdoRenderCallbacks {
   final ImageContentBuilder imageContentBuilder;
   final CodeBlockHighlighter codeBlockHighlighter;
   final CodeBlockBuilder codeBlockBuilder;
+  final PluginBlockBuilder pluginBlockBuilder;
   final CodeBlockCardBuilder codeBlockCardBuilder;
   final QuoteAvatarBuilder quoteAvatarBuilder;
   final QuoteCardBuilder? quoteCardBuilder;
@@ -222,6 +219,7 @@ class FluxdoRenderCallbacks {
       imageContentBuilder: imageContentBuilder,
       codeBlockHighlighter: codeBlockHighlighter,
       codeBlockBuilder: codeBlockBuilder,
+      pluginBlockBuilder: pluginBlockBuilder,
       codeBlockCardBuilder: codeBlockCardBuilder,
       quoteAvatarBuilder: quoteAvatarBuilder,
       quoteCardBuilder: quoteCardBuilder,
@@ -350,13 +348,14 @@ class FluxdoRenderCallbacks {
         null,
         emojiImageProvider(resolvedUrl),
       ),
+      frameBuilder: ScrollImageLoader.frame,
       width: size,
       height: size,
       gaplessPlayback: true,
-      errorBuilder: (_, _, _) => Icon(
-        Symbols.broken_image_rounded,
+      errorBuilder: (_, _, _) => AppIcon(
+        AppIcons.imageBroken,
         size: size,
-        color: Theme.of(ctx).colorScheme.outline,
+        color: FluxTheme.of(ctx).colorScheme.outline,
       ),
     );
     // 动图 emoji 逐帧 markNeedsPaint,不隔离会冒泡到帖子 segment 的
@@ -406,13 +405,10 @@ class FluxdoRenderCallbacks {
         return _AsyncHighlightedCode(code: code, language: language);
       };
 
-  /// 代码块整块 override:mermaid 换成独立图表块(灰底容器 + 图表/代码
-  /// 切换顶栏 + mermaid.ink 出图,逐字对齐 legacy _MermaidWidget)。
-  /// 其余语言返回 null → 子包默认代码块外壳(行号/滚动/复制)+ 上面的
-  /// highlighter。language 由子包 parser 提取并已小写化(lang-mermaid →
-  /// 'mermaid'),直接全等比较即可。
+  /// 两种图表共用本地排版，Mermaid 正文保留代码高亮与高清查看入口。
   static CodeBlockBuilder get _codeBlockBuilder => (ctx, node) {
-    if (node.language == 'mermaid') {
+    if (node.graphvizEngine != null) return buildDiagramPreview(ctx, node);
+    if (node.isMermaid) {
       return _MermaidBlock(nodeId: node.id, code: node.code);
     }
     return null;
@@ -434,7 +430,7 @@ class FluxdoRenderCallbacks {
           imageUrl: resolvedUrl,
           radius: size / 2,
           fallbackText: username,
-          backgroundColor: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+          backgroundColor: FluxTheme.of(ctx).colorScheme.surfaceContainerHighest,
         );
       };
 
@@ -449,13 +445,13 @@ class FluxdoRenderCallbacks {
             node.latex,
             textStyle: TextStyle(
               fontSize: 16,
-              color: Theme.of(ctx).colorScheme.onSurface,
+              color: FluxTheme.of(ctx).colorScheme.onSurface,
             ),
             onErrorFallback: (_) => Text(
               node.latex,
               style: TextStyle(
                 fontFamily: 'monospace',
-                color: Theme.of(ctx).colorScheme.onSurface
+                color: FluxTheme.of(ctx).colorScheme.onSurface
                     .withValues(alpha: 0.7),
               ),
             ),
@@ -471,21 +467,21 @@ class FluxdoRenderCallbacks {
       node.latex,
       textStyle: TextStyle(
         fontSize: 14,
-        color: Theme.of(ctx).colorScheme.onSurface,
+        color: FluxTheme.of(ctx).colorScheme.onSurface,
       ),
       onErrorFallback: (_) => Text(
         node.latex,
         style: TextStyle(
           fontFamily: 'monospace',
-          color: Theme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.7),
+          color: FluxTheme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.7),
         ),
       ),
     );
   };
 
-  /// 内容型 SVG:jovial_svg 等比铺满列宽。
+  /// 内联 SVG 保留正文的动画和交互策略。
   static SvgBuilder get _svgBuilder => (ctx, node) {
-    return _buildInlineSvgFromSource(node.svgSource);
+    return InlineSvgView(svgSource: node.svgSource);
   };
 
   /// 原生上传视频:DiscourseVideoPlayer(自绘控制层,六端统一)。
@@ -558,7 +554,7 @@ class FluxdoRenderCallbacks {
           errorBuilder: (c, failedUrl, error) =>
               _VideoErrorFallback(url: failedUrl, error: error),
           loadingBuilder: (c, _, child) => Center(
-            child: posterUrl != null ? child : const LoadingSpinner(size: 24),
+            child: posterUrl != null ? child : const FluxSpinner(size: 24),
           ),
         ),
       ),
@@ -567,9 +563,8 @@ class FluxdoRenderCallbacks {
       padding: EdgeInsets.symmetric(vertical: 8),
       child: AspectRatio(
         aspectRatio: 16 / 9,
-        // 与后续初始化段的 loadingBuilder 同款(LoadingSpinner 自适应
-        // M3E 开关),两段加载不换样式
-        child: Center(child: LoadingSpinner(size: 24)),
+        // 与后续初始化阶段的 loadingBuilder 保持一致。
+        child: Center(child: FluxSpinner(size: 24)),
       ),
     );
     Widget compatPlayerFor(String src) =>
@@ -601,7 +596,7 @@ class FluxdoRenderCallbacks {
       padding: EdgeInsets.symmetric(vertical: 8),
       child: SizedBox(
         height: 56,
-        child: Center(child: LoadingSpinner(size: 24)),
+        child: Center(child: FluxSpinner(size: 24)),
       ),
     );
     Widget compatPlayerFor(String src) => _withPlayableUrl(
@@ -673,7 +668,7 @@ class FluxdoRenderCallbacks {
       };
 
   /// 嵌入 iframe:用 IframeNode 结构化字段直接构造 IframeWidget(webview),
-  /// 不再反构造 DOM。web 平台无 InAppWebView,返回 null 走子包内置占位卡。
+  /// 不再反构造 DOM。网页端不嵌套 WebView，返回 null 走子包内置占位卡。
   static IframeBuilder get _iframeBuilder => (ctx, node) {
     final appUri = MiniAppUrl.parse(node.src, AppConstants.baseUrl);
     if (appUri != null && MiniAppUrl.appId(appUri) != null) {
@@ -703,7 +698,7 @@ class FluxdoRenderCallbacks {
     final el = _localDateElementFrom(node);
     return legacy_local_date.buildLocalDateChip(
       context: ctx,
-      theme: Theme.of(ctx),
+      theme: FluxTheme.of(ctx),
       element: el,
       baseFontSize:
           DefaultTextStyle.of(ctx).style.fontSize ??
@@ -743,7 +738,7 @@ class FluxdoRenderCallbacks {
     return legacy_carousel.buildImageCarousel(
       context: ctx,
       nodeId: node.id,
-      theme: Theme.of(ctx),
+      theme: FluxTheme.of(ctx),
       images: gridImages,
       galleryInfo: GalleryInfo.fromImages(galleryUrls),
       linkedImageBuilder: (context, index) {
@@ -779,7 +774,7 @@ class FluxdoRenderCallbacks {
       showPopover(
         context: ctx,
         bodyBuilder: (popCtx) {
-          final theme = Theme.of(popCtx);
+          final theme = FluxTheme.of(popCtx);
           final screenHeight = MediaQuery.of(popCtx).size.height;
           final screenWidth = MediaQuery.of(popCtx).size.width;
           final nested = FluxdoRenderCallbacks.generic(
@@ -797,7 +792,7 @@ class FluxdoRenderCallbacks {
                 cookedHtml: contentHtml,
                 typographySpec: FluxdoTypographySpec.compact,
                 baseTextStyle: FluxdoTypographySpec.compact
-                    .resolveThemedBodyStyle(theme),
+                    .resolveThemedBodyStyle(theme.textTheme.bodyMedium),
                 selectionEnabled: false,
               ),
             ),
@@ -808,12 +803,12 @@ class FluxdoRenderCallbacks {
           arrowStyle: PopoverArrowStyle.triangle,
           arrowHeight: 8,
           arrowWidth: 12,
-          backgroundColor: Theme.of(ctx).colorScheme.surfaceContainerHigh,
-          barrierColor: Colors.transparent,
+          backgroundColor: FluxTheme.of(ctx).colorScheme.surfaceContainerHigh,
+          barrierColor: FluxSwatches.transparent,
           radius: 8,
           shadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.15),
+              color: FluxSwatches.black.withValues(alpha: 0.15),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
@@ -839,7 +834,7 @@ class FluxdoRenderCallbacks {
       );
       return legacy_chat.buildChatTranscript(
         context: ctx,
-        theme: Theme.of(ctx),
+        theme: FluxTheme.of(ctx),
         element: el,
         htmlBuilder: (html, textStyle) => nested.render(
           cookedHtml: html,
@@ -886,9 +881,7 @@ class FluxdoRenderCallbacks {
         // 保留空格子的定位能力，避免提前解析短链、下载图片或挂载 Hero。
         return _DeferredGridImage(key: ValueKey(heroTag), heroTag: heroTag);
       }
-      // Discourse cooked 里图片 src 有两种形态:
-      //   1. 普通 http(s) URL —— 直接走 CDN 重写
-      //   2. upload:// 短链 —— 需要 ImageBuildAddon 异步解析为真实 URL
+      // 普通地址走 CDN 重写，内嵌图片原样交给加载器，仅上传短链需要解析。
       // 这里同步用缓存命中(普通帖滚到第二次起命中);未命中走 FutureBuilder。
       if (!DiscourseImageUtils.isUploadUrl(image.src)) {
         final resolvedUrl = UrlHelper.resolveUrlWithCdn(image.src);
@@ -941,17 +934,24 @@ class FluxdoRenderCallbacks {
                     width: width,
                     height: height,
                     child: Center(
-                      child: loading
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              Symbols.broken_image_rounded,
-                              color: Theme.of(context).colorScheme.outline,
-                              size: 24,
-                            ),
+                      child: ImageCaptureScope.placeholder(
+                        context,
+                        loading
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: FluxCircularProgress(
+                                  size: 36,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : AppIcon(
+                                AppIcons.imageBroken,
+                                color: FluxTheme.of(context).colorScheme.outline,
+                                size: 24,
+                              ),
+                        failed: !loading,
+                      ),
                     ),
                   ),
                 );
@@ -981,7 +981,7 @@ class FluxdoRenderCallbacks {
       final el = _lazyVideoElementFrom(node);
       return legacy_video.buildLazyVideo(
         context: ctx,
-        theme: Theme.of(ctx),
+        theme: FluxTheme.of(ctx),
         element: el,
         linkCounts: linkCounts,
       );
@@ -997,7 +997,7 @@ class FluxdoRenderCallbacks {
       final el = _elementFromHtml(node.rawHtml);
       return buildOneboxCard(
         context: ctx,
-        theme: Theme.of(ctx),
+        theme: FluxTheme.of(ctx),
         element: el,
         linkCounts: linkCounts,
       );
@@ -1114,6 +1114,7 @@ class FluxdoRenderCallbacks {
       imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
       codeBlockBuilder: _codeBlockBuilder,
+      pluginBlockBuilder: (_, node) => PluginBlockPreview(node: node, post: post),
       codeBlockCardBuilder: _codeBlockCardBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
       quoteCardBuilder: (context, quote, layout, bodyStyle) {
@@ -1161,7 +1162,7 @@ class FluxdoRenderCallbacks {
         return legacy_policy.buildPolicy(
           context: ctx,
           nodeId: node.id,
-          theme: Theme.of(ctx),
+          theme: FluxTheme.of(ctx),
           element: el,
           post: post,
           topicId: topicId,
@@ -1182,7 +1183,7 @@ class FluxdoRenderCallbacks {
         return legacy_poll.buildPoll(
           context: ctx,
           nodeId: node.id,
-          theme: Theme.of(ctx),
+          theme: FluxTheme.of(ctx),
           element: el,
           post: post,
         );
@@ -1212,6 +1213,8 @@ class FluxdoRenderCallbacks {
   ///   localDate/imageGrid/footnote/chat)与 forPost 完全一致(共享 static)。
   factory FluxdoRenderCallbacks.generic({
     required String heroTagNamespace,
+    CodeBlockBuilder? codeBlockBuilder,
+    PluginBlockBuilder? pluginBlockBuilder,
     int? topicId,
     void Function(int topicId, String? topicSlug, int? postNumber)?
     onInternalLinkTap,
@@ -1244,7 +1247,8 @@ class FluxdoRenderCallbacks {
       mentionTapHandler: _mentionTapHandler(topicId: topicId),
       imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
-      codeBlockBuilder: _codeBlockBuilder,
+      codeBlockBuilder: codeBlockBuilder ?? _codeBlockBuilder,
+      pluginBlockBuilder: pluginBlockBuilder ?? (_, node) => PluginBlockPreview(node: node),
       codeBlockCardBuilder: _codeBlockCardBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
       footnoteTapHandler: _footnoteHandler(heroTagNamespace, topicId),
@@ -1264,7 +1268,7 @@ class FluxdoRenderCallbacks {
         if (node.rawHtml.isEmpty) return null;
         return legacy_poll.buildPollStaticPreview(
           context: ctx,
-          theme: Theme.of(ctx),
+          theme: FluxTheme.of(ctx),
           element: _elementFromHtml(node.rawHtml),
         );
       },
@@ -1319,7 +1323,7 @@ class FluxdoRenderCallbacks {
   }
 
   /// 把已解析好的图片 URL 包装成 LazyImage + Hero + tap → openViewer。
-  /// SVG 走 jovial_svg(ScalableImageWidget),非 SVG 走 LazyImage。
+  /// SVG 按内容分流，其他格式走 LazyImage。
   ///
   /// [galleryResolver] 返回 Discourse lightbox 口径的全帖画廊数据,
   /// 非空画廊时点击走 gallery viewer 支持左右切。惰性:只在 onTap 里调用。
@@ -1338,7 +1342,9 @@ class FluxdoRenderCallbacks {
     // 胶囊,点击回调宿主改 raw 的 `, N%` 后缀。
     void Function(ImageRun image, int scale)? onImageScaleChanged,
   }) {
-    final isSvg = _isSvgUrl(resolvedUrl) || _isSvgUrl(originalUrl);
+    // 上传短链解析后的地址与 srcset 候选不同源，沿用解析结果。
+    final useSrcset =
+        image.srcset.isNotEmpty && !DiscourseImageUtils.isUploadUrl(image.src);
     // max-width: 100% + 不上采样 —— 对齐 Discourse `.cooked img { max-width:
     // 100%; height: auto }`:按 <img width/height> 等比展示,超过可用宽时等比
     // 缩小(窄屏不溢出),绝不放大(宽屏小图不拉糊)。
@@ -1362,7 +1368,7 @@ class FluxdoRenderCallbacks {
         );
         void showMenu(
           BuildContext source,
-          ImageMenuPress press,
+          FluxContextMenuPress press,
           WidgetBuilder preview, {
           String? tag,
         }) {
@@ -1437,17 +1443,25 @@ class FluxdoRenderCallbacks {
           );
         }
 
-        if (isSvg) {
+        // 先按屏幕倍率选择实际显示的图片，再判断是否使用 SVG 渲染器。
+        final srcsetUrl = useSrcset
+            ? _pickSrcsetUrl(image, MediaQuery.devicePixelRatioOf(lbCtx))
+            : null;
+        final displayUrl = srcsetUrl == null
+            ? resolvedUrl
+            : UrlHelper.resolveUrlWithCdn(srcsetUrl);
+        if (_isSvgUrl(displayUrl) ||
+            (srcsetUrl == null && _isSvgUrl(originalUrl))) {
           return MouseRegion(
             cursor: linkTap == null
                 ? imageZoomCursor
                 : SystemMouseCursors.click,
             hitTestBehavior: HitTestBehavior.deferToChild,
-            child: ImageLiftSource(
+            child: FluxContextMenuSource(
               onShowMenu: (source, press) => showMenu(
                 source,
                 press,
-                (_) => DiscourseSvgView(url: resolvedUrl),
+                (_) => DiscourseSvgView(url: displayUrl),
               ),
               child: ContentTapTarget(
                 // 有外链时打开链接；无外链的帖子正文 SVG 图片点击进入大图查看器。
@@ -1455,7 +1469,7 @@ class FluxdoRenderCallbacks {
                     linkTap ??
                     () => openImageViewer(
                       lbCtx,
-                      displayUrl: resolvedUrl,
+                      displayUrl: displayUrl,
                       hasHeroSource: false,
                     ),
                 behavior: HitTestBehavior.opaque,
@@ -1463,10 +1477,21 @@ class FluxdoRenderCallbacks {
                   width: dispW,
                   height: dispH,
                   child: DiscourseSvgView(
-                    url: resolvedUrl,
+                    url: displayUrl,
                     width: dispW,
                     height: dispH,
-                    placeholderBuilder: (_) => const LoadingSpinner(size: 24),
+                    placeholderBuilder: (context) =>
+                        ImageCaptureScope.placeholder(
+                          context,
+                          const FluxSpinner(size: 24),
+                        ),
+                    errorBuilder: ImageCaptureScope.active(lbCtx)
+                        ? (context) => ImageCaptureScope.placeholder(
+                            context,
+                            AppIcon(AppIcons.imageBroken),
+                            failed: true,
+                          )
+                        : null,
                   ),
                 ),
               ),
@@ -1489,15 +1514,6 @@ class FluxdoRenderCallbacks {
           height: dispH,
           child: Builder(
             builder: (ctx) {
-              // srcset 按 dpr 选档(仅 http(s) src;upload:// 短链解析后的
-              // resolvedUrl 与 srcset 候选不同源,不混用)。查看器沿用选中的
-              // displayUrl 和屏上图片的实际解码规格。
-              final srcsetUrl = DiscourseImageUtils.isUploadUrl(image.src)
-                  ? null
-                  : _pickSrcsetUrl(image, MediaQuery.devicePixelRatioOf(ctx));
-              final displayUrl = srcsetUrl == null
-                  ? resolvedUrl
-                  : UrlHelper.resolveUrlWithCdn(srcsetUrl);
               final dominant = image.dominantColor;
               Widget img = LazyImage(
                 imageProvider: discourseImageProvider(displayUrl),
@@ -1521,7 +1537,10 @@ class FluxdoRenderCallbacks {
                 // 行为不变。
                 decodeWidth: image.origWidth ?? dispW,
                 heroTag: heroTag,
-                cacheKey: displayUrl,
+                // 内嵌图片随正文持有，不把整段 Base64 留在全局尺寸和缩略图备忘里。
+                cacheKey: ImageDataUri.hasScheme(displayUrl)
+                    ? null
+                    : displayUrl,
                 onTap: (provider) => openImageViewer(
                   ctx,
                   displayUrl: displayUrl,
@@ -1645,69 +1664,11 @@ class FluxdoRenderCallbacks {
     );
   }
 
-  /// 用 jovial_svg 把内容 svg 源串渲染成等比铺满列宽的 widget。
-  ///
-  /// 逐字对齐 legacy `_buildInlineSvg`(discourse_html_content_widget.dart):
-  /// 解析失败 / viewport 非法 → SizedBox.shrink();否则 LayoutBuilder 取可用宽,
-  /// 按 viewport 宽高比算高,SizedBox + ScalableImageWidget(fit: contain)。
-  ///
-  /// 含动画的 SVG(CSS @keyframes/SMIL,jovial 渲染会所有帧叠加糊成一团)
-  /// 路由到 AnimatedSvgView(full_svg_flutter,首帧快照 + 点击播放,
-  /// 组件自持 viewBox 宽高比)。
-  ///
-  /// prefers-color-scheme 媒询按当前主题预求值(引擎不认媒询,
-  /// 不求值则暗色规则整块丢失,永远渲染亮色)。
-  static Widget _buildInlineSvgFromSource(String svgSource) {
-    if (svgSource.trim().isEmpty) return const SizedBox.shrink();
-
-    return Builder(
-      builder: (context) {
-        final dark = Theme.of(context).brightness == Brightness.dark;
-        final resolved = SvgUtils.resolveColorSchemeMedia(
-          svgSource,
-          dark: dark,
-        );
-
-        if (AnimatedSvgView.hasAnimations(resolved)) {
-          return AnimatedSvgView(svgSource: resolved, enableContextMenu: true);
-        }
-
-        if (SvgResvgService.shouldUseResvg(resolved)) {
-          return StaticSvgView(svgSource: resolved, fit: BoxFit.contain);
-        }
-
-        final ScalableImage si;
-        try {
-          // 内联 SVG 需要立即按 viewport 布局，同源重建时直接命中解析缓存。
-          si = SvgImageCache.sync(resolved);
-        } catch (_) {
-          return const SizedBox.shrink();
-        }
-        final viewport = si.viewport;
-        if (viewport.width <= 0 || viewport.height <= 0) {
-          return const SizedBox.shrink();
-        }
-        final aspectRatio = viewport.width / viewport.height;
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final availableWidth = constraints.maxWidth.isFinite
-                ? constraints.maxWidth
-                : MediaQuery.of(context).size.width - 32;
-            final displayWidth = availableWidth;
-            final displayHeight = displayWidth / aspectRatio;
-            return SizedBox(
-              width: displayWidth,
-              height: displayHeight,
-              child: ScalableImageWidget(si: si, fit: BoxFit.contain),
-            );
-          },
-        );
-      },
-    );
-  }
-
   static bool _isSvgUrl(String? url) {
     if (url == null) return false;
+    if (ImageDataUri.hasScheme(url)) {
+      return ImageDataUri.extension(url) == 'svg';
+    }
     final uri = Uri.tryParse(url);
     if (uri == null) return false;
     return uri.path.toLowerCase().endsWith('.svg');
@@ -1822,7 +1783,7 @@ class _AsyncHighlightedCodeState extends State<_AsyncHighlightedCode> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final syntax = context.appColors.syntax;
     final baseColor = theme.colorScheme.onSurface;
     final baseStyle = TextStyle(
@@ -1853,19 +1814,7 @@ class _AsyncHighlightedCodeState extends State<_AsyncHighlightedCode> {
   }
 }
 
-/// Mermaid 图表块(纯主项目侧,经子包 CodeBlockBuilder 整块接管,UI 照搬
-/// legacy `code_block_builder.dart` 的 `_MermaidWidget`):
-/// 灰底容器(主题代码块底色)+ 顶栏「图表⇄代码」切换 + 复制按钮;
-/// 图表态 mermaid.ink 服务端出图(懒加载 shimmer / 错误重试 / 点开高清
-/// width=2000),代码态 HighlighterService 高亮源码。
-///
-/// 与 legacy 的差异:
-/// 1. screenshotMode 不走构造参数,读子包 [ScreenshotMode] InheritedWidget
-///    (离屏渲染时立即出图、代码态不限高)。
-/// 2. **固定高度内容框**:对齐官方 mermaid 主题组件 `.mermaid-wrapper` 的
-///    `aspect-ratio: 16/9` —— shimmer / 出图 / 错误 / 代码态都在同一个
-///    16:9 框内(图 contain 缩放进框,代码框内滚动),加载完成或切换视图
-///    都不改块高,页面不抖。
+/// 正文图表保持固定的 16:9 内容框，切换源码、等待排版和重试都不改变帖子高度。
 class _MermaidBlock extends StatefulWidget {
   const _MermaidBlock({required this.nodeId, required this.code});
 
@@ -1882,14 +1831,10 @@ class _MermaidBlockState extends State<_MermaidBlock> {
   static final _codeView = RenderStateSlot<bool>();
   static final _vertical = RenderStateSlot<double>();
   static final _horizontal = RenderStateSlot<double>();
+  final _diagramKey = GlobalKey<DiagramViewState>();
   late bool _showCode;
   bool _shouldLoad = false;
   bool _initialized = false;
-  int _retryCount = 0;
-
-  /// 出图源:0 = kroki.io(主),1 = mermaid.ink(备)。
-  /// 主源加载失败自动 +1 降级;手动重试归零从主源重来。
-  int _sourceIndex = 0;
   late final ScrollController _vController;
   late final ScrollController _hController;
 
@@ -1933,47 +1878,11 @@ class _MermaidBlockState extends State<_MermaidBlock> {
     }
   }
 
-  void _retry() => setState(() {
-    _retryCount++;
-    _sourceIndex = 0; // 重试从主源(kroki)重来
-  });
-
-  /// kroki.io 出图 URL(主源):`GET /mermaid/{png|svg}/{zlib+base64url}?theme=`。
-  ///
-  /// 实测(2026-07-09)mermaid.ink 在国内网络已不可达(15s 超时),
-  /// kroki.io 稳定 ~1s;PNG 透明背景(左上像素 alpha=0 实测),直接透出
-  /// 容器灰底;`?theme=dark/default` 实测生效,对齐 legacy 两档。
-  /// PNG 只有 1x(公共实例 scale/width 不生效),高清查看走 [svg] 矢量
-  /// (含 foreignObject,只能 WebView 渲,见 MermaidViewerPage)。
-  String _buildKrokiUrl(String code, bool isDark, {bool svg = false}) {
-    final compressed = const ZLibEncoder().encodeBytes(
-      utf8.encode(code),
-      level: 9,
-    );
-    final encoded = base64Url.encode(compressed);
-    final theme = isDark ? 'dark' : 'default';
-    final format = svg ? 'svg' : 'png';
-    return 'https://kroki.io/mermaid/$format/$encoded?theme=$theme';
-  }
-
-  /// mermaid.ink 出图 URL(备源 + 高清):base64url(utf8) + theme
-  /// (dark/default)+ bgColor(当前主题代码块底色)+ 可选 width。
-  String _buildMermaidInkUrl(String code, bool isDark, {int? width}) {
-    final encoded = base64Url.encode(utf8.encode(code));
-    final theme = isDark ? 'dark' : 'default';
-    final bgColor = (context.appColors.codeBackground.toARGB32() & 0xFFFFFF)
-        .toRadixString(16)
-        .padLeft(6, '0');
-    var url = 'https://mermaid.ink/img/$encoded?theme=$theme&bgColor=$bgColor';
-    if (width != null) url += '&width=$width';
-    return url;
-  }
-
   /// shimmer 占位(铺满固定内容框,1500ms 线性渐变,RepaintBoundary 隔离重绘)。
   /// controller 由 [_MermaidShimmer] 自持:占位被真图/代码态替换即随 State
   /// dispose,不会出图后继续空转产帧(旧版 controller 挂在块 State 上,
   /// 出图后无人 stop,每个已渲染 mermaid 块都是常驻帧生产者)。
-  Widget _buildShimmer(ThemeData theme, {bool withMargin = true}) {
+  Widget _buildShimmer(FluxThemeData theme, {bool withMargin = true}) {
     return _MermaidShimmer(theme: theme, withMargin: withMargin);
   }
 
@@ -1986,7 +1895,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
         child: HighlighterService.instance.buildHighlightView(
           widget.code,
           language: 'mermaid',
-          backgroundColor: Colors.transparent,
+          backgroundColor: FluxSwatches.transparent,
           padding: EdgeInsets.zero,
         ),
       );
@@ -2012,7 +1921,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
               child: HighlighterService.instance.buildHighlightView(
                 widget.code,
                 language: 'mermaid',
-                backgroundColor: Colors.transparent,
+                backgroundColor: FluxSwatches.transparent,
                 padding: const EdgeInsets.all(12),
               ),
             ),
@@ -2022,14 +1931,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
     );
   }
 
-  /// 图表态:懒加载 → 服务端出图(contain 缩放进固定内容框,点开高清,
-  /// 失败可重试)。占位 / 出图 / 错误共用同一个框,高度不变。
-  ///
-  /// 双源降级:kroki.io 主源(国内可达 ~1s)→ 失败自动切 mermaid.ink
-  /// 备源 → 再失败出错误 UI(重试从主源重来)。点开高清按当前生效源:
-  /// ink 支持 width=2000;kroki 公共实例无高清参数(scale/width 实测
-  /// 不生效),开原图靠手势放大。
-  Widget _buildChartView(ThemeData theme, bool isDark) {
+  Widget _buildChartView(FluxThemeData theme) {
     if (!_shouldLoad) {
       return VisibilityDetector(
         key: Key('mermaid-$_cacheKey'),
@@ -2041,85 +1943,41 @@ class _MermaidBlockState extends State<_MermaidBlock> {
         child: _buildShimmer(theme),
       );
     }
-    final onInk = _sourceIndex > 0;
-    final imageUrl = onInk
-        ? _buildMermaidInkUrl(widget.code, isDark)
-        : _buildKrokiUrl(widget.code, isDark);
-    final previewProvider = ImageDecodeSpecMemo.remember(
-      imageUrl,
-      BlobImageProvider(
-        imageUrl,
-        bucket: BlobImageCache.externalBucket,
+    return DiagramView(
+      key: _diagramKey,
+      source: widget.code,
+      loading: _buildShimmer(theme),
+      builder: (canvas, openViewer) => ContentTapTarget(
+        cursor: imageZoomCursor,
+        onTap: openViewer,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: canvas,
+        ),
       ),
-    );
-    return ContentTapTarget(
-      cursor: imageZoomCursor,
-      onTap: () {
-        // 点图 = 位图查看器(手势/保存/分享体验成熟)。高清:ink 可达时
-        // width=2000;kroki 只有 1x(公共实例 scale/width 不生效),大图
-        // 看细节走顶栏「放大」按钮的矢量查看页(SVG 缩放不糊)。
-        final hdUrl = onInk
-            ? _buildMermaidInkUrl(widget.code, isDark, width: 2000)
-            : imageUrl;
-        ImageViewerPage.open(
-          context,
-          hdUrl,
-          thumbnailUrl: imageUrl,
-          enableShare: true,
-        );
-      },
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Image(
-          key: ValueKey('$imageUrl-$_retryCount'),
-          image: previewProvider,
-          fit: BoxFit.contain,
-          gaplessPlayback: true,
-          frameBuilder: (context, child, frame, wasSync) {
-            if (wasSync || frame != null) return child;
-            return _buildShimmer(theme, withMargin: false);
-          },
-          errorBuilder: (context, error, stack) {
-            if (!onInk) {
-              // 主源失败 → 下一帧切备源(build 内不能直接 setState)
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted && _sourceIndex == 0) {
-                  setState(() => _sourceIndex = 1);
-                }
-              });
-              return _buildShimmer(theme, withMargin: false);
-            }
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Symbols.error_rounded, color: theme.colorScheme.error),
-                  const SizedBox(height: 8),
-                  Text(
-                    S.current.codeBlock_chartLoadFailed,
-                    style: TextStyle(
-                      color: theme.colorScheme.error,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    onPressed: _retry,
-                    icon: const Icon(Symbols.refresh_rounded, size: 16),
-                    label: Text(S.current.common_retry),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
-                ],
+      errorBuilder: (_, retry) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppIcon(AppIcons.error, color: theme.colorScheme.error),
+            const SizedBox(height: 8),
+            Text(
+              S.current.codeBlock_chartLoadFailed,
+              style: TextStyle(color: theme.colorScheme.error, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: retry,
+              icon: AppIcon(AppIcons.reload, size: 16),
+              style: FluxButtonStyle.fixed(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                minimumSize: Size.zero,
+                target: FluxDensity.compact,
               ),
-            );
-          },
+              child: Text(S.current.common_retry),
+            ),
+          ],
         ),
       ),
     );
@@ -2127,12 +1985,12 @@ class _MermaidBlockState extends State<_MermaidBlock> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final screenshotMode = ScreenshotMode.of(context);
     final bgColor = context.appColors.codeBackground;
     final borderColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.3);
-    final thumbColor = (isDark ? Colors.white : Colors.black).withValues(
+    final thumbColor = (isDark ? FluxSwatches.white : FluxSwatches.black).withValues(
       alpha: 0.15,
     );
 
@@ -2156,12 +2014,12 @@ class _MermaidBlockState extends State<_MermaidBlock> {
             ),
             child: Row(
               children: [
-                InkWell(
+                FluxPressable(
                   onTap: () => setState(() {
                     _showCode = !_showCode;
                     _codeView.write(context, widget.nodeId, _showCode);
                   }),
-                  customBorder: RoundedSuperellipseBorder(
+                  shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(4),
                   ),
                   child: Container(
@@ -2174,10 +2032,10 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                       children: [
                         BlurReplaceSwitcher(
                           preset: BlurTransitionPreset.micro,
-                          child: Icon(
+                          child: AppIcon(
                             _showCode
-                                ? Symbols.auto_graph_rounded
-                                : Symbols.code_rounded,
+                                ? AppIcons.trend
+                                : AppIcons.sourceCode,
                             key: ValueKey(_showCode),
                             size: 16,
                             color: theme.colorScheme.onSurface.withValues(
@@ -2206,30 +2064,16 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                   ),
                 ),
                 const Spacer(),
-                // 矢量放大(仅图表态):kroki SVG + WebView,大图任意
-                // 缩放不糊 —— kroki PNG 恒 1x,mindmap 等大图位图必糊。
                 if (!_showCode)
-                  InkWell(
-                    onTap: () {
-                      MermaidViewerPage.open(
-                        context,
-                        svgUrl: _buildKrokiUrl(widget.code, isDark, svg: true),
-                        fallbackImageUrl: _sourceIndex > 0
-                            ? _buildMermaidInkUrl(
-                                widget.code,
-                                isDark,
-                                width: 2000,
-                              )
-                            : _buildKrokiUrl(widget.code, isDark),
-                      );
-                    },
-                    customBorder: RoundedSuperellipseBorder(
+                  FluxPressable(
+                    onTap: () => _diagramKey.currentState?.openViewer(),
+                    shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(4),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(6),
-                      child: Icon(
-                        Symbols.pan_zoom_rounded,
+                      child: AppIcon(
+                        AppIcons.zoomIn,
                         size: 16,
                         color: theme.colorScheme.onSurface.withValues(
                           alpha: 0.7,
@@ -2257,7 +2101,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                   key: ValueKey(_showCode),
                   child: _showCode
                       ? _buildCodeView(thumbColor, screenshotMode)
-                      : _buildChartView(theme, isDark),
+                      : _buildChartView(theme),
                 ),
               ),
             ),
@@ -2273,7 +2117,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
 class _MermaidShimmer extends StatefulWidget {
   const _MermaidShimmer({required this.theme, required this.withMargin});
 
-  final ThemeData theme;
+  final FluxThemeData theme;
   final bool withMargin;
 
   @override
@@ -2531,8 +2375,8 @@ class _VideoErrorFallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
+    final theme = FluxTheme.of(context);
+    return FluxPressable(
       onTap: () => launchInExternalBrowser(url),
       child: Container(
         alignment: Alignment.center,
@@ -2540,8 +2384,8 @@ class _VideoErrorFallback extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.videocam_off_rounded,
+            AppIcon(
+              AppIcons.videoOff,
               size: 32,
               color: theme.colorScheme.outline,
             ),

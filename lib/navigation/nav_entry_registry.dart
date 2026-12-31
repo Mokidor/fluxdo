@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,8 +35,7 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.home,
         kind: NavEntryKind.page,
-        iconData: Symbols.home_rounded,
-        selectedIconData: Symbols.home_rounded,
+        icon: AppIcons.home,
         label: (ctx) => ctx.l10n.nav_home,
         pageBuilder: (ctx, isActive) => TopicsScreen(isActive: isActive),
         locked: true,
@@ -44,8 +44,7 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.miniApps,
         kind: NavEntryKind.page,
-        iconData: Symbols.apps_rounded,
-        selectedIconData: Symbols.apps_rounded,
+        icon: AppIcons.miniApps,
         label: (ctx) => ctx.l10n.miniApp_title,
         pageBuilder: (ctx, isActive) =>
             MiniAppGalleryPage(active: isActive, workspace: true),
@@ -53,8 +52,7 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.metaverse,
         kind: NavEntryKind.page,
-        iconData: Symbols.public_rounded,
-        selectedIconData: Symbols.public_rounded,
+        icon: AppIcons.metaverse,
         label: (ctx) => ctx.l10n.metaverse_title,
         lazy: true,
         pageBuilder: (ctx, active) => const MetaversePage(workspace: true),
@@ -62,23 +60,18 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.profile,
         kind: NavEntryKind.page,
-        iconData: Symbols.person_rounded,
-        selectedIconData: Symbols.person_rounded,
+        icon: AppIcons.profile,
         label: (ctx) => ctx.l10n.nav_mine,
         pageBuilder: (ctx, isActive) => ProfilePage(isActive: isActive),
         locked: true,
         defaultInBottomNav: true,
         // 已登录时用用户头像替代默认图标
-        customIconBuilder: (ctx, ref) =>
-            _profileIcon(ctx, ref, selected: false),
-        customSelectedIconBuilder: (ctx, ref) =>
-            _profileIcon(ctx, ref, selected: true),
+        iconBuilder: _profileIcon,
       ),
       NavEntry(
         id: NavEntryIds.bookmarks,
         kind: NavEntryKind.page,
-        iconData: Symbols.bookmark_rounded,
-        selectedIconData: Symbols.bookmark_rounded,
+        icon: AppIcons.bookmark,
         label: (ctx) => ctx.l10n.nav_bookmarks,
         pageBuilder: (ctx, isActive) => BookmarksPage(isActive: isActive),
         requiresLogin: true,
@@ -86,8 +79,7 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.history,
         kind: NavEntryKind.page,
-        iconData: Symbols.history_rounded,
-        selectedIconData: Symbols.history_rounded,
+        icon: AppIcons.history,
         label: (ctx) => ctx.l10n.nav_history,
         pageBuilder: (ctx, isActive) => BrowsingHistoryPage(isActive: isActive),
         requiresLogin: true,
@@ -95,8 +87,7 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.drafts,
         kind: NavEntryKind.page,
-        iconData: Symbols.drafts_rounded,
-        selectedIconData: Symbols.drafts_rounded,
+        icon: AppIcons.draft,
         label: (ctx) => ctx.l10n.nav_drafts,
         pageBuilder: (ctx, isActive) => DraftsPage(isActive: isActive),
         requiresLogin: true,
@@ -104,8 +95,7 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.messages,
         kind: NavEntryKind.page,
-        iconData: Symbols.mail_rounded,
-        selectedIconData: Symbols.mail_rounded,
+        icon: AppIcons.mail,
         label: (ctx) => ctx.l10n.nav_messages,
         pageBuilder: (ctx, isActive) => PrivateMessagesPage(isActive: isActive),
         requiresLogin: true,
@@ -113,21 +103,18 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.chat,
         kind: NavEntryKind.page,
-        iconData: Symbols.forum_rounded,
-        selectedIconData: Symbols.forum_rounded,
+        icon: AppIcons.chat,
         label: (ctx) => ctx.l10n.chat_title,
         pageBuilder: (ctx, isActive) => ChatListPage(isActive: isActive),
         requiresLogin: true,
         // 未读徽章:watch 即激活 chatChannelsProvider(全局非 autoDispose),
         // 使 new-channel/user-tracking-state 订阅随底栏常驻
-        customIconBuilder: (ctx, ref) => _chatIcon(ref, selected: false),
-        customSelectedIconBuilder: (ctx, ref) => _chatIcon(ref, selected: true),
+        iconBuilder: _chatIcon,
       ),
       NavEntry(
         id: NavEntryIds.followingFeed,
         kind: NavEntryKind.page,
-        iconData: Symbols.rss_feed_rounded,
-        selectedIconData: Symbols.rss_feed_rounded,
+        icon: AppIcons.followingFeed,
         label: (ctx) => ctx.l10n.followingFeed_title,
         pageBuilder: (ctx, isActive) => FollowingFeedPage(isActive: isActive),
         requiresLogin: true,
@@ -135,8 +122,7 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.notifications,
         kind: NavEntryKind.panel,
-        iconData: Symbols.notifications_rounded,
-        selectedIconData: Symbols.notifications_rounded,
+        icon: AppIcons.notification,
         label: (ctx) => ctx.l10n.nav_notifications,
         onPanelTap: (ctx, ref) => NotificationQuickPanel.show(ctx),
         requiresLogin: true,
@@ -183,27 +169,37 @@ class NavEntryRegistry {
   ];
 }
 
-Widget _chatIcon(WidgetRef ref, {required bool selected}) {
+Widget _chatIcon(WidgetRef ref, bool _, Widget icon) {
   final unread = ref.watch(chatTotalUnreadProvider);
-  final icon = Icon(Symbols.forum_rounded, fill: selected ? 1 : 0);
   if (unread <= 0) return icon;
-  return Badge(label: Text(unread > 99 ? '99+' : '$unread'), child: icon);
+  return FluxBadge.count(count: unread, maxCount: 99, child: icon);
 }
 
-Widget _profileIcon(
-  BuildContext context,
-  WidgetRef ref, {
-  required bool selected,
-}) {
+Widget _profileIcon(WidgetRef ref, bool selected, Widget icon) {
   final user = ref.watch(currentUserProvider).value;
   final avatarUrl = user?.getAvatarUrl();
-  final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
-  if (hasAvatar) {
-    return SmartAvatar(
-      imageUrl: avatarUrl,
-      radius: 12,
-      fallbackText: user?.username,
-    );
+  if (avatarUrl == null || avatarUrl.isEmpty) return icon;
+  final avatar = SmartAvatar(
+    imageUrl: avatarUrl,
+    radius: 12,
+    fallbackText: user?.username,
+  );
+  // 头像没有填充态。底栏只在选中时沿头像外圈描边，保持原始尺寸。
+  final context = ref.context;
+  if (!selected ||
+      context.findAncestorWidgetOfExactType<FluxNavigationBar>() == null) {
+    return avatar;
   }
-  return Icon(Symbols.person_rounded, fill: selected ? 1 : 0);
+  return DecoratedBox(
+    decoration: ShapeDecoration(
+      shape: CircleBorder(
+        side: BorderSide(
+          color: context.emphasis.selected,
+          width: 1.5,
+          strokeAlign: BorderSide.strokeAlignOutside,
+        ),
+      ),
+    ),
+    child: avatar,
+  );
 }

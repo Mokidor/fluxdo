@@ -6,11 +6,8 @@ import '../modules/mini_apps/mini_app_engine.dart';
 
 import 'package:collection/collection.dart';
 import 'package:common_ui/common_ui.dart'
-    show
-        GlassEffectLevel,
-        PageTransitionStyle,
-        PredictiveBackCoordinator,
-        PredictiveBackMode;
+    show PageTransitionStyle, PredictiveBackCoordinator, PredictiveBackMode;
+import 'package:flux_ui/flux_ui.dart' show FluxNavigationLabelMode;
 import 'package:flutter/services.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
@@ -24,6 +21,7 @@ import '../navigation/nav_action_bus.dart';
 import '../services/network/request_scheduler_config.dart';
 import '../services/uploads/upload_settings.dart';
 import '../services/cf_challenge_service.dart';
+import '../services/cf_auto_tap/cf_native_click.dart';
 import '../services/log/log_writer.dart';
 import '../services/crash_context_reporter.dart';
 import '../services/emoji_handler.dart';
@@ -146,7 +144,7 @@ class AppPreferences {
   /// 自动填充登录凭证
   final bool autoFillLogin;
 
-  /// 在首页创作按钮上方显示独立刷新入口，默认关闭
+  /// 首页快捷刷新默认关闭。开启后显示独立刷新按钮，轻点可回到顶部并刷新当前列表。
   final bool homeRefreshButton;
 
   /// 移动端首页深拉打开应用广场；关闭时使用普通下拉刷新。
@@ -233,6 +231,9 @@ class AppPreferences {
   /// 拦截到 CF 盾时自动弹出验证页面
   final bool autoCfChallenge;
 
+  /// 验证页出现勾选框时替用户点（仅 Android，默认关闭）
+  final bool autoTapCfCheckbox;
+
   /// 相关链接默认展开
   final bool expandRelatedLinks;
 
@@ -277,9 +278,6 @@ class AppPreferences {
   /// `/captcha/hcaptcha/create.json` → `/hcaptcha/create.json`)。
   /// 站长改 mount path 时不发版即可改这里。
   final String? hcaptchaCreateEndpoint;
-
-  /// 对话框背景高斯模糊
-  final bool dialogBlur;
 
   /// 加解密工具箱：记住最近使用的加密密码（存系统安全存储）
   final bool cryptoRememberPassword;
@@ -335,17 +333,14 @@ class AppPreferences {
   /// 底栏入口 id 列表（顺序即显示顺序）
   final List<String> bottomNavIds;
 
-  /// 底栏：无字模式（仅手机底栏，只显示图标、隐藏文字标签）
-  final bool bottomNavLabelless;
+  /// 手机底栏的文字显示方式独立于悬浮或贴底样式。
+  final FluxNavigationLabelMode bottomNavLabelMode;
 
-  /// 底栏：悬浮底栏（仅手机底栏，宽度随入口数量自适应的悬浮胶囊）
+  /// 手机底栏默认悬浮，宽度随入口数量自适应，关闭后贴底。
   final bool bottomNavFloating;
 
-  /// 所有玻璃组件的总开关，不影响顶栏、弹窗背景或壁纸模糊。
-  final bool glassEnabled;
-
-  /// 玻璃效果能力档位。
-  final GlassEffectLevel glassEffectLevel;
+  /// 栏和浮层共用的背景模糊开关，壁纸模糊独立设置。
+  final bool backgroundBlurEnabled;
 
   /// Android 屏幕刷新率偏好（0 = auto/跟随系统，其它为目标刷新率，如 60 / 90 / 120）
   final int displayModeRefreshRate;
@@ -414,6 +409,7 @@ class AppPreferences {
     required this.hideBarOnScroll,
     required this.clearCacheOnExit,
     required this.autoCfChallenge,
+    this.autoTapCfCheckbox = false,
     required this.expandRelatedLinks,
     required this.aiSwipeEntry,
     this.topicBarAutoHide = true,
@@ -427,7 +423,6 @@ class AppPreferences {
     this.aiTranslationTargetLanguage,
     this.aiTranslationModelKey,
     this.hcaptchaCreateEndpoint,
-    required this.dialogBlur,
     required this.cryptoRememberPassword,
     required this.cryptoRecentAlgorithms,
     this.showSignatures = false,
@@ -446,10 +441,9 @@ class AppPreferences {
     required this.bottomSingleTapAction,
     required this.bottomDoubleTapAction,
     required this.bottomNavIds,
-    this.bottomNavLabelless = false,
-    this.bottomNavFloating = false,
-    this.glassEnabled = true,
-    this.glassEffectLevel = GlassEffectLevel.auto,
+    this.bottomNavLabelMode = FluxNavigationLabelMode.always,
+    this.bottomNavFloating = true,
+    this.backgroundBlurEnabled = true,
     this.displayModeRefreshRate = 0,
     this.progressGesturesEnabled = true,
     this.progressGestureSwipeUp = ProgressGestureAction.jumpToUnread,
@@ -492,6 +486,7 @@ class AppPreferences {
     bool? hideBarOnScroll,
     bool? clearCacheOnExit,
     bool? autoCfChallenge,
+    bool? autoTapCfCheckbox,
     bool? expandRelatedLinks,
     bool? aiSwipeEntry,
     bool? topicBarAutoHide,
@@ -505,7 +500,6 @@ class AppPreferences {
     Object? aiTranslationTargetLanguage = _unset,
     Object? aiTranslationModelKey = _unset,
     Object? hcaptchaCreateEndpoint = _unset,
-    bool? dialogBlur,
     bool? cryptoRememberPassword,
     List<String>? cryptoRecentAlgorithms,
     bool? showSignatures,
@@ -524,10 +518,9 @@ class AppPreferences {
     NavTapAction? bottomSingleTapAction,
     NavTapAction? bottomDoubleTapAction,
     List<String>? bottomNavIds,
-    bool? bottomNavLabelless,
+    FluxNavigationLabelMode? bottomNavLabelMode,
     bool? bottomNavFloating,
-    bool? glassEnabled,
-    GlassEffectLevel? glassEffectLevel,
+    bool? backgroundBlurEnabled,
     int? displayModeRefreshRate,
     bool? progressGesturesEnabled,
     ProgressGestureAction? progressGestureSwipeUp,
@@ -571,6 +564,7 @@ class AppPreferences {
       hideBarOnScroll: hideBarOnScroll ?? this.hideBarOnScroll,
       clearCacheOnExit: clearCacheOnExit ?? this.clearCacheOnExit,
       autoCfChallenge: autoCfChallenge ?? this.autoCfChallenge,
+      autoTapCfCheckbox: autoTapCfCheckbox ?? this.autoTapCfCheckbox,
       expandRelatedLinks: expandRelatedLinks ?? this.expandRelatedLinks,
       aiSwipeEntry: aiSwipeEntry ?? this.aiSwipeEntry,
       topicBarAutoHide: topicBarAutoHide ?? this.topicBarAutoHide,
@@ -594,7 +588,6 @@ class AppPreferences {
       hcaptchaCreateEndpoint: identical(hcaptchaCreateEndpoint, _unset)
           ? this.hcaptchaCreateEndpoint
           : hcaptchaCreateEndpoint as String?,
-      dialogBlur: dialogBlur ?? this.dialogBlur,
       cryptoRememberPassword:
           cryptoRememberPassword ?? this.cryptoRememberPassword,
       cryptoRecentAlgorithms:
@@ -619,10 +612,10 @@ class AppPreferences {
       bottomDoubleTapAction:
           bottomDoubleTapAction ?? this.bottomDoubleTapAction,
       bottomNavIds: bottomNavIds ?? this.bottomNavIds,
-      bottomNavLabelless: bottomNavLabelless ?? this.bottomNavLabelless,
+      bottomNavLabelMode: bottomNavLabelMode ?? this.bottomNavLabelMode,
       bottomNavFloating: bottomNavFloating ?? this.bottomNavFloating,
-      glassEnabled: glassEnabled ?? this.glassEnabled,
-      glassEffectLevel: glassEffectLevel ?? this.glassEffectLevel,
+      backgroundBlurEnabled:
+          backgroundBlurEnabled ?? this.backgroundBlurEnabled,
       displayModeRefreshRate:
           displayModeRefreshRate ?? this.displayModeRefreshRate,
       progressGesturesEnabled:
@@ -721,6 +714,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _hideBarOnScrollKey = 'pref_hide_bar_on_scroll';
   static const String _clearCacheOnExitKey = 'pref_clear_cache_on_exit';
   static const String _autoCfChallengeKey = 'pref_auto_cf_challenge';
+  static const String _autoTapCfCheckboxKey = 'pref_auto_tap_cf_checkbox';
   static const String _expandRelatedLinksKey = 'pref_expand_related_links';
   static const String _aiSwipeEntryKey = 'pref_ai_swipe_entry';
   static const String _topicBarAutoHideKey = 'pref_topic_bar_auto_hide';
@@ -737,7 +731,6 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _aiTranslationModelPrefKey = 'pref_ai_translation_model';
   static const String _hcaptchaCreateEndpointKey =
       'pref_hcaptcha_create_endpoint';
-  static const String _dialogBlurKey = 'pref_dialog_blur';
   static const String _cryptoRememberPasswordKey =
       'pref_crypto_remember_password';
   static const String _cryptoRecentAlgorithmsKey =
@@ -760,10 +753,11 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _bottomDoubleTapActionKey =
       'pref_bottom_double_tap_action';
   static const String _bottomNavIdsKey = 'pref_bottom_nav_ids';
-  static const String _bottomNavLabellessKey = 'pref_bottom_nav_labelless';
+  static const String _bottomNavLabelModeKey = 'pref_bottom_nav_label_mode';
+  static const String _legacyLabellessKey = 'pref_bottom_nav_labelless';
   static const String _bottomNavFloatingKey = 'pref_bottom_nav_floating';
-  static const String _glassEnabledKey = 'pref_glass_enabled';
-  static const String _glassEffectLevelKey = 'pref_glass_effect_level';
+  // 沿用原开关键，保留用户已有的选择。
+  static const String _backgroundBlurEnabledKey = 'pref_glass_enabled';
   static const String _displayModeRefreshRateKey =
       'pref_display_mode_refresh_rate';
   static const String _progressGesturesEnabledKey =
@@ -828,6 +822,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           hideBarOnScroll: _prefs.getBool(_hideBarOnScrollKey) ?? true,
           clearCacheOnExit: _prefs.getBool(_clearCacheOnExitKey) ?? false,
           autoCfChallenge: _prefs.getBool(_autoCfChallengeKey) ?? true,
+          autoTapCfCheckbox: _prefs.getBool(_autoTapCfCheckboxKey) ?? false,
           expandRelatedLinks: _prefs.getBool(_expandRelatedLinksKey) ?? false,
           aiSwipeEntry: _prefs.getBool(_aiSwipeEntryKey) ?? false,
           topicBarAutoHide: _prefs.getBool(_topicBarAutoHideKey) ?? true,
@@ -852,7 +847,6 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           ),
           aiTranslationModelKey: _prefs.getString(_aiTranslationModelPrefKey),
           hcaptchaCreateEndpoint: _prefs.getString(_hcaptchaCreateEndpointKey),
-          dialogBlur: _prefs.getBool(_dialogBlurKey) ?? true,
           cryptoRememberPassword:
               _prefs.getBool(_cryptoRememberPasswordKey) ?? false,
           cryptoRecentAlgorithms:
@@ -890,13 +884,10 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
             _prefs.getStringList(_bottomNavIdsKey) ??
                 const [NavEntryIds.home, NavEntryIds.profile],
           ),
-          bottomNavLabelless: _prefs.getBool(_bottomNavLabellessKey) ?? false,
-          bottomNavFloating: _prefs.getBool(_bottomNavFloatingKey) ?? false,
-          // 新全局策略默认自动开启；不继承废弃的底栏局部开关。
-          glassEnabled: _prefs.getBool(_glassEnabledKey) ?? true,
-          glassEffectLevel: GlassEffectLevel.fromStorage(
-            _prefs.getString(_glassEffectLevelKey),
-          ),
+          bottomNavLabelMode: _readBottomNavLabelMode(_prefs),
+          bottomNavFloating: _prefs.getBool(_bottomNavFloatingKey) ?? true,
+          backgroundBlurEnabled:
+              _prefs.getBool(_backgroundBlurEnabledKey) ?? true,
           displayModeRefreshRate:
               _prefs.getInt(_displayModeRefreshRateKey) ?? 0,
           progressGesturesEnabled:
@@ -940,6 +931,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     TopicCardStyleScope.current = state.topicCardStyle;
     EmojiHandler.setPreference(state.emojiStyle);
     CfChallengeService().autoVerifyEnabled = state.autoCfChallenge;
+    CfAutoTap.enabled = state.autoTapCfCheckbox;
     // CF 服务在「切兼容」询问里给用户第二条出路(关掉自动过盾),但它拿不到
     // Riverpod 容器,也不该自己写 SharedPreferences —— 这里把持久化通道注入。
     CfChallengeService().disableAutoVerifyRequest = () =>
@@ -1145,6 +1137,24 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     });
   }
 
+  Future<void> setAutoTapCfCheckbox(bool enabled) async {
+    if (state.autoTapCfCheckbox == enabled) return;
+    if (!await _prefs.setBool(_autoTapCfCheckboxKey, enabled)) {
+      throw StateError('保存自动点击验证勾选框设置失败');
+    }
+    final previous = state.autoTapCfCheckbox;
+    state = state.copyWith(autoTapCfCheckbox: enabled);
+    CfAutoTap.enabled = enabled;
+    LogWriter.instance.write({
+      'type': 'settings',
+      'event': 'network_setting_changed',
+      'setting': _autoTapCfCheckboxKey,
+      'previousValue': previous,
+      'value': enabled,
+      'persistent': true,
+    });
+  }
+
   Future<void> setExpandRelatedLinks(bool enabled) async {
     state = state.copyWith(expandRelatedLinks: enabled);
     await _prefs.setBool(_expandRelatedLinksKey, enabled);
@@ -1219,11 +1229,6 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     } else {
       await _prefs.setString(_aiTranslationModelPrefKey, key);
     }
-  }
-
-  Future<void> setDialogBlur(bool enabled) async {
-    state = state.copyWith(dialogBlur: enabled);
-    await _prefs.setBool(_dialogBlurKey, enabled);
   }
 
   Future<void> setCryptoRememberPassword(bool enabled) async {
@@ -1360,10 +1365,23 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     await _prefs.setStringList(_bottomNavIdsKey, ids);
   }
 
-  /// 底栏无字模式（仅手机底栏）
-  Future<void> setBottomNavLabelless(bool enabled) async {
-    state = state.copyWith(bottomNavLabelless: enabled);
-    await _prefs.setBool(_bottomNavLabellessKey, enabled);
+  static FluxNavigationLabelMode _readBottomNavLabelMode(
+    SharedPreferences prefs,
+  ) {
+    final raw = prefs.get(_bottomNavLabelModeKey);
+    // 仅在没有新设置时沿用旧版无字模式。
+    if (raw == null && prefs.getBool(_legacyLabellessKey) == true) {
+      return FluxNavigationLabelMode.never;
+    }
+    return FluxNavigationLabelMode.values.firstWhere(
+      (mode) => mode.name == raw,
+      orElse: () => FluxNavigationLabelMode.always,
+    );
+  }
+
+  Future<void> setBottomNavLabelMode(FluxNavigationLabelMode mode) async {
+    state = state.copyWith(bottomNavLabelMode: mode);
+    await _prefs.setString(_bottomNavLabelModeKey, mode.name);
   }
 
   /// 底栏悬浮样式（仅手机底栏）
@@ -1372,15 +1390,9 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     await _prefs.setBool(_bottomNavFloatingKey, enabled);
   }
 
-  /// 所有玻璃组件共用；保留档位，关闭后再开启不会重置选择。
-  Future<void> setGlassEnabled(bool enabled) async {
-    state = state.copyWith(glassEnabled: enabled);
-    await _prefs.setBool(_glassEnabledKey, enabled);
-  }
-
-  Future<void> setGlassEffectLevel(GlassEffectLevel level) async {
-    state = state.copyWith(glassEffectLevel: level);
-    await _prefs.setString(_glassEffectLevelKey, level.name);
+  Future<void> setBackgroundBlurEnabled(bool enabled) async {
+    state = state.copyWith(backgroundBlurEnabled: enabled);
+    await _prefs.setBool(_backgroundBlurEnabledKey, enabled);
   }
 
   /// 设置 Android 屏幕刷新率偏好（0 = auto，其它为目标刷新率整数）。

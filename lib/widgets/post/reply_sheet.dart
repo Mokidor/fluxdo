@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_submission_snapshot.dart';
 
 import '../markdown_editor/uploads/upload_task_labels.dart';
@@ -11,7 +14,6 @@ import 'package:fluxdo/widgets/markdown_editor/composer_draft_status.dart';
 
 import '../../utils/platform_utils.dart';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,7 +25,10 @@ import 'reply_submission.dart';
 import '../markdown_editor/composer_shortcuts.dart';
 import '../markdown_editor/composer_close_confirmation.dart';
 import '../markdown_editor/composer_switch_fade.dart';
+import '../markdown_editor/composer_target.dart';
 import '../markdown_editor/composer_workbench.dart';
+import '../markdown_editor/composer_chrome.dart';
+import '../markdown_editor/composer_message_banner.dart';
 import '../markdown_editor/composer_header_actions.dart';
 import '../common/character_counts_overlay.dart';
 import '../markdown_editor/composer_view_mode_switcher.dart';
@@ -38,6 +43,7 @@ import '../../pages/topic_detail_page/topic_detail_page.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../providers/category_provider.dart';
 import '../../services/composer_min_length_resolver.dart';
+import '../../services/composer_message_controller.dart';
 import '../../models/pending_post.dart';
 import '../../services/discourse/discourse_service.dart';
 import '../../services/ai_post_review_service.dart';
@@ -59,8 +65,6 @@ import '../../utils/dialog_utils.dart';
 import '../../providers/shortcut_provider.dart';
 import '../ai/ai_post_review_button.dart';
 import '../common/emoji_text.dart';
-
-import 'package:m3e_ui/m3e_ui.dart';
 
 /// Windows 平台视图从 Widget 树移除到 WebView2 Controller 真正析构存在
 /// 明显时间差。若立即弹出编辑器，旧 SVG WebView 的析构会和输入框首帧、
@@ -101,6 +105,7 @@ Future<Post?> showReplySheet({
   String? draftKey,
   Future<Draft?>? preloadedDraftFuture,
   Future<void>? draftReleased,
+  ComposerMessageController? composerMessage,
   String? initialContent,
 
   /// [initialContent] 是从快捷回复带来的完整正文：以它为准，不与已存草稿
@@ -119,7 +124,6 @@ Future<Post?> showReplySheet({
   Rect? morphFrom,
   double morphFromRadius = 0,
   Color? morphFromColor,
-  MorphSheetAnchor? Function()? returnAnchor,
   VoidCallback? onHandoffComplete,
 
   /// 起点元素截图与「弹层已接替起点」回调，见 [showAppMorphSheet]
@@ -141,6 +145,7 @@ Future<Post?> showReplySheet({
       draftKey: draftKey,
       preloadedDraftFuture: preloadedDraftFuture,
       draftReleased: draftReleased,
+      composerMessage: composerMessage,
       initialContent: initialContent,
       initialContentIsComplete: initialContentIsComplete,
       initialTitle: initialTitle,
@@ -156,7 +161,6 @@ Future<Post?> showReplySheet({
         fromRect: morphFrom,
         fromRadius: morphFromRadius,
         fromColor: morphFromColor,
-        returnAnchor: returnAnchor,
         onHandoffComplete: onHandoffComplete,
         fromSnapshot: morphFromSnapshot,
         onHandoffStart: onHandoffStart,
@@ -169,11 +173,8 @@ Future<Post?> showReplySheet({
       isScrollControlled: true,
       respectPopScopeOnDrag: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       shortcutSurface: shortcutSurface,
-      // 动态帖子位于弹层下方时，全屏实时模糊会被每个动画帧重新计算，
-      // 与编辑器同步 cook 叠加后可同时打满 GPU 和 UI isolate。
-      blur: false,
       builder: buildSheet,
     );
   } finally {
@@ -206,9 +207,8 @@ Future<Post?> showEditSheet({
       isScrollControlled: true,
       respectPopScopeOnDrag: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       shortcutSurface: shortcutSurface,
-      blur: false,
       builder: (context) => ReplySheet(
         topicId: topicId,
         categoryId: categoryId,
@@ -235,6 +235,9 @@ class ReplySheet extends ConsumerStatefulWidget {
   final Future<Draft?>? preloadedDraftFuture; // 预加载的草稿
   /// 前一位编辑器的保存或删除完成后，才能读取同一份本地和远端草稿。
   final Future<void>? draftReleased;
+
+  /// 快捷回复展开时移交给本弹框；停靠时由停靠控制器持有，跨正文重建复用。
+  final ComposerMessageController? composerMessage;
   final String? initialContent; // 预填内容（划词引用时使用）
 
   /// [initialContent] 为完整正文（从快捷回复展开），不与已存草稿拼接
@@ -264,6 +267,7 @@ class ReplySheet extends ConsumerStatefulWidget {
     this.editPost,
     this.preloadedDraftFuture,
     this.draftReleased,
+    this.composerMessage,
     this.initialContent,
     this.initialContentIsComplete = false,
     this.initialTitle,
@@ -410,7 +414,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
 
   /// 预览渲染。与 MarkdownEditor 内部预览同款（MarkdownBody + 空态文案），
   /// 但对富文本/源码两种模式都生效。
-  Widget _buildPreview(ThemeData theme) {
+  Widget _buildPreview(FluxThemeData theme) {
     final text = _contentController.text;
     return SingleChildScrollView(
       key: const ValueKey('reply-preview'),
@@ -427,6 +431,9 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
             )
           : MarkdownBody(
               data: text,
+              calendarController: _richModeEnabled && !_richFallback
+                  ? null
+                  : _contentController,
               // 富文本通过图片菜单修改尺寸；直接改 raw 会使语义镜像失效。
               onImageScaleChanged: _richModeEnabled && !_richFallback
                   ? null
@@ -527,19 +534,19 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   }
 
   Widget _buildReplyContext() {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final target = widget.replyToPost;
     final title = widget.topicTitle?.trim();
     final (label, icon) = _isEditMode
-        ? ('#${widget.editPost!.postNumber}', Symbols.edit_rounded)
+        ? ('#${widget.editPost!.postNumber}', AppIcons.compose)
         : _isPrivateMessage && _recipients.isNotEmpty
-        ? (_recipients.map((name) => '@$name').join(', '), Symbols.mail_rounded)
+        ? (_recipients.map((name) => '@$name').join(', '), AppIcons.mail)
         : target != null
-        ? ('@${target.username} · #${target.postNumber}', Symbols.reply_rounded)
+        ? ('@${target.username} · #${target.postNumber}', AppIcons.reply)
         : title != null && title.isNotEmpty
-        ? (title, Symbols.reply_rounded)
+        ? (title, AppIcons.reply)
         : (_viewMode.label, _viewMode.icon);
-    return Tooltip(
+    return FluxTooltip(
       message: label,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -601,6 +608,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     double? minimumTitleWidth,
   }) => ComposerHeaderActions(
     availableWidth: availableWidth,
+    endInset: 0,
     minimumTitleWidth: minimumTitleWidth,
     submitLabel: _isEditMode
         ? context.l10n.common_save
@@ -631,7 +639,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
 
   bool _replyModeMenuOpen = false;
 
-  Widget _buildReplyModeChevron(ThemeData theme) {
+  Widget _buildReplyModeChevron(FluxThemeData theme) {
     final animate =
         !(MediaQuery.disableAnimationsOf(context) ||
             MediaQuery.reduceMotionOf(context));
@@ -639,24 +647,24 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       turns: _replyModeMenuOpen ? 0.5 : 0,
       duration: animate ? const Duration(milliseconds: 180) : Duration.zero,
       curve: Curves.easeOutCubic,
-      child: Icon(
-        AppIcons.expandMore,
+      child: AppIcon(
+        AppIcons.chevronDown,
         size: 18,
         color: theme.colorScheme.onSurfaceVariant,
       ),
     );
   }
 
-  Widget _wrapReplyModeMenu(ThemeData theme, {required Widget child}) {
+  Widget _wrapReplyModeMenu(FluxThemeData theme, {required Widget child}) {
     final colors = theme.colorScheme;
     final shadows = context.themeStyle.shadows;
     final triggerRadius = context.shapes.borderRadius(10);
     final animate =
         !(MediaQuery.disableAnimationsOf(context) ||
             MediaQuery.reduceMotionOf(context));
-    return SwipeDismissiblePopupMenuButton<bool>(
+    return FluxMenuButton<bool>(
       tooltip: context.l10n.post_switchReplyType,
-      position: PopupMenuPosition.under,
+      position: FluxMenuPosition.under,
       offset: const Offset(0, 12),
       padding: EdgeInsets.zero,
       menuPadding: const EdgeInsets.symmetric(vertical: 4),
@@ -665,7 +673,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       color: colors.surfaceContainer,
       elevation: shadows ? 3 : 0,
       shadowColor: colors.shadow.withValues(alpha: .24),
-      surfaceTintColor: Colors.transparent,
+      surfaceTintColor: FluxSwatches.transparent,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(12),
         side: BorderSide(
@@ -691,13 +699,13 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
         _replyAsLinkedTopic();
       },
       itemBuilder: (context) => [
-        PopupMenuItem<bool>(
+        FluxMenuItem<bool>(
           value: true,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
+              AppIcon(
                 AppIcons.openInNew,
                 size: 18,
                 color: colors.onSurfaceVariant,
@@ -737,7 +745,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
         decoration: ShapeDecoration(
           color: _replyModeMenuOpen
               ? colors.onSurface.withValues(alpha: 0.08)
-              : Colors.transparent,
+              : FluxSwatches.transparent,
           shape: RoundedSuperellipseBorder(borderRadius: triggerRadius),
         ),
         child: child,
@@ -746,7 +754,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   }
 
   Widget _buildHeaderTitle(
-    ThemeData theme, {
+    FluxThemeData theme, {
     TextStyle? style,
     bool wrapTarget = false,
   }) {
@@ -783,7 +791,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
           ),
           const SizedBox(width: 8),
         ] else if (canSwitch) ...[
-          Icon(
+          AppIcon(
             AppIcons.reply,
             size: 18,
             color: theme.colorScheme.onSurfaceVariant,
@@ -793,7 +801,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
         Flexible(
           child: canSwitch
               ? titleText
-              : Tooltip(message: label, child: titleText),
+              : FluxTooltip(message: label, child: titleText),
         ),
         if (canSwitch) ...[
           const SizedBox(width: 4),
@@ -863,7 +871,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     }
   }
 
-  Widget _buildResponsiveHeader(ThemeData theme, double width) {
+  Widget _buildResponsiveHeader(FluxThemeData theme, double width) {
     final target = widget.replyToPost;
     final canSwitch = _canReplyAsLinkedTopic;
     final compactTarget =
@@ -888,10 +896,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       )..layout();
       // 计入头像、间距，以及可切换时触发区留白与下拉箭头，决定是否给长用户名独占一行。
       titleWidth =
-          painter.width.ceilToDouble() +
-          24 +
-          8 +
-          (canSwitch ? 16 + 4 + 18 : 0);
+          painter.width.ceilToDouble() + 24 + 8 + (canSwitch ? 16 + 4 + 18 : 0);
       painter.dispose();
     }
     // 56 navigation + title margins + 44 more + 8 gap + 48 submit + 16 trailing.
@@ -904,7 +909,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
+                AppIcon(
                   AppIcons.reply,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,
@@ -928,14 +933,16 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: kToolbarHeight,
-          child: AppBar(
+          height: FluxPageBar.standardHeight,
+          child: FluxPageBar(
             key: const ValueKey('reply-composer-header'),
+            // 右侧留白由顶栏提供，操作组底色只覆盖按钮。
+            actionsPadding: const EdgeInsetsDirectional.only(end: 16),
             primary: false,
             centerTitle: false,
             automaticallyImplyLeading: false,
             titleSpacing: canSwitch ? 0 : 4,
-            leading: CloseButton(
+            leading: AppCloseButton(
               onPressed: () => _docked
                   ? _closeWithCurrentContent(null)
                   : Navigator.of(context).maybePop(),
@@ -943,8 +950,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
             title: separateTarget
                 ? separateHeaderTitle
                 : _buildHeaderTitle(theme, style: style),
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
+            backgroundColor: FluxSwatches.transparent,
+            surfaceTintColor: FluxSwatches.transparent,
             elevation: 0,
             scrolledUnderElevation: 0,
             actions: [
@@ -1035,6 +1042,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   bool get _isInPrivateMessageContext =>
       _isPrivateMessage || widget.isPrivateMessageTopic == true;
   bool get _isEditMode => widget.editPost != null;
+  ComposerMessageController? _composerMessage;
 
   /// 当前正文最小字数（含 warden 等站点插件按分类的改写）
   ///
@@ -1075,6 +1083,15 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       if (widget.initialTitle != null && widget.initialTitle!.isNotEmpty) {
         _titleController.text = widget.initialTitle!;
       }
+      if (!_isPrivateMessage && widget.topicId != null) {
+        _composerMessage =
+            widget.composerMessage ??
+            ComposerMessageController(
+              topicId: widget.topicId,
+              postId: widget.replyToPost?.id,
+            );
+        _composerMessage!.bodyChanged(_contentController.text, restoring: true);
+      }
       // 非编辑模式：初始化草稿控制器并加载草稿
       _initDraftController();
     }
@@ -1090,7 +1107,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     _titleController.addListener(_onContentChanged);
     // 字数计数器单独监听：编辑模式下 _onContentChanged 会直接 return，
     // 但计数器在编辑帖子时同样需要实时更新
-    _contentController.addListener(_onContentLengthChanged);
+    _contentController.addListener(_syncBodyState);
     _loadMinPostLength();
     _draftLifecycle = AppLifecycleListener(
       onInactive: _flushDraftForLifecycle,
@@ -1274,15 +1291,16 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   Future<void> _discardDraft() async {
     final confirm = await showAppDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(context.l10n.post_discardTitle),
         content: Text(context.l10n.post_discardConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context, false),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(context, true),
             child: Text(context.l10n.common_discard),
           ),
@@ -1326,9 +1344,12 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     setState(() {});
   }
 
-  /// 内容变化时触发草稿保存
-  /// 同步正文长度到计数器
-  void _onContentLengthChanged() {
+  /// 同步正文输入状态。等长替换也能触发延迟提示。
+  void _syncBodyState() {
+    _composerMessage?.bodyChanged(
+      _contentController.text,
+      restoring: _restoringDraft,
+    );
     final length = _contentController.text.length;
     if (length == _contentLength) return;
     setState(() => _contentLength = length);
@@ -1533,7 +1554,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     _draftLifecycle?.dispose();
     _contentController.removeListener(_onContentChanged);
     _titleController.removeListener(_onContentChanged);
-    _contentController.removeListener(_onContentLengthChanged);
+    _contentController.removeListener(_syncBodyState);
+    if (!_docked || widget.composerMessage == null) _composerMessage?.dispose();
     _settleDraft();
     final draft = _draftController;
     if (_isLoadingDraft && _closingWrite != null && draft != null) {
@@ -1555,11 +1577,12 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   void _showError(String message) {
     showAppDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(context.l10n.common_hint),
         content: Text(message),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common_confirm),
           ),
@@ -1590,8 +1613,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
 
   bool _warnAboutPendingUploads() {
     if (_hasPendingUploads) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
+      FluxMessenger.of(context).show(
+        FluxMessage(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
       );
       return true;
     }
@@ -1726,6 +1749,17 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     }
   }
 
+  Widget? _buildComposerMessage() {
+    final message = _composerMessage;
+    if (message == null) return null;
+    return ComposerReadingPadding(
+      child: ComposerMessageBanner(
+        controller: message,
+        margin: const EdgeInsets.only(top: 12),
+      ),
+    );
+  }
+
   Widget _buildDraftRestoreBanner(Draft draft, {required bool desktop}) =>
       ComposerDraftRestoreBanner(
         draft: draft,
@@ -1745,316 +1779,280 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   @override
   Widget build(BuildContext context) {
     _richModeEnabled = ref.watch(preferencesProvider).useRichComposer;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    // 使用 FractionallySizedBox 固定 0.95 高度
-    // 普通弹框由路由避让顶部，变形弹框在这里避让；底部由编辑器或预览处理。
-    // CallbackShortcuts 包整个弹层:Cmd/Ctrl+Enter 提交(对齐 Discourse
-    // composer),焦点在标题输入框时同样生效;守卫与发送按钮一致。
-    // 停靠形态高度由宿主决定：不占 95%、不处理顶部安全区
-    final sheet = SafeArea(
-      top: !_docked,
-      bottom: false,
-      child: FractionallySizedBox(
-        heightFactor: _docked ? 1 : 0.95,
-        alignment: Alignment.bottomCenter,
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          resizeToAvoidBottomInset: false,
-          // ReactivePopScope 用于处理表情面板开启与未保存内容时的返回逻辑。
-          // 非活跃富文本且无未保存编辑时同步放行，支持 Android 预测式返回；
-          // 正文一旦修改同帧同步翻回拦截，新回复草稿则在关闭时自动保存或清理。
-          body: ReactivePopScope<dynamic>(
-            listenable: _contentController,
-            canPop: () {
-              final richActive =
-                  _richModeEnabled && !_richFallback && !_showPreview;
-              final hasUnsavedEdit =
-                  _isEditMode &&
-                  _contentController.text != (_originalContent ?? '');
-              return _docked
-                  ? !_showEmojiPanel
-                  : (_allowClose || (!richActive && !hasUnsavedEdit)) &&
-                        !_showEmojiPanel;
-            },
-            onPopInvokedWithResult: (bool didPop, dynamic result) async {
-              if (didPop) {
-                if (widget.onDraftClosed != null) _settleDraft();
-                return;
-              }
-              if (!_showEmojiPanel) {
-                _closeWithCurrentContent(result);
-                return;
-              }
-              if (_showEmojiPanel) {
-                _editorKey.currentState?.closeEmojiPanel();
-                _richKey.currentState?.closeEmojiPanel();
-                setState(() => _showEmojiPanel = false);
-              }
-            },
-            child: Stack(
-              children: [
-                Container(
-                  decoration: ShapeDecoration(
-                    color: theme.colorScheme.surface,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: BorderRadius.vertical(
-                        top: context.shapes.radius(16),
+    Widget editor(BuildContext context, BorderRadius radius) => FluxScaffold(
+      backgroundColor: FluxSwatches.transparent,
+      resizeToAvoidBottomInset: false,
+      // ReactivePopScope 用于处理表情面板开启与未保存内容时的返回逻辑。
+      // 非活跃富文本且无未保存编辑时同步放行，支持 Android 预测式返回；
+      // 正文一旦修改同帧同步翻回拦截，新回复草稿则在关闭时自动保存或清理。
+      body: ReactivePopScope<dynamic>(
+        listenable: _contentController,
+        canPop: () {
+          final richActive =
+              _richModeEnabled && !_richFallback && !_showPreview;
+          final hasUnsavedEdit =
+              _isEditMode &&
+              _contentController.text != (_originalContent ?? '');
+          return _docked
+              ? !_showEmojiPanel
+              : (_allowClose || (!richActive && !hasUnsavedEdit)) &&
+                    !_showEmojiPanel;
+        },
+        onPopInvokedWithResult: (bool didPop, dynamic result) async {
+          if (didPop) {
+            if (widget.onDraftClosed != null) _settleDraft();
+            return;
+          }
+          if (!_showEmojiPanel) {
+            _closeWithCurrentContent(result);
+            return;
+          }
+          if (_showEmojiPanel) {
+            _editorKey.currentState?.closeEmojiPanel();
+            _richKey.currentState?.closeEmojiPanel();
+            setState(() => _showEmojiPanel = false);
+          }
+        },
+        child: FluxSheetScaffold(
+          expandToFill: true,
+          showDragHandle: false,
+          showCloseButton: false,
+          bottomSafeArea: false,
+          borderRadius: radius,
+          contentPadding: EdgeInsets.zero,
+          header: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 顶栏上缘保留可下拉的区域。
+              if (!_docked) const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, bounds) =>
+                    _buildResponsiveHeader(theme, bounds.maxWidth),
+              ),
+
+              FluxDivider(
+                height: 1,
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+            ],
+          ),
+
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  // 新建私信：所有入口都可增删收件人，预设对象保留为首个 chip。
+                  if (_canEditRecipients)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: PmRecipientField(
+                        recipients: _recipients,
+                        autofocus: widget.targetUsername == null,
+                        onChanged: _onRecipientsChanged,
+                      ),
+                    ),
+                  // 私信标题输入框（仅私信模式）
+                  if (_isPrivateMessage) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: FluxTextField(
+                        controller: _titleController,
+                        decoration: FluxInputDecoration(
+                          hintText: context.l10n.common_title,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                          ),
+                        ).withoutBorder(),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                        textInputAction: TextInputAction.next,
+                        onTap: () {
+                          if (_showEmojiPanel) {
+                            _editorKey.currentState?.closeEmojiPanel();
+                            _richKey.currentState?.closeEmojiPanel();
+                            setState(() => _showEmojiPanel = false);
+                          }
+                        },
+                      ),
+                    ),
+                    FluxDivider(
+                      height: 1,
+                      color: theme.colorScheme.outlineVariant.withValues(
+                        alpha: 0.2,
+                      ),
+                    ),
+                  ],
+
+                  // 2. 编辑器区域(feature flag:富文本 / markdown;
+                  // ComposerSwitchFade 无并存直切+淡入 —— 防双模
+                  // 并存 IME 交接竞态,说明见 create_topic_page)
+                  Expanded(
+                    child: ComposerPreviewPane(
+                      previewing: _showPreview,
+                      preview: _buildPreview(theme),
+                      editor: ComposerSwitchFade(
+                        target: ComposerTarget(
+                          titleController: _isPrivateMessage
+                              ? _titleController
+                              : null,
+                          topicId: widget.topicId,
+                          topicTitle: widget.topicTitle,
+                          replyTo: widget.replyToPost,
+                          canQuote: !_isEditMode && widget.topicId != null,
+                          isPmWithNonHumanUser: widget.isPmWithNonHumanUser,
+                          canHostEvent:
+                              _isPrivateMessage ||
+                              widget.editPost?.postNumber == 1,
+                        ),
+                        controller: _switchTransition,
+                        child:
+                            (ref.watch(
+                                  preferencesProvider.select(
+                                    (p) => p.useRichComposer,
+                                  ),
+                                ) &&
+                                !_richFallback)
+                            // 富文本的初始导入是一次性的(不监听 controller
+                            // 后续变化)——编辑原帖 raw / 草稿加载完成前挂载
+                            // 会用空 controller 建空文档,之后镜像回写覆盖
+                            // 真内容(毁帖)。内容源就绪后才挂;占位留空,
+                            // 加载视觉由草稿遮罩/RichComposer 自身统一提供
+                            // (双 spinner 叠影)。
+                            // 入场动画结束前也先不挂（构建重，避免掉帧）；
+                            // 从快捷回复展开时正文已确定，不必等草稿
+                            ? ((!_routeSettled ||
+                                      _isLoadingRaw ||
+                                      (_isLoadingDraft &&
+                                          !_reloadingDraft &&
+                                          !widget.initialContentIsComplete))
+                                  ? const SizedBox.shrink()
+                                  : RichComposerEditor(
+                                      key: _richKey,
+                                      initialScrollFraction:
+                                          _pendingSwitchScrollFraction,
+                                      initialHeldKeyboardHeight:
+                                          _pendingSwitchHeldKeyboardHeight,
+                                      onReady: _handleRichEditorReady,
+                                      header: _buildComposerMessage(),
+                                      metaBar: PlatformUtils.isDesktop
+                                          ? null
+                                          : _buildReplyContext(),
+                                      toolbarBanner:
+                                          _pendingRestoreDraft != null
+                                          ? _buildDraftRestoreBanner(
+                                              _pendingRestoreDraft!,
+                                              desktop: PlatformUtils.isDesktop,
+                                            )
+                                          : null,
+                                      onSwitchToSource: () =>
+                                          _setViewMode(ComposerViewMode.source),
+                                      controller: _contentController,
+                                      focusNode: _richFocusNode,
+                                      hintText: context.l10n.editor_hintText,
+                                      bodyOverlay: _buildBodyOverlay(),
+                                      emojiPanelHeight: _emojiPanelHeight,
+                                      onEmojiPanelChanged: (show) {
+                                        setState(() => _showEmojiPanel = show);
+                                      },
+                                      mentionDataSource: (term) =>
+                                          DiscourseService().searchUsers(
+                                            term: term,
+                                            topicId: widget.topicId,
+                                            categoryId: widget.categoryId,
+                                            includeGroups:
+                                                !_isInPrivateMessageContext,
+                                          ),
+                                      onFallbackToPlain: () {
+                                        if (!mounted) return;
+                                        final token = _pendingSwitchToken;
+                                        _pendingSwitchToken = null;
+                                        _switchTransition.markReady(token);
+                                        final restoreFocus =
+                                            _pendingFocusAfterSwitch;
+                                        _pendingFocusAfterSwitch = false;
+                                        final notify = _pendingRichSwitch;
+                                        _pendingRichSwitch = false;
+                                        setState(() => _richFallback = true);
+                                        if (restoreFocus) {
+                                          WidgetsBinding.instance
+                                              .addPostFrameCallback((_) {
+                                                if (mounted) {
+                                                  _contentFocusNode
+                                                      .requestFocus();
+                                                }
+                                              });
+                                        }
+                                        if (notify) {
+                                          ToastService.showInfo(
+                                            S.current.composer_richSwitchFailed,
+                                          );
+                                        }
+                                      },
+                                      // 模式切换由编辑台承载。
+                                    ))
+                            : MarkdownEditor(
+                                key: _editorKey,
+                                autofocus: _pendingFocusAfterSwitch,
+                                initialScrollFraction:
+                                    _pendingSwitchScrollFraction,
+                                initialHeldKeyboardHeight:
+                                    _pendingSwitchHeldKeyboardHeight,
+                                header: _buildComposerMessage(),
+                                metaBar: PlatformUtils.isDesktop
+                                    ? null
+                                    : _buildReplyContext(),
+                                toolbarBanner: _pendingRestoreDraft != null
+                                    ? _buildDraftRestoreBanner(
+                                        _pendingRestoreDraft!,
+                                        desktop: PlatformUtils.isDesktop,
+                                      )
+                                    : null,
+                                onSwitchToRich:
+                                    ref
+                                        .watch(preferencesProvider)
+                                        .useRichComposer
+                                    ? () => _setViewMode(ComposerViewMode.rich)
+                                    : null,
+                                controller: _contentController,
+                                focusNode: _sourceFocusNode,
+                                hintText: context.l10n.editor_hintText,
+                                expands: true,
+                                // 预览已由头部切换器统一承载(对富文本也生效)
+                                showPreviewButton: false,
+                                bodyOverlay: _buildBodyOverlay(),
+                                emojiPanelHeight: _emojiPanelHeight,
+                                onEmojiPanelChanged: (show) {
+                                  setState(() => _showEmojiPanel = show);
+                                },
+                                mentionDataSource:
+                                    (term) => DiscourseService().searchUsers(
+                                      term: term,
+                                      topicId: widget.topicId,
+                                      categoryId: widget.categoryId,
+                                      includeGroups: !_isInPrivateMessageContext, // 私信不允许提及群组
+                                    ),
+                              ),
                       ),
                     ),
                   ),
-                  child: Column(
-                    children: [
-                      // 1. 顶部 Header (固定)
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // 拖拽手柄（停靠形态由宿主提供调高手柄，不重复画）
-                          if (!_docked)
-                            Container(
-                              width: 32,
-                              height: 4,
-                              margin: const EdgeInsets.only(top: 12, bottom: 8),
-                              decoration: ShapeDecoration(
-                                color: theme.colorScheme.outlineVariant,
-                                shape: RoundedSuperellipseBorder(
-                                  borderRadius: context.shapes.borderRadius(2),
-                                ),
-                              ),
-                            ),
-
-                          LayoutBuilder(
-                            builder: (context, bounds) =>
-                                _buildResponsiveHeader(theme, bounds.maxWidth),
-                          ),
-
-                          Divider(
-                            height: 1,
-                            color: theme.colorScheme.outlineVariant.withValues(
-                              alpha: 0.5,
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      // 新建私信：所有入口都可增删收件人，预设对象保留为首个 chip。
-                      if (_canEditRecipients)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                          child: PmRecipientField(
-                            recipients: _recipients,
-                            autofocus: widget.targetUsername == null,
-                            onChanged: _onRecipientsChanged,
-                          ),
-                        ),
-                      // 私信标题输入框（仅私信模式）
-                      if (_isPrivateMessage) ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: TextField(
-                            controller: _titleController,
-                            decoration: InputDecoration(
-                              hintText: context.l10n.common_title,
-                              contentPadding: const EdgeInsets.symmetric(
-                                vertical: 12,
-                              ),
-                            ).withoutBorder(),
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                            textInputAction: TextInputAction.next,
-                            onTap: () {
-                              if (_showEmojiPanel) {
-                                _editorKey.currentState?.closeEmojiPanel();
-                                _richKey.currentState?.closeEmojiPanel();
-                                setState(() => _showEmojiPanel = false);
-                              }
-                            },
-                          ),
-                        ),
-                        Divider(
-                          height: 1,
-                          color: theme.colorScheme.outlineVariant.withValues(
-                            alpha: 0.2,
-                          ),
-                        ),
-                      ],
-
-                      // 2. 编辑器区域(feature flag:富文本 / markdown;
-                      // ComposerSwitchFade 无并存直切+淡入 —— 防双模
-                      // 并存 IME 交接竞态,说明见 create_topic_page)
-                      Expanded(
-                        child: ComposerPreviewPane(
-                          previewing: _showPreview,
-                          preview: _buildPreview(theme),
-                          editor: ComposerSwitchFade(
-                            controller: _switchTransition,
-                            child:
-                                (ref.watch(
-                                      preferencesProvider.select(
-                                        (p) => p.useRichComposer,
-                                      ),
-                                    ) &&
-                                    !_richFallback)
-                                // 富文本的初始导入是一次性的(不监听 controller
-                                // 后续变化)——编辑原帖 raw / 草稿加载完成前挂载
-                                // 会用空 controller 建空文档,之后镜像回写覆盖
-                                // 真内容(毁帖)。内容源就绪后才挂;占位留空,
-                                // 加载视觉由草稿遮罩/RichComposer 自身统一提供
-                                // (双 spinner 叠影)。
-                                // 入场动画结束前也先不挂（构建重，避免掉帧）；
-                                // 从快捷回复展开时正文已确定，不必等草稿
-                                ? ((!_routeSettled ||
-                                          _isLoadingRaw ||
-                                          (_isLoadingDraft &&
-                                              !_reloadingDraft &&
-                                              !widget.initialContentIsComplete))
-                                      ? const SizedBox.shrink()
-                                      : RichComposerEditor(
-                                          key: _richKey,
-                                          initialScrollFraction:
-                                              _pendingSwitchScrollFraction,
-                                          initialHeldKeyboardHeight:
-                                              _pendingSwitchHeldKeyboardHeight,
-                                          onReady: _handleRichEditorReady,
-                                          metaBar: PlatformUtils.isDesktop
-                                              ? null
-                                              : _buildReplyContext(),
-                                          toolbarBanner:
-                                              _pendingRestoreDraft != null
-                                              ? _buildDraftRestoreBanner(
-                                                  _pendingRestoreDraft!,
-                                                  desktop:
-                                                      PlatformUtils.isDesktop,
-                                                )
-                                              : null,
-                                          onSwitchToSource: () => _setViewMode(
-                                            ComposerViewMode.source,
-                                          ),
-                                          controller: _contentController,
-                                          focusNode: _richFocusNode,
-                                          hintText:
-                                              context.l10n.editor_hintText,
-                                          bodyOverlay: _buildBodyOverlay(),
-                                          emojiPanelHeight: _emojiPanelHeight,
-                                          onEmojiPanelChanged: (show) {
-                                            setState(
-                                              () => _showEmojiPanel = show,
-                                            );
-                                          },
-                                          mentionDataSource: (term) =>
-                                              DiscourseService().searchUsers(
-                                                term: term,
-                                                topicId: widget.topicId,
-                                                categoryId: widget.categoryId,
-                                                includeGroups:
-                                                    !_isInPrivateMessageContext,
-                                              ),
-                                          onFallbackToPlain: () {
-                                            if (!mounted) return;
-                                            final token = _pendingSwitchToken;
-                                            _pendingSwitchToken = null;
-                                            _switchTransition.markReady(token);
-                                            final restoreFocus =
-                                                _pendingFocusAfterSwitch;
-                                            _pendingFocusAfterSwitch = false;
-                                            final notify = _pendingRichSwitch;
-                                            _pendingRichSwitch = false;
-                                            setState(
-                                              () => _richFallback = true,
-                                            );
-                                            if (restoreFocus) {
-                                              WidgetsBinding.instance
-                                                  .addPostFrameCallback((_) {
-                                                    if (mounted) {
-                                                      _contentFocusNode
-                                                          .requestFocus();
-                                                    }
-                                                  });
-                                            }
-                                            if (notify) {
-                                              ToastService.showInfo(
-                                                S
-                                                    .current
-                                                    .composer_richSwitchFailed,
-                                              );
-                                            }
-                                          },
-                                          // 模式切换由编辑台承载。
-                                        ))
-                                : MarkdownEditor(
-                                    key: _editorKey,
-                                    autofocus: _pendingFocusAfterSwitch,
-                                    initialScrollFraction:
-                                        _pendingSwitchScrollFraction,
-                                    initialHeldKeyboardHeight:
-                                        _pendingSwitchHeldKeyboardHeight,
-                                    metaBar: PlatformUtils.isDesktop
-                                        ? null
-                                        : _buildReplyContext(),
-                                    toolbarBanner: _pendingRestoreDraft != null
-                                        ? _buildDraftRestoreBanner(
-                                            _pendingRestoreDraft!,
-                                            desktop: PlatformUtils.isDesktop,
-                                          )
-                                        : null,
-                                    onSwitchToRich:
-                                        ref
-                                            .watch(preferencesProvider)
-                                            .useRichComposer
-                                        ? () => _setViewMode(
-                                            ComposerViewMode.rich,
-                                          )
-                                        : null,
-                                    controller: _contentController,
-                                    focusNode: _sourceFocusNode,
-                                    hintText: context.l10n.editor_hintText,
-                                    expands: true,
-                                    // 预览已由头部切换器统一承载(对富文本也生效)
-                                    showPreviewButton: false,
-                                    bodyOverlay: _buildBodyOverlay(),
-                                    emojiPanelHeight: _emojiPanelHeight,
-                                    onEmojiPanelChanged: (show) {
-                                      setState(() => _showEmojiPanel = show);
-                                    },
-                                    mentionDataSource: (term) =>
-                                        DiscourseService().searchUsers(
-                                          term: term,
-                                          topicId: widget.topicId,
-                                          categoryId: widget.categoryId,
-                                          includeGroups:
-                                              !_isInPrivateMessageContext, // 私信不允许提及群组
-                                        ),
-                                  ),
-                          ),
-                        ),
-                      ),
-                    ],
+                ],
+              ),
+              // 草稿加载遮罩（加载超过一小段时间才淡入）
+              if (_isLoadingDraft && _loadingOverlayVisible)
+                Positioned.fill(
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: 1),
+                    duration: const Duration(milliseconds: 160),
+                    builder: (context, opacity, child) =>
+                        Opacity(opacity: opacity, child: child),
+                    child: ColoredBox(
+                      color: theme.colorScheme.surface.withValues(alpha: .7),
+                      child: const Center(child: FluxSpinner()),
+                    ),
                   ),
                 ),
-                // 草稿加载遮罩（加载超过一小段时间才淡入）
-                if (_isLoadingDraft && _loadingOverlayVisible)
-                  Positioned.fill(
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(begin: 0, end: 1),
-                      duration: const Duration(milliseconds: 160),
-                      builder: (context, opacity, child) =>
-                          Opacity(opacity: opacity, child: child),
-                      child: Container(
-                        decoration: ShapeDecoration(
-                          color: theme.colorScheme.surface.withValues(
-                            alpha: 0.7,
-                          ),
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: BorderRadius.vertical(
-                              top: context.shapes.radius(16),
-                            ),
-                          ),
-                        ),
-                        child: const Center(child: LoadingSpinner()),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
       ),
@@ -2069,7 +2067,10 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
             if (!_isSubmitting && !_isLoadingRaw) _submit();
           },
       },
-      child: sheet,
+      // 停靠时由宿主分配空间，弹层则直接打开到最大高度。
+      child: _docked
+          ? editor(context, BorderRadius.zero)
+          : FluxExpandedSheet(builder: editor),
     );
   }
 }

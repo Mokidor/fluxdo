@@ -1,6 +1,9 @@
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -40,6 +43,9 @@ class _ActionBarHarness {
     bool scrollable = false,
     bool isGuest = false,
     bool isOwnPost = false,
+    String? reaction,
+    ValueChanged<String>? onPick,
+    bool reduceMotion = false,
   }) {
     final bar = PostActionBar(
       post: Post(
@@ -58,20 +64,29 @@ class _ActionBarHarness {
       isOwnPost: isOwnPost,
       isLiking: false,
       reactions: const [],
-      currentUserReaction: null,
+      currentUserReaction: reaction == null
+          ? null
+          : PostReaction(id: reaction, type: 'emoji', count: 1),
       likeButtonKey: likeButtonKey,
       replies: const [],
       isLoadingRepliesNotifier: isLoadingReplies,
       showRepliesNotifier: showReplies,
       onToggleLike: () => likes++,
-      onReactionSelected: selected.add,
+      onReactionSelected: (id) {
+        selected.add(id);
+        onPick?.call(id);
+      },
       onShowReactionUsers: (_) {},
-      onShowMoreMenu: () {},
+      onShowMoreMenu: (_) {},
       onToggleReplies: () {},
     );
     return TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
+      child: AppWindow(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(reduceMotion: reduceMotion),
+          child: child!,
+        ),
+        home: FluxScaffold(
           body: scrollable
               ? SingleChildScrollView(
                   child: Column(
@@ -117,11 +132,11 @@ Future<ReactionPickerController> _openControllerPicker(
   addTearDown(controller.dispose);
   late BuildContext pickerContext;
   await tester.pumpWidget(
-    MaterialApp(
+    AppWindow(
       home: Builder(
         builder: (context) {
           pickerContext = context;
-          return const Scaffold();
+          return const FluxScaffold();
         },
       ),
     ),
@@ -131,7 +146,7 @@ Future<ReactionPickerController> _openControllerPicker(
     buttonRect: buttonRect,
     reactions: _reactionIds,
     currentUserReaction: null,
-    theme: Theme.of(pickerContext),
+    theme: FluxTheme.of(pickerContext),
     mode: ReactionPickerMode.touch,
   );
   await tester.pumpAndSettle();
@@ -146,7 +161,7 @@ void main() {
     // 向图片缓存注入内存图，手势测试不依赖网络、磁盘或原生解码器。
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    canvas.drawCircle(const Offset(14, 14), 12, Paint()..color = Colors.amber);
+    canvas.drawCircle(const Offset(14, 14), 12, Paint()..color = FluxSwatches.amber);
     final picture = recorder.endRecording();
     final image = picture.toImageSync(28, 28);
     picture.dispose();
@@ -205,6 +220,69 @@ void main() {
     expect(harness.likes, 0);
     expect(_reactionImage('heart'), findsNothing);
   });
+
+  for (final (initial, reduced) in [
+    ('+1', false),
+    ('+1', true),
+    (null, false),
+  ]) {
+    testWidgets('主动选爱心只播放一种反馈，初始=$initial 减少动效=$reduced', (tester) async {
+      final harness = _ActionBarHarness();
+      addTearDown(harness.dispose);
+      final current = ValueNotifier<String?>(initial);
+      addTearDown(current.dispose);
+      final app = ValueListenableBuilder<String?>(
+        valueListenable: current,
+        builder: (_, reaction, _) => harness.build(
+          reaction: reaction,
+          onPick: (id) => current.value = id,
+          reduceMotion: reduced,
+        ),
+      );
+      await tester.pumpWidget(app);
+      final gesture = await _holdButton(tester, harness);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.tap(_reactionImage('heart'));
+      await tester.pump();
+      // 飞抵时宿主乐观更新，分帧观察回弹，不能等所有动效结束才检查。
+      for (var i = 0; i < 10 && harness.selected.isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(harness.selected, ['heart']);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+
+      final like = find.byType(AppActionIcon);
+      final heart = find.descendant(of: like, matching: find.byType(AppIcon));
+      double fill() => tester.widget<AppIcon>(heart).fill!;
+      // 爱心内层的专属动画不改变外层尺寸，整颗按钮回弹才会放大外框。
+      final width = tester.getSize(like).width;
+      expect(
+        tester.getRect(like).width,
+        initial != null && !reduced ? greaterThan(width) : closeTo(width, .01),
+      );
+      expect(fill(), initial == null ? inExclusiveRange(0, 1) : equals(1));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(like).width, closeTo(width, .01));
+      expect(fill(), 1);
+
+      // 同步同一组状态变化，以及列表滚回后重新挂载，都不应补播。
+      current.value = '+1';
+      await tester.pump();
+      current.value = 'heart';
+      await tester.pump();
+      for (final remount in [false, true]) {
+        if (remount) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpWidget(app);
+        }
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.getRect(like).width, closeTo(width, .01));
+        expect(fill(), 1);
+      }
+    });
+  }
 
   testWidgets('长按后上滑选中，松手只提交一次', (tester) async {
     final harness = _ActionBarHarness();

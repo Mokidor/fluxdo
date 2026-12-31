@@ -1,8 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../providers/read_later_provider.dart';
@@ -19,7 +18,7 @@ class ReadLaterFeedEntry extends ConsumerWidget {
     final items = ref.watch(readLaterProvider);
     if (items.isEmpty) return const SizedBox.shrink();
     final item = items.first;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final accent = context.emphasis.accent;
     final l10n = context.l10n;
@@ -34,7 +33,7 @@ class ReadLaterFeedEntry extends ConsumerWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: SegmentedCardItem(
+          child: FluxListItem(
             index: 0,
             count: 1,
             outerRadius: 16,
@@ -45,7 +44,7 @@ class ReadLaterFeedEntry extends ConsumerWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: InkWell(
+                  child: FluxPressable(
                     key: const ValueKey('read-later-resume'),
                     onTap: () =>
                         ReadLaterOverlay.openTopic(item, fromFeed: true),
@@ -61,8 +60,8 @@ class ReadLaterFeedEntry extends ConsumerWidget {
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    Symbols.book_ribbon_rounded,
+                                  AppIcon(
+                                    AppIcons.readLater,
                                     color: accent,
                                     size: 17,
                                   ),
@@ -105,12 +104,13 @@ class ReadLaterFeedEntry extends ConsumerWidget {
                 ),
                 SizedBox(
                   height: 24,
-                  child: VerticalDivider(
+                  child: FluxDivider.vertical(
                     width: 1,
                     color: colors.outlineVariant,
                   ),
                 ),
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   key: const ValueKey('read-later-all'),
                   onPressed: () => ReadLaterOverlay.show(fromFeed: true),
                   child: Row(
@@ -119,7 +119,7 @@ class ReadLaterFeedEntry extends ConsumerWidget {
                       Text(l10n.common_all),
                       const SizedBox(width: 5),
                       Text('${items.length}'),
-                      const Icon(Symbols.chevron_right_rounded, size: 18),
+                      AppIcon(AppIcons.chevronRight, size: 18),
                     ],
                   ),
                 ),

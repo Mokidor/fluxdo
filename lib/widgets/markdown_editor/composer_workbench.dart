@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/physics.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../utils/platform_utils.dart';
 import 'composer_island.dart';
@@ -34,7 +33,7 @@ class ComposerWorkbench extends StatefulWidget {
     this.onExpandTools,
   });
 
-  /// 工具岛顶部一体化内嵌横幅（如草稿恢复提示行），与工具岛共用玻璃外壳与圆角；
+  /// 工具岛顶部一体化内嵌横幅（如草稿恢复提示行），与工具岛共用外壳与圆角；
   /// 工具抽屉展开时平滑收起让出空间。
   final Widget? topBanner;
   final Widget? metadata;
@@ -100,7 +99,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
         : AnimationStatus.forward,
   );
   ComposerInputHandoff? _input;
-  final _focus = FocusNode();
   bool _dragging = false;
   ComposerKeyboardDismissController? _keyboardGesture;
   bool _dragWasExpanded = false;
@@ -274,7 +272,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
       ModalRoute.of(context)?.addLocalHistoryEntry(_history!);
       setState(() {});
       if (!_dragging) _settle(true);
-      if (!_dragging && PlatformUtils.isDesktop) _focus.requestFocus();
     } else if (_presenting) {
       // 仅在展开/收起目标或收起后的恢复意图发生变化时才触发 _settle，
       // 避免搜索输入、自定义勾选等通知重复向系统发送 TextInput.hide 把搜索键盘收起。
@@ -338,7 +335,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
     _input?.finish();
     _animation.dispose();
     _visualAnimation.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -510,7 +506,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
         (velocity <= 240 && progress > (_dragWasExpanded ? .84 : .16));
     _setExpansion(open);
     _consumeKeyboardAppearedDuringDrag(open);
-    if (open && PlatformUtils.isDesktop) _focus.requestFocus();
   }
 
   @override
@@ -569,7 +564,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
             math.max(0.0, available - baseHeight - 40),
           );
     _expansionHeight = expansionHeight;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     Widget buildFooter(double progress) => desktop
         ? SizedBox(
             key: const ValueKey('composer-format-row'),
@@ -581,7 +576,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                   const SizedBox(width: 4),
                   SizedBox(
                     height: 18,
-                    child: VerticalDivider(
+                    child: FluxDivider.vertical(
                       width: 8,
                       color: theme.colorScheme.outlineVariant,
                     ),
@@ -630,7 +625,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
                               ),
-                              child: Divider(
+                              child: FluxDivider(
                                 height: ComposerWorkbench._rowDividerHeight,
                                 thickness: 0.6,
                                 color: theme.colorScheme.outlineVariant
@@ -679,7 +674,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
         child: Listener(
           onPointerCancel: (_) => _cancelDrag(),
           child: Focus(
-            focusNode: _focus,
+            canRequestFocus: false,
             onKeyEvent: _onFocusKeyEvent,
             child: ConstrainedBox(
                 constraints: BoxConstraints(
@@ -743,13 +738,11 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                       bottomSafeInset: bottomSafeInset,
                       key: const ValueKey('composer-workbench'),
                       toolsAnchor: widget.toolsAnchor,
-                      child: IconButtonTheme(
-                        data: IconButtonThemeData(
-                          style: composerToolButtonStyle(
+                      child: FluxButtonTheme(
+                        icon: composerToolButtonStyle(
                             context,
                             compact: desktop,
                           ),
-                        ),
                         child: Padding(
                           padding: const EdgeInsets.all(4),
                           child: SizedBox(
@@ -1157,7 +1150,7 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
             animation: Listenable.merge([_keyboard, _toolsInput]),
             builder: (context, _) {
               // 键盘弹起、表情面板或工具接替键盘期间统一为全宽贴底抽屉；
-              // 键盘退去后将底部安全区吸收进抽屉玻璃内部，贴满屏底消除空白条与悬空直角。
+              // 键盘退去后将底部安全区吸收进抽屉内部，贴满屏底消除空白条与悬空直角。
               final effectiveKeyboardInset = math.max(
                 _keyboardInset,
                 widget.heldKeyboardHeight ?? 0.0,
@@ -1169,13 +1162,12 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
               final double? spaceHeight;
               final double sheetSafeBottom;
               if (_toolsInput.active && !widget.customPanelVisible) {
-                final liveHeight = _keyboard.active
-                    ? _keyboard.visibleHeight
-                    : (_toolsInput.visibleHeight > _safeBottom
-                          ? _toolsInput.visibleHeight
-                          : _keyboardInset);
-                spaceHeight = liveHeight;
-                sheetSafeBottom = math.max(0.0, _safeBottom - liveHeight);
+                // 交接高度包含手势区。键盘退到下限时就把安全区移入面板，
+                // 不等原生收尾回调，否则面板下方会短暂露出页面底色。
+                final liveHeight = _toolsInput.visibleHeight;
+                final aboveSafeArea = liveHeight > _safeBottom;
+                spaceHeight = aboveSafeArea ? liveHeight : 0.0;
+                sheetSafeBottom = aboveSafeArea ? 0.0 : _safeBottom;
               } else {
                 spaceHeight = _toolsInput.active
                     ? _toolsInput.visibleHeight
@@ -1327,8 +1319,13 @@ class ComposerKeyboardSpace extends StatelessWidget {
         (_) => onHandoffComplete?.call(),
       );
     }
+    // 系统键盘可能比布局早一帧移开，交互期间让占位延续工具栏底色。
+    final theme = FluxTheme.of(context);
+    final interactive = ComposerKeyboardDismissScope.maybeOf(context)?.active;
     return ColoredBox(
-      color: Theme.of(context).colorScheme.surface,
+      color: interactive == true
+          ? theme.colors.blurTint
+          : theme.colorScheme.surface,
       child: SizedBox(
         width: double.infinity,
         height: heldHeight != null
@@ -1508,18 +1505,11 @@ class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
                             ? widget.enterInitialScale +
                                   (1.0 - widget.enterInitialScale) * (1.0 - p)
                             : 1.0;
-                        return Transform.scale(
+                        return BlurFadeTransition.frame(
                           scale: scale,
-                          filterQuality: settling ? FilterQuality.medium : null,
-                          child: ImageFiltered(
-                            enabled: sigma > kBlurTransitionDisableThreshold,
-                            imageFilter: ui.ImageFilter.blur(
-                              sigmaX: sigma,
-                              sigmaY: sigma,
-                              tileMode: ui.TileMode.clamp,
-                            ),
-                            child: Opacity(opacity: opacity, child: child),
-                          ),
+                          sigma: sigma,
+                          opacity: opacity,
+                          child: child!,
                         );
                       },
                       child: widget.editor,
@@ -1546,18 +1536,11 @@ class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
                         ? widget.enterInitialScale +
                               (1.0 - widget.enterInitialScale) * p
                         : 1.0;
-                    return Transform.scale(
+                    return BlurFadeTransition.frame(
                       scale: scale,
-                      filterQuality: settling ? FilterQuality.medium : null,
-                      child: ImageFiltered(
-                        enabled: sigma > kBlurTransitionDisableThreshold,
-                        imageFilter: ui.ImageFilter.blur(
-                          sigmaX: sigma,
-                          sigmaY: sigma,
-                          tileMode: ui.TileMode.clamp,
-                        ),
-                        child: Opacity(opacity: opacity, child: child),
-                      ),
+                      sigma: sigma,
+                      opacity: opacity,
+                      child: child!,
                     );
                   },
                   child: widget.preview,

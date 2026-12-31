@@ -13,12 +13,13 @@ import 'dart:math' show max, min;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
-    show UiEmphasisContext, UiShapesContext;
+    show UiShapesContext;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show MentionRun;
 import 'package:fluxdo_render/semantic_editor.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../constants.dart';
 import '../../../l10n/s.dart';
@@ -27,9 +28,9 @@ import '../../../services/discourse_cache_manager.dart';
 import '../../../services/emoji_alias_service.dart';
 import '../../../services/emoji_handler.dart';
 import '../../common/smart_avatar.dart';
+import '../../common/scroll_image_loader.dart';
 import '../../mention/mention_autocomplete.dart';
 import '../../mention/mention_candidate_list.dart';
-import '../ai_content_block.dart';
 import '../composer_block_picker.dart';
 import 'composer_hashtag_autocomplete.dart';
 
@@ -245,13 +246,13 @@ class ComposerFloatingPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return Container(
       decoration: ShapeDecoration(
         color: scheme.surfaceContainerLow,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.18),
+            color: FluxSwatches.black.withValues(alpha: 0.18),
             blurRadius: 24,
             offset: const Offset(0, 8),
           ),
@@ -263,8 +264,8 @@ class ComposerFloatingPanel extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       // Material 祖先确保 OverlayEntry 内 InkWell/TextField 拥有有效绘制表面。
-      child: Material(
-        type: MaterialType.transparency,
+      child: FluxSurface(
+        kind: FluxSurfaceKind.clear,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxHeight),
           child: child,
@@ -277,18 +278,26 @@ class ComposerFloatingPanel extends StatelessWidget {
 /// 斜杠命令候选元数据：将行内/块级语义内聚在命令定义本身，避免外部维护硬编码 ID 白名单。
 class SlashBlockCommand {
   const SlashBlockCommand({
+    required this.id,
     required this.keywords,
     required this.label,
     required this.icon,
     required this.run,
     this.syncAction,
+    this.priority = 100,
+    this.glyph,
+    this.description,
     this.runWithRange,
     this.isInline = false,
   });
 
+  final String id;
   final List<String> keywords;
+  final int priority;
+  final String? glyph;
+  final String? description;
   final String label;
-  final IconData icon;
+  final AppIconSpec icon;
   final Future<void> Function() run;
 
   /// 同步块级变换动作（如正文/标题/列表/引用），与斜杠触发清理合并为单步原子历史。
@@ -303,8 +312,6 @@ class SlashBlockCommand {
 
   /// 是否属于行内插入命令（在行中触发时不拆出新段）。
   final bool isInline;
-
-  String get id => keywords.first;
 }
 
 /// Emoji 短名查询数据源抽象，便于脱离全局单例进行单元测试。
@@ -662,62 +669,26 @@ class ComposerAutocompleteCoordinator {
   // -----------------------------------------------------------------
 
   List<ComposerBlockChoice> _blockChoices({required bool transformOnly}) {
-    final order = [
-      'paragraph',
-      'h1',
-      'h2',
-      'image',
-      'table',
-      'ul',
-      'ol',
-      'quote',
-      'h3',
-      'h4',
-      'h5',
-      'h6',
-      'code',
-      'hr',
-      'details',
-      for (final block in AiContentBlock.values) 'ai-${block.name}',
-      'callout',
-      'spoiler',
-      'math',
-      'date',
-      'link',
-      'video',
-      'audio',
-      'voice',
-      'poll',
-      'template',
-    ];
-    final choices = [
-      for (final item in blockCommands())
-        if (!transformOnly ||
-            ComposerBlockPicker.formatIds.contains(item.id) ||
-            item.id == 'quote')
+    final commands = blockCommands().indexed.toList()
+      ..sort((a, b) {
+        final order = a.$2.priority.compareTo(b.$2.priority);
+        return order == 0 ? a.$1.compareTo(b.$1) : order;
+      });
+    return [
+      for (final (_, item) in commands)
+        if (!transformOnly || item.syncAction != null)
           ComposerBlockChoice(
             id: item.id,
             label: item.label,
             icon: item.icon,
             keywords: item.keywords,
-            glyph: item.id == 'paragraph'
-                ? 'T'
-                : RegExp(r'^h[1-6]$').hasMatch(item.id)
-                ? item.id.toUpperCase()
-                : null,
-            group: order.indexOf(item.id) < 8 ? '常用' : '更多',
-            description: switch (item.id) {
-              'image' => '上传并插入图片',
-              'table' => '用行和列整理内容',
-              'code' => '带语法高亮的代码',
-              'details' => '可以展开和收起的内容',
-              'callout' => '突出提示或重点',
-              _ => null,
-            },
+            glyph: item.glyph,
+            description: item.description,
+            group: item.priority < 8
+                ? S.current.editor_blockCommon
+                : S.current.common_more,
           ),
     ];
-    choices.sort((a, b) => order.indexOf(a.id).compareTo(order.indexOf(b.id)));
-    return choices;
   }
 
   void _updateSlashQuery(BuildContext context, EditorState? currentEditor) {
@@ -1354,7 +1325,7 @@ class _MentionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final mentionName = item.mentionName;
     final displayName = item.displayName;
     final showName = displayName.isNotEmpty && displayName != mentionName;
@@ -1363,16 +1334,16 @@ class _MentionRow extends StatelessWidget {
         : null;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: Material(
+      child: FluxSurface(
         color: selected
             ? scheme.primary.withValues(alpha: 0.12)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(
@@ -1386,7 +1357,7 @@ class _MentionRow extends StatelessWidget {
                     fallbackText: mentionName,
                   )
                 else
-                  CircleAvatar(
+                  FluxAvatar(
                     radius: 12,
                     backgroundColor: item.isGroup
                         ? scheme.secondaryContainer
@@ -1475,19 +1446,19 @@ class _EmojiCandidateRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: Material(
+      child: FluxSurface(
         color: selected
             ? scheme.primary.withValues(alpha: 0.12)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(
@@ -1498,6 +1469,7 @@ class _EmojiCandidateRow extends StatelessWidget {
                   image: emojiImageProvider(
                     EmojiHandler().getEmojiUrl(hit.name),
                   ),
+                  frameBuilder: ScrollImageLoader.frame,
                   width: 20,
                   height: 20,
                   errorBuilder: (_, _, _) => const SizedBox(width: 20),
@@ -1544,27 +1516,27 @@ class _EmojiMoreRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: Material(
+      child: FluxSurface(
         color: selected
             ? scheme.primary.withValues(alpha: 0.12)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: Row(
               children: [
-                Icon(
-                  Symbols.more_horiz_rounded,
+                AppIcon(
+                  AppIcons.moreHoriz,
                   size: 20,
                   color: context.emphasis.accent,
                 ),

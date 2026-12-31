@@ -1,13 +1,15 @@
 import 'package:common_ui/common_ui.dart';
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
 import '../models/topic.dart';
 import '../navigation/nav_action_bus.dart';
+import '../navigation/navigation_activity_scope.dart';
 import '../providers/message_bus/pm_tracking_providers.dart';
 import '../providers/selected_topic_provider.dart';
 import '../providers/user_content_providers.dart';
@@ -27,7 +29,6 @@ import '../widgets/desktop_refresh_indicator.dart';
 import '../l10n/s.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'topics_screen.dart' show PaneContentWidget;
-import '../theme/app_colors.dart';
 
 /// 内部 tab 动作：外层根据当前激活 filter 派发给对应子 widget。
 /// 用 nonce 让连续同类事件也能触发 Riverpod 监听。
@@ -60,7 +61,7 @@ class PrivateMessagesPage extends ConsumerStatefulWidget {
 
 class _PrivateMessagesPageState extends ConsumerState<PrivateMessagesPage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+  late final FluxTabController _tabController;
 
   /// 桌面 ESC 两段式:右栏/投影开着→分发落 detail scope(关右栏);空态→
   /// 注册 maybePop。底栏 tab 形态是首路由,maybePop 为 no-op。
@@ -108,7 +109,7 @@ class _PrivateMessagesPageState extends ConsumerState<PrivateMessagesPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: _filters.length, vsync: this);
+    _tabController = FluxTabController(length: _filters.length, vsync: this);
   }
 
   @override
@@ -166,34 +167,36 @@ class _PrivateMessagesPageState extends ConsumerState<PrivateMessagesPage>
 
     final listScaffold = NotificationListener<ScrollNotification>(
       onNotification: _onScrollNotification,
-      child: Scaffold(
-        appBar: AppBar(
+      child: FluxScaffold(
+        appBar: FluxPageBar(
           title: Text(context.l10n.privateMessages_title),
-          bottom: TabBar(
+          centerTitle: NavigationActivityScope.isTabRoot(context) ? false : null,
+          bottom: FluxTabBar.segmented(
             controller: _tabController,
             tabs: [
-              Tab(text: context.l10n.privateMessages_inbox),
-              Tab(text: context.l10n.privateMessages_sent),
-              Tab(text: context.l10n.privateMessages_archive),
+              FluxTab(text: context.l10n.privateMessages_inbox),
+              FluxTab(text: context.l10n.privateMessages_sent),
+              FluxTab(text: context.l10n.privateMessages_archive),
             ],
           ),
         ),
-        body: DirectionalTabBarView(
+        scrollBody: (topInset) => DirectionalTabBarView(
           controller: _tabController,
           children: [
             for (final filter in _filters)
-              _PrivateMessageTabView(filter: filter),
+              _PrivateMessageTabView(filter: filter, topInset: topInset),
           ],
         ),
         // 新建私信：此前只能从某个用户的头像菜单发起，对方没在可见处
         // 发过言就完全没有路径。对齐 Discourse 网页版私信列表的入口。
         floatingActionButton: BottomNavClearance(
           mediaQuery: MediaQuery.of(context),
-          child: FloatingActionButton(
+          active: widget.isActive,
+          child: FluxFloatingButton(
             heroTag: 'composePm',
             onPressed: _composeNewMessage,
             tooltip: context.l10n.pm_newTitle,
-            child: const Icon(Icons.edit_rounded),
+            child: AppIcon(AppIcons.compose),
           ),
         ),
       ),
@@ -231,8 +234,9 @@ class _PrivateMessagesPageState extends ConsumerState<PrivateMessagesPage>
 /// 单个 Tab 的私信列表视图
 class _PrivateMessageTabView extends ConsumerStatefulWidget {
   final PrivateMessageFilter filter;
+  final double topInset;
 
-  const _PrivateMessageTabView({required this.filter});
+  const _PrivateMessageTabView({required this.filter, required this.topInset});
 
   @override
   ConsumerState<_PrivateMessageTabView> createState() =>
@@ -389,65 +393,69 @@ class _PrivateMessageTabViewState extends ConsumerState<_PrivateMessageTabView>
 
     final (messagesAsync, notifier) = _watchMessages();
 
+    final topInset = widget.topInset;
     return DesktopRefreshIndicator(
+      edgeOffset: topInset,
       onRefresh: _onRefresh,
       child: messagesAsync.when(
         data: (topics) {
           if (topics.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Symbols.mail_rounded, size: 64, color: context.appColors.grey),
-                  const SizedBox(height: 16),
-                  Text(
-                    context.l10n.privateMessages_empty,
-                    style: TextStyle(color: context.appColors.grey),
-                  ),
-                ],
+            return Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.mail),
+                title: context.l10n.privateMessages_empty,
               ),
             );
           }
 
+          final enableLongPress = ref.watch(
+            preferencesProvider.select((p) => p.longPressPreview),
+          );
+          final selectedTopicId = ref.watch(
+            selectedMessageProvider.select((s) => s.topicId),
+          );
           return TopicCardPrewarmScope(
             topics: topics,
             messageStyle: true,
             child: ListView.builder(
-            controller: _scrollController,
-            // 底部让出 extendBody 注入的底栏高度
-            padding: EdgeInsets.fromLTRB(
-              12,
-              12,
-              12,
-              12 + MediaQuery.paddingOf(context).bottom,
-            ),
-            itemCount: topics.length + 1,
-            itemBuilder: (context, index) {
-              if (index == topics.length) {
-                return _buildPaginationFooter(notifier);
-              }
+              controller: _scrollController,
+              // 底部让出 extendBody 注入的底栏高度
+              padding: EdgeInsets.fromLTRB(
+                12,
+                12 + topInset,
+                12,
+                12 + MediaQuery.paddingOf(context).bottom +
+                    BottomNavClearance.extraInset(context),
+              ),
+              itemCount: topics.length + 1,
+              itemBuilder: (context, index) {
+                if (index == topics.length) {
+                  return _buildPaginationFooter(notifier);
+                }
 
-              final topic = topics[index];
-              final enableLongPress = ref
-                  .watch(preferencesProvider)
-                  .longPressPreview;
-              final selectedTopicId = ref.watch(selectedMessageProvider).topicId;
-              return buildTopicItem(
-                context: context,
-                topic: topic,
-                isSelected: selectedTopicId == topic.id,
-                onTap: () => _onItemTap(topic),
-                enableLongPress: enableLongPress,
-                // 私信语义同邮件:发件人优先的 Gmail 式布局
-                messageStyle: true,
-              );
-            },
+                final topic = topics[index];
+                return buildTopicItem(
+                  context: context,
+                  topic: topic,
+                  isSelected: selectedTopicId == topic.id,
+                  onTap: () => _onItemTap(topic),
+                  enableLongPress: enableLongPress,
+                  // 私信语义同邮件:发件人优先的 Gmail 式布局
+                  messageStyle: true,
+                );
+              },
             ),
           );
         },
-        loading: () => const TopicListSkeleton(messageStyle: true),
-        error: (error, stack) =>
-            ErrorView(error: error, stackTrace: stack, onRetry: _onRefresh),
+        loading: () => TopicListSkeleton(
+          messageStyle: true,
+          padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
+        ),
+        error: (error, stack) => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: ErrorView(error: error, stackTrace: stack, onRetry: _onRefresh),
+        ),
       ),
     );
   }

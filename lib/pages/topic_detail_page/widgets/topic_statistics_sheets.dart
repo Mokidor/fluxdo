@@ -1,8 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:html/parser.dart' as html_parser;
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/search_result.dart';
@@ -14,7 +14,7 @@ import '../../../widgets/common/smart_avatar.dart';
 
 /// 话题统计区各弹层的列表内容：参与者、链接、获赞最多的回复。
 ///
-/// 条目统一用 [SegmentedCardItem]，跟随外观里的分段 / 描边 / 平铺设置。
+/// 条目统一用 [FluxListItem]，跟随外观里的分段 / 描边 / 平铺设置。
 
 /// 分段模式下条目之间的间距
 const double _itemGap = 3;
@@ -96,16 +96,17 @@ class _TopicMostLikedRepliesState extends State<TopicMostLikedReplies> {
         if (snapshot.connectionState != ConnectionState.done) {
           return const SizedBox(
             height: 160,
-            child: Center(child: LoadingSpinner()),
+            child: Center(child: FluxSpinner()),
           );
         }
         if (snapshot.hasError) {
           return SizedBox(
             height: 160,
             child: Center(
-              child: TextButton.icon(
-                icon: const Icon(Symbols.refresh_rounded),
-                label: Text(l10n.common_loadFailedTapRetry),
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
+                icon: AppIcon(AppIcons.reload),
+                child: Text(l10n.common_loadFailedTapRetry),
                 onPressed: () =>
                     setState(() => _future = widget.load(refresh: true)),
               ),
@@ -114,8 +115,8 @@ class _TopicMostLikedRepliesState extends State<TopicMostLikedReplies> {
         }
         final posts = snapshot.data ?? const <SearchPost>[];
         if (posts.isEmpty) {
-          return AppEmptyState(
-            icon: const Icon(Symbols.favorite_rounded),
+          return FluxEmptyState(
+            icon: AppIcon(AppIcons.heart),
             title: l10n.topicDetail_noLikedReplies,
           );
         }
@@ -153,16 +154,11 @@ class _ListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedCardItem(
+    return FluxListItem(
       index: index,
       count: count,
-      gap: SegmentedCardItem.gapOf(context, _itemGap),
-      child: InkWell(
-        borderRadius: SegmentedCardItem.borderRadiusOf(
-          context,
-          index: index,
-          count: count,
-        ),
+      gap: FluxListItem.gapOf(context, _itemGap),
+      child: FluxListAction(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -177,13 +173,13 @@ class _ListItem extends StatelessWidget {
 class _CountPill extends StatelessWidget {
   const _CountPill({this.icon, required this.value, this.unit});
 
-  final IconData? icon;
+  final AppIconSpec? icon;
   final String value;
   final String? unit;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final color = colorScheme.onSurfaceVariant;
     final textStyle = theme.textTheme.labelMedium;
@@ -233,7 +229,7 @@ class _ParticipantRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final hasName = participant.displayName != participant.username;
     return Row(
@@ -287,13 +283,13 @@ class _LinkRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final icon = link.attachment
-        ? Symbols.attach_file_rounded
+        ? AppIcons.attachment
         : link.internal
-        ? Symbols.forum_rounded
-        : Symbols.public_rounded;
+        ? AppIcons.discussion
+        : AppIcons.network;
     final meta = [
       if (link.domain.isNotEmpty) link.domain,
       if (link.clicks > 0) context.l10n.topicDetail_linkClicks(link.clicks),
@@ -309,7 +305,7 @@ class _LinkRow extends StatelessWidget {
           ),
           child: SizedBox.square(
             dimension: 36,
-            child: Icon(icon, size: 20, color: colorScheme.onSurfaceVariant),
+            child: AppIcon(icon, size: 20, color: colorScheme.onSurfaceVariant),
           ),
         ),
         const SizedBox(width: 12),
@@ -351,7 +347,7 @@ class _LikedReplyBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -389,7 +385,7 @@ class _LikedReplyBody extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             _CountPill(
-              icon: Symbols.favorite_rounded,
+              icon: AppIcons.heart,
               value: NumberUtils.formatCount(post.likeCount),
             ),
           ],

@@ -1,6 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -13,8 +15,11 @@ import 'package:fluxdo/widgets/browser/browser_dock_host.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/browser_test_platform.dart';
+import '../support/webview_test_resources.dart';
 
 void main() {
+  setUp(prepareTestWebViewResources);
+
   testWidgets('真实浏览器路由收起与恢复共用 token、不重载，并在显式关闭后释放', (tester) async {
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() => PlatformUtils.debugDesktopOverride = null);
@@ -36,11 +41,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
     final platform = BrowserTestPlatform();
-    final previous = InAppWebViewPlatform.instance;
-    InAppWebViewPlatform.instance = platform;
-    if (previous != null) {
-      addTearDown(() => InAppWebViewPlatform.instance = previous);
-    }
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = platform;
+    addTearDown(() => WebViewPlatform.instance = previous);
     final tabs = BrowserTabsController();
     final saved = BrowserTabSession(url: platform.controller.currentUrl)
       ..hasWebView = true
@@ -56,7 +59,7 @@ void main() {
           browserTabsProvider.overrideWithValue(tabs),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigator,
             navigatorObservers: [observer],
             builder: (context, child) => BrowserDockHost(
@@ -67,9 +70,10 @@ void main() {
               child: child!,
             ),
             home: Navigator(
-              onGenerateRoute: (_) => MaterialPageRoute<void>(
-                builder: (context) => Scaffold(
-                  body: TextButton(
+              onGenerateRoute: (_) => InteractionPageRoute<void>(
+                builder: (context) => FluxScaffold(
+                  body: FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => WebViewPage.openBrowser(context),
                     child: const Text('打开网页'),
                   ),
@@ -85,9 +89,9 @@ void main() {
     expect(navigator.currentState!.canPop(), isTrue);
     final firstParams = platform.view!.params;
     final token = firstParams.keepAlive;
-    firstParams.onWebViewCreated!(platform.controller.wrapped);
+    firstParams.onWebViewCreated!(platform.controller);
     await tester.pumpAndSettle();
-    firstParams.onTitleChanged!(platform.controller.wrapped, '原页面');
+    firstParams.onTitleChanged!(platform.controller, '原页面');
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('收起到底部'));
     // 在退出动画尚未完成时尝试恢复，不能再次挂载原生页面。
@@ -124,17 +128,17 @@ void main() {
     await tester.pumpAndSettle();
     final secondParams = platform.view!.params;
     expect(secondParams.keepAlive, same(token));
-    secondParams.onWebViewCreated!(platform.controller.wrapped);
+    secondParams.onWebViewCreated!(platform.controller);
     await tester.pumpAndSettle();
     expect(platform.controller.loads, 0);
     expect(find.text('恢复后的标题'), findsOneWidget);
     // 后台页面可在收起期间改变标题和历史；恢复后应重新读取这些状态。
     expect(
       tester
-          .widget<IconButton>(
+          .widget<FluxIconButton>(
             find.ancestor(
               of: find.byTooltip('后退'),
-              matching: find.byType(IconButton),
+              matching: find.byType(FluxIconButton),
             ),
           )
           .onPressed,
@@ -155,8 +159,8 @@ void main() {
     expect(platform.controller.released, [token]);
     expect(platform.controller.defaultDisposals, 0);
     // 已卸载的旧回调不会 setState after dispose。
-    firstParams.onTitleChanged!(platform.controller.wrapped, '迟到的标题');
-    firstParams.onProgressChanged!(platform.controller.wrapped, 90);
+    firstParams.onTitleChanged!(platform.controller, '迟到的标题');
+    firstParams.onProgressChanged!(platform.controller, 90);
     await tester.pump();
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

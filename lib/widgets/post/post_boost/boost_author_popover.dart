@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
@@ -216,7 +217,7 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final user = boost.user;
     final displayName = (user.name?.trim().isNotEmpty ?? false)
         ? user.name!.trim()
@@ -228,26 +229,26 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
     final actions = <Widget>[
       if (canReply)
         _PopoverActionButton(
-          icon: Symbols.reply_rounded,
+          icon: AppIcons.reply,
           label: context.l10n.common_reply,
           onTap: () => _select(context, BoostAuthorPopoverAction.reply),
         ),
       if (canViewAuthor)
         _PopoverActionButton(
-          icon: Symbols.person_rounded,
+          icon: AppIcons.profile,
           label: context.l10n.boost_authorProfile,
           onTap: () => _select(context, BoostAuthorPopoverAction.profile),
         ),
       if (canFlag)
         _PopoverActionButton(
-          icon: Symbols.flag_rounded,
+          icon: AppIcons.report,
           label: context.l10n.common_report,
           foregroundColor: theme.colorScheme.error,
           onTap: () => _select(context, BoostAuthorPopoverAction.flag),
         ),
       if (canDelete)
         _PopoverActionButton(
-          icon: Symbols.delete_rounded,
+          icon: AppIcons.trash,
           label: context.l10n.common_delete,
           foregroundColor: theme.colorScheme.error,
           onTap: () => _select(context, BoostAuthorPopoverAction.delete),
@@ -257,10 +258,10 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 220),
       child: IntrinsicWidth(
-        child: Material(
+        child: FluxSurface(
           color: theme.colorScheme.surfaceContainer,
           elevation: 4,
-          shadowColor: Colors.black.withValues(alpha: 0.35),
+          shadowColor: FluxSwatches.black.withValues(alpha: 0.35),
           shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(16),
           ),
@@ -269,7 +270,7 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              InkWell(
+              FluxPressable(
                 onTap: canViewAuthor
                     ? () =>
                           _select(context, BoostAuthorPopoverAction.authorCard)
@@ -312,7 +313,7 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
                 ),
               ),
               if (actions.isNotEmpty) ...[
-                Divider(
+                FluxDivider(
                   height: 1,
                   color: theme.colorScheme.outlineVariant.withValues(
                     alpha: 0.5,
@@ -339,7 +340,7 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
 }
 
 class _PopoverActionButton extends StatelessWidget {
-  final IconData icon;
+  final AppCustomIcon icon;
   final String label;
   final Color? foregroundColor;
   final VoidCallback onTap;
@@ -353,12 +354,12 @@ class _PopoverActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = foregroundColor ?? theme.colorScheme.onSurfaceVariant;
 
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(10),
       ),
       child: Padding(
@@ -366,7 +367,7 @@ class _PopoverActionButton extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 18, color: color),
+            AppIcon(icon, size: 18, color: color),
             const SizedBox(width: 4),
             Flexible(
               child: Text(

@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../models/sticker.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../common/cached_image.dart';
+import 'picker_interaction.dart';
 
 /// 预览浮层里的操作项。
 class StickerPreviewAction {
@@ -17,12 +19,14 @@ class StickerPreviewAction {
     required this.label,
     required this.onSelected,
     this.destructive = false,
+    this.selected = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback onSelected;
   final bool destructive;
+  final bool selected;
 }
 
 /// 网格格子携带的预览目标:表情本身 + 它所在的分区(由宿主定义,
@@ -216,6 +220,16 @@ class StickerPreviewController {
   }
 }
 
+/// 有拖放目标的宿主可为收藏、订阅和搜索结果统一提供拖动手势。
+class StickerDragScope extends InheritedWidget {
+  const StickerDragScope({super.key, required this.wrap, required super.child});
+
+  final Widget Function(StickerItem sticker, Widget child) wrap;
+
+  @override
+  bool updateShouldNotify(StickerDragScope oldWidget) => oldWidget.wrap != wrap;
+}
+
 /// 表情网格里的单个格子:点按、长按滑动预览、右键菜单、悬停预览,
 /// 缩略图走贴纸缩略图管线。
 class StickerGridCell extends StatelessWidget {
@@ -251,7 +265,7 @@ class StickerGridCell extends StatelessWidget {
     final target = StickerPreviewTarget(sticker, origin: origin);
     // RepaintBoundary 隔离单 cell 的重绘 — 一张 sticker 解码完 setImage 时
     // 只这一格重绘,不连累整个 grid。30 张同时陆续 setImage 时这是关键优化。
-    return RepaintBoundary(
+    final cell = RepaintBoundary(
       child: MetaData(
         metaData: target,
         behavior: HitTestBehavior.opaque,
@@ -260,6 +274,7 @@ class StickerGridCell extends StatelessWidget {
           onExit: (_) => preview.hoverEnd(),
           child: GestureDetector(
             onTap: () {
+              HapticFeedback.selectionClick();
               preview.hoverEnd();
               if (onTap != null) {
                 onTap!();
@@ -276,14 +291,19 @@ class StickerGridCell extends StatelessWidget {
                 preview.move(details.globalPosition),
             onLongPressEnd: (_) => preview.release(),
             onLongPressCancel: preview.release,
-            child: Padding(
-              padding: const EdgeInsets.all(4.0),
-              child: StickerThumbnail(sticker: sticker, priority: priority),
+            behavior: HitTestBehavior.opaque,
+            child: PickerCellFeedback(
+              child: Padding(
+                padding: const EdgeInsets.all(4.0),
+                child: StickerThumbnail(sticker: sticker, priority: priority),
+              ),
             ),
           ),
         ),
       ),
     );
+    final drag = context.dependOnInheritedWidgetOfExactType<StickerDragScope>();
+    return drag?.wrap(sticker, cell) ?? cell;
   }
 }
 
@@ -313,16 +333,16 @@ class StickerThumbnail extends StatelessWidget {
       // (每格一个 spinner 会让 grid 视觉吵)。配合 gaplessPlayback 平滑切到图。
       placeholder: (ctx) => DecoratedBox(
         decoration: ShapeDecoration(
-          color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+          color: FluxTheme.of(ctx).colorScheme.surfaceContainerHighest,
           shape: RoundedSuperellipseBorder(
             borderRadius: ctx.shapes.borderRadius(6),
           ),
         ),
       ),
-      errorBuilder: (_, _, _) => Icon(
-        Symbols.broken_image_rounded,
+      errorBuilder: (_, _, _) => AppIcon(
+        AppIcons.imageBroken,
         size: 24,
-        color: Theme.of(context).colorScheme.outline,
+        color: FluxTheme.of(context).colorScheme.outline,
       ),
     );
   }
@@ -415,7 +435,7 @@ class _StickerPreviewPopup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final sticker = data.target.sticker;
     final itemRect = data.itemRect;
     final screenSize = data.screenSize;
@@ -445,7 +465,7 @@ class _StickerPreviewPopup extends StatelessWidget {
       screenSize.width - _totalWidth - _screenMargin,
     );
 
-    final card = Material(
+    final card = FluxSurface(
       elevation: 8,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
@@ -464,8 +484,8 @@ class _StickerPreviewPopup extends StatelessWidget {
                 fit: BoxFit.contain,
                 // 不传 memCacheWidth → AVIF 完整解码（含动画）
                 bucket: BlobImageCache.stickerOriginalBucket,
-                errorBuilder: (_, _, _) => Icon(
-                  Symbols.broken_image_rounded,
+                errorBuilder: (_, _, _) => AppIcon(
+                  AppIcons.imageBroken,
                   size: 48,
                   color: theme.colorScheme.outline,
                 ),
@@ -546,7 +566,7 @@ class _ActionMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0.0, end: 1.0),
       duration: const Duration(milliseconds: 180),
@@ -558,7 +578,7 @@ class _ActionMenu extends StatelessWidget {
           child: child,
         ),
       ),
-      child: Material(
+      child: FluxSurface(
         elevation: 8,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(16),
@@ -573,7 +593,7 @@ class _ActionMenu extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (final action in actions)
-                  InkWell(
+                  FluxPressable(
                     onTap: () => onAction(action),
                     child: SizedBox(
                       height: itemHeight,
@@ -581,9 +601,10 @@ class _ActionMenu extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: Row(
                           children: [
-                            Icon(
+                            AppIcon(
                               action.icon,
                               size: 20,
+                              fill: action.selected ? 1 : 0,
                               color: action.destructive
                                   ? theme.colorScheme.error
                                   : theme.colorScheme.onSurfaceVariant,

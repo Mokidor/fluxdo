@@ -13,7 +13,6 @@
 #include <file_selector_linux/file_selector_plugin.h>
 #include <flutter_acrylic/flutter_acrylic_plugin.h>
 #include <flutter_avif_linux/flutter_avif_linux_plugin.h>
-#include <flutter_inappwebview_linux/flutter_inappwebview_linux_plugin.h>
 #include <flutter_secure_storage_linux/flutter_secure_storage_linux_plugin.h>
 #include <flutter_timezone/flutter_timezone_plugin.h>
 #include <irondash_engine_context/irondash_engine_context_plugin.h>
@@ -24,6 +23,8 @@
 #include <url_launcher_linux/url_launcher_plugin.h>
 #include <volume_controller/volume_controller_plugin.h>
 #include <media_kit_video/media_kit_video_plugin.h>
+#include <wayland_native_view/wayland_native_view_plugin.h>
+#include <fluxdo_webview/fluxdo_webview_plugin.h>
 
 void fl_register_plugins(FlPluginRegistry* registry) {
   g_autoptr(FlPluginRegistrar) app_links_linux_registrar =
@@ -47,9 +48,6 @@ void fl_register_plugins(FlPluginRegistry* registry) {
   g_autoptr(FlPluginRegistrar) flutter_avif_linux_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "FlutterAvifLinuxPlugin");
   flutter_avif_linux_plugin_register_with_registrar(flutter_avif_linux_registrar);
-  g_autoptr(FlPluginRegistrar) flutter_inappwebview_linux_registrar =
-      fl_plugin_registry_get_registrar_for_plugin(registry, "FlutterInappwebviewLinuxPlugin");
-  flutter_inappwebview_linux_plugin_register_with_registrar(flutter_inappwebview_linux_registrar);
   g_autoptr(FlPluginRegistrar) flutter_secure_storage_linux_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "FlutterSecureStorageLinuxPlugin");
   flutter_secure_storage_linux_plugin_register_with_registrar(flutter_secure_storage_linux_registrar);
@@ -80,4 +78,10 @@ void fl_register_plugins(FlPluginRegistry* registry) {
   g_autoptr(FlPluginRegistrar) media_kit_video_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "MediaKitVideoPlugin");
   media_kit_video_plugin_register_with_registrar(media_kit_video_registrar);
+  g_autoptr(FlPluginRegistrar) wayland_native_view_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(registry, "WaylandNativeViewPlugin");
+  wayland_native_view_plugin_register_with_registrar(wayland_native_view_registrar);
+  g_autoptr(FlPluginRegistrar) fluxdo_webview_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(registry, "FluxdoWebviewPlugin");
+  fluxdo_webview_plugin_register_with_registrar(fluxdo_webview_registrar);
 }

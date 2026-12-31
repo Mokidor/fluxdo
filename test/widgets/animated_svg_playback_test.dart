@@ -2,15 +2,19 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/animated_svg_document_cache.dart';
 import 'package:fluxdo/services/signature_frame_scheduler.dart';
 import 'package:fluxdo/services/svg_frame_ring_cache.dart';
 import 'package:fluxdo/utils/scroll_busy_signal.dart';
 import 'package:fluxdo/widgets/content/animated_svg_view.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:visibility_detector/visibility_detector.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -54,8 +58,8 @@ void main() {
     AnimatedSvgPlaybackController? controller,
     String? sourceUrl,
   }) => tester.pumpWidget(
-    MaterialApp(
-      home: Scaffold(
+    AppWindow(
+      home: FluxScaffold(
         body: SizedBox(
           width: 100,
           child: AnimatedSvgView(
@@ -92,8 +96,8 @@ void main() {
 
     await pump(tester, svg, inlineAutoPlay: false, controller: controller);
     await waitFor(tester, () => find.byType(RawImage).evaluate().isNotEmpty);
-    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
-    expect(find.byIcon(Symbols.pause_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
+    expect(findAppIcon(AppIcons.pause), findsNothing);
     expect(controller.hasAnimations, isFalse);
     expect(controller.isPlaying, isFalse);
 
@@ -101,7 +105,7 @@ void main() {
     // 同源码命中内存首帧时也要记住没有动画。
     await pump(tester, svg, inlineAutoPlay: false, controller: controller);
     expect(find.byType(RawImage), findsOneWidget);
-    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
     expect(controller.hasAnimations, isFalse);
     expect(controller.isPlaying, isFalse);
 
@@ -112,8 +116,8 @@ void main() {
       matching: find.byType(CustomPaint),
     );
     await waitFor(tester, () => paint.evaluate().isNotEmpty);
-    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
-    expect(find.byIcon(Symbols.pause_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
+    expect(findAppIcon(AppIcons.pause), findsNothing);
     expect(controller.isPlaying, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
@@ -141,8 +145,8 @@ void main() {
     );
     await waitFor(tester, () => controller.isPlaying);
     // 绝不出现常驻悬浮按钮遮挡画面。
-    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
-    expect(find.byIcon(Symbols.pause_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
+    expect(findAppIcon(AppIcons.pause), findsNothing);
 
     final registryEntry = AnimatedSvgPlaybackRegistry.lookup(
       'https://images.test/inline-auto.svg',
@@ -213,8 +217,8 @@ void main() {
     addTearDown(ctrlB.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Column(
             children: [
               SizedBox(
@@ -310,8 +314,8 @@ void main() {
     addTearDown(ctrl2.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Column(
             children: [
               SizedBox(
@@ -532,8 +536,8 @@ void main() {
 
     late BuildContext scrollCtx;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Builder(
             builder: (ctx) {
               scrollCtx = ctx;
@@ -586,8 +590,8 @@ void main() {
     // 模拟楼层滑出销毁后，在滚动冻结期间再次滑回重建：
     // 必须第 0 帧即同步命中共享快照展示 RawImage，零灰框、不挂载活体矢量。
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Builder(
             builder: (ctx) {
               scrollCtx = ctx;
@@ -598,8 +602,8 @@ void main() {
       ),
     );
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Builder(
             builder: (ctx) {
               scrollCtx = ctx;
@@ -658,8 +662,8 @@ void main() {
     addTearDown(ctrlBot.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -774,8 +778,8 @@ void main() {
     </svg>''';
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Column(
             children: const [
               SizedBox(
@@ -800,8 +804,8 @@ void main() {
 
     // 挂载同源实例 B 进入离屏首帧参选，随后在解析期卸载 B 触发 resign 通知。
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Column(
             children: const [
               SizedBox(
@@ -829,8 +833,8 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Column(
             children: const [
               SizedBox(
@@ -913,8 +917,8 @@ void main() {
     addTearDown(ctrlMid2.dispose);
     addTearDown(ctrlEdgeRing.dispose);
 
-    Widget buildScene({required bool includeThird}) => MaterialApp(
-      home: Scaffold(
+    Widget buildScene({required bool includeThird}) => AppWindow(
+      home: FluxScaffold(
         body: Column(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -1009,8 +1013,8 @@ void main() {
     addTearDown(ctrlFin2.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1091,8 +1095,8 @@ void main() {
       addTearDown(ctrl.dispose);
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: RepaintBoundary(
                 key: boundaryKey,
@@ -1170,8 +1174,8 @@ void main() {
       addTearDown(ctrl.dispose);
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: RepaintBoundary(
                 key: boundaryKey,
@@ -1198,8 +1202,8 @@ void main() {
       // 必须第 0 帧直接展示预览时刻（1.2s 亮黄）RawImage 而非 0s 空白深蓝背景。
       ScrollBusySignal.animationFrozenNotifier.value = true;
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: RepaintBoundary(
                 key: boundaryKey,
@@ -1266,8 +1270,8 @@ void main() {
     // 模拟处于持续滚动冻结态时，3 张全新未缓存重型签名滑入视口。
     ScrollBusySignal.animationFrozenNotifier.value = true;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1348,8 +1352,8 @@ void main() {
       addTearDown(ctrl.dispose);
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: RepaintBoundary(
                 key: boundaryKey,
@@ -1415,8 +1419,8 @@ void main() {
       const keyA = ValueKey('frozen-producer-a');
       const keyB = ValueKey('frozen-waiter-b');
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Column(
               children: const [
                 SizedBox(
@@ -1458,8 +1462,8 @@ void main() {
       // 进入滚动冻结并卸载原生成者 A，仅保留同源等待者 B；A 的 resign 通知在冻结期到达 B。
       ScrollBusySignal.animationFrozenNotifier.value = true;
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        const AppWindow(
+          home: FluxScaffold(
             body: Column(
               children: [
                 SizedBox(
@@ -1549,8 +1553,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: RepaintBoundary(
                 key: boundaryKey,
@@ -1619,8 +1623,8 @@ void main() {
           '</svg>';
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        const AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: SizedBox(
                 width: 120,
@@ -1699,8 +1703,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: RepaintBoundary(
                 key: boundaryKey,
@@ -1788,8 +1792,8 @@ void main() {
       final ctrl = AnimatedSvgPlaybackController();
       addTearDown(ctrl.dispose);
 
-      Widget buildView(String source) => MaterialApp(
-        home: Scaffold(
+      Widget buildView(String source) => AppWindow(
+        home: FluxScaffold(
           body: Center(
             child: SizedBox(
               width: 120,
@@ -1882,8 +1886,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: SingleChildScrollView(
               controller: scrollController,
               child: Column(
@@ -2017,8 +2021,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: SingleChildScrollView(
               controller: scrollController,
               child: Column(
@@ -2140,8 +2144,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Column(
               children: [
                 Expanded(
@@ -2309,8 +2313,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Column(
               children: [
                 RepaintBoundary(
@@ -2437,8 +2441,8 @@ void main() {
 
       try {
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          AppWindow(
+            home: FluxScaffold(
               body: Column(
                 children: [
                   RepaintBoundary(
@@ -2565,8 +2569,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: StatefulBuilder(
               builder: (context, setState) {
                 updateTree = setState;
@@ -2696,8 +2700,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: StatefulBuilder(
                 builder: (context, setState) {
@@ -2846,8 +2850,8 @@ void main() {
 
       try {
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          AppWindow(
+            home: FluxScaffold(
               body: Center(
                 child: StatefulBuilder(
                   builder: (context, setState) {
@@ -2977,8 +2981,8 @@ void main() {
 
       try {
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          AppWindow(
+            home: FluxScaffold(
               body: Center(
                 child: StatefulBuilder(
                   builder: (context, setState) {
@@ -3113,8 +3117,8 @@ void main() {
 
       try {
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          AppWindow(
+            home: FluxScaffold(
               body: Center(
                 child: RepaintBoundary(
                   key: boundaryKey,
@@ -3255,8 +3259,8 @@ void main() {
       }
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: StatefulBuilder(
                 builder: (context, setState) {
@@ -3392,8 +3396,8 @@ void main() {
 
       try {
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          AppWindow(
+            home: FluxScaffold(
               body: Center(
                 child: StatefulBuilder(
                   builder: (context, setState) {

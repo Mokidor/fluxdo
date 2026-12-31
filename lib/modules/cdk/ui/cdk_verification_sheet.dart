@@ -3,14 +3,14 @@ import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/cookie/webview_cookie_priming.dart';
 import '../../../services/webview_settings.dart';
-import '../../../services/windows_webview_environment_service.dart';
+import '../../../widgets/browser/app_webview.dart';
 import '../../../utils/link_launcher.dart';
 import '../../../widgets/common/captcha_panel.dart';
 import '../../../widgets/common/hcaptcha_layout_script.dart';
@@ -194,7 +194,7 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final t = Theme.of(context);
+    final t = FluxTheme.of(context);
     final p = widget.project;
     final attempt = _attempt;
     void onEvent(CdkVerificationEvent event) =>
@@ -243,8 +243,8 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                       children: [
                         Row(
                           children: [
-                            Icon(
-                              Symbols.key_rounded,
+                            AppIcon(
+                              AppIcons.key,
                               color: context.emphasis.accent,
                             ),
                             const SizedBox(width: 10),
@@ -278,14 +278,15 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                               ),
                             ),
                           ),
-                          TextButton.icon(
+                          FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () => launchExternalLink(
                               context,
                               '${CdkClient.origin}/receive/${p.id}',
                               mode: LinkOpenMode.inApp,
                             ),
-                            icon: const Icon(Symbols.open_in_browser_rounded),
-                            label: Text(l.cdk_openWebsite),
+                            icon: AppIcon(AppIcons.webView),
+                            child: Text(l.cdk_openWebsite),
                           ),
                         ],
                         const SizedBox(height: 16),
@@ -296,7 +297,8 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                         Wrap(
                           spacing: 8,
                           children: [
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: () => launchExternalLink(
                                 context,
                                 'https://www.hcaptcha.com/privacy',
@@ -304,7 +306,8 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                               ),
                               child: Text(l.cdk_captchaPrivacy),
                             ),
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: () => launchExternalLink(
                                 context,
                                 'https://www.hcaptcha.com/terms',
@@ -322,11 +325,11 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             child: Row(
               children: [
-                TextButton(onPressed: _cancel, child: Text(l.common_cancel)),
+                FluxButton(variant: FluxButtonVariant.plain, onPressed: _cancel, child: Text(l.common_cancel)),
                 const SizedBox(width: 16),
                 if (!_running)
                   Expanded(
-                    child: FilledButton(
+                    child: FluxButton(
                       onPressed: _begin,
                       child: Text(failed ? l.common_retry : l.common_confirm),
                     ),
@@ -365,7 +368,7 @@ class _CdkChallenge extends StatefulWidget {
 }
 
 class _CdkChallengeState extends State<_CdkChallenge> {
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   bool _primed = false;
   Uri get _url => Uri.parse('${CdkClient.origin}/receive/${widget.projectId}');
 
@@ -398,17 +401,17 @@ class _CdkChallengeState extends State<_CdkChallenge> {
     if (mounted) widget.onEvent(event);
   }
 
-  Future<bool> _trusted(InAppWebViewController controller) async =>
+  Future<bool> _trusted(WebViewController controller) async =>
       isCdkVerificationUrl(
         Uri.tryParse('${await controller.getUrl()}'),
         widget.projectId,
       );
 
-  Future<void> _install(InAppWebViewController controller) async {
+  Future<void> _install(WebViewController controller) async {
     if (!mounted || !await _trusted(controller)) return;
     await widget.client.check();
     if (!mounted) return;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final background = theme.colorScheme.surface
         .toARGB32()
         .toRadixString(16)
@@ -425,7 +428,7 @@ class _CdkChallengeState extends State<_CdkChallenge> {
   @override
   Widget build(BuildContext context) {
     if (!_primed) return const SizedBox.expand();
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final background = theme.colorScheme.surface
         .toARGB32()
         .toRadixString(16)
@@ -435,17 +438,13 @@ class _CdkChallengeState extends State<_CdkChallenge> {
       ..supportZoom = false
       ..isInspectable = false
       ..useOnDownloadStart = false
-      ..useShouldOverrideUrlLoading = true
       ..javaScriptHandlersForMainFrameOnly = true
       ..javaScriptHandlersOriginAllowList = {
         '^${RegExp.escape(CdkClient.origin)}\$',
       };
     return WebViewSettings.wrapWithScrollFix(
-      InAppWebView(
-        webViewEnvironment: WindowsWebViewEnvironmentService.instance.isSupported
-            ? WindowsWebViewEnvironmentService.instance.environment
-            : null,
-        initialUrlRequest: URLRequest(url: WebUri(url)),
+      buildAppWebView(
+        initialUrlRequest: URLRequest(url: Uri.parse(url)),
         initialSettings: settings,
         initialUserScripts: UnmodifiableListView<UserScript>([
           ...WebViewSettings.initialScripts(reportErrors: false),
@@ -455,7 +454,7 @@ class _CdkChallengeState extends State<_CdkChallenge> {
               dark: theme.brightness == Brightness.dark,
               expectedUrl: url,
             ),
-            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+            injectionTime: UserScriptInjectionTime.end,
             forMainFrameOnly: true,
           ),
         ]),
@@ -485,14 +484,14 @@ class _CdkChallengeState extends State<_CdkChallenge> {
         },
         shouldOverrideUrlLoading: (_, action) async {
           if (action.isForMainFrame != true) {
-            return NavigationActionPolicy.ALLOW;
+            return NavigationActionPolicy.allow;
           }
           return isCdkVerificationUrl(
                 Uri.tryParse('${action.request.url}'),
                 widget.projectId,
               )
-              ? NavigationActionPolicy.ALLOW
-              : NavigationActionPolicy.CANCEL;
+              ? NavigationActionPolicy.allow
+              : NavigationActionPolicy.cancel;
         },
         onLoadStop: (controller, _) async {
           try {
@@ -512,8 +511,6 @@ class _CdkChallengeState extends State<_CdkChallenge> {
             _send(const CdkVerificationEvent('error', 'network'));
           }
         },
-        onReceivedServerTrustAuthRequest: (_, challenge) =>
-            WebViewSettings.handleServerTrustAuthRequest(challenge),
       ),
       getController: () => _controller,
     );
@@ -544,7 +541,7 @@ String cdkVerificationScript({
     if (pending.length < 16) pending.push([type, value]);
     flush();
   };
-  window.addEventListener?.('flutterInAppWebViewPlatformReady', flush);
+  window.addEventListener?.('${WebViewController.bridgeReadyEvent}', flush);
   const panel = document.createElement('div');
   let attempts = 0;
   let started = false;

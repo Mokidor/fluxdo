@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,7 +25,6 @@ import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/theme/shape_presets.dart';
 import 'package:fluxdo/widgets/common/app_background_layer.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/preview_fonts.dart';
@@ -44,6 +47,7 @@ void _expectAlignedShapes(WidgetTester tester) {
         ),
       ),
   ];
+  expect(rects.first.width, lessThanOrEqualTo(93));
   for (final rect in rects.skip(1)) {
     expect(rect.top, closeTo(rects.first.top, 0.01));
     expect(rect.height, closeTo(rects.first.height, 0.01));
@@ -65,8 +69,8 @@ Future<ProviderContainer> _pump(
   final imagePath = values['bg_image_path'] as String?;
   if (imagePath != null || iconPreview) {
     // 文件图片先在真实异步区完成解码，避免测试假时钟只绘制空白占位。
-    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
-    final context = tester.element(find.byType(MaterialApp));
+    await tester.pumpWidget(const AppWindow(home: SizedBox.shrink()));
+    final context = tester.element(find.byType(AppWindow));
     await tester.runAsync(() async {
       if (imagePath != null) {
         await precacheImage(FileImage(File(imagePath)), context);
@@ -114,29 +118,22 @@ Future<ProviderContainer> _pump(
               variant: state.schemeVariant,
               accentId: state.accentFor(state.effectiveColorSpec),
             );
-            ThemeData data(bool dark) {
+            FluxThemeData data(bool dark) {
               final colors = dark ? resolved.darkColors : resolved.lightColors;
               final shapes = state.effectiveShapes;
-              return ThemeData(
+              return FluxThemeData.standard(
                 colorScheme: dark ? resolved.dark : resolved.light,
-                scaffoldBackgroundColor: state.isTransparentActive
-                    ? Colors.transparent
+                page: state.isTransparentActive
+                    ? FluxSwatches.transparent
                     : null,
                 fontFamily: _previewDir.isEmpty ? null : 'MiSans',
-                extensions: [
-                  colors,
-                  colors.render,
-                  shapes,
-                  shapes.render,
-                  M3eFlags(enabled: state.m3eEnabled),
-                ],
+                extensions: [colors, colors.render, shapes, shapes.render],
               );
             }
 
-            return MaterialApp(
+            return AppWindow(
               locale: Locale(english ? 'en' : 'zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               themeMode: state.mode,
               theme: data(false),
               darkTheme: data(true),
@@ -156,8 +153,8 @@ Future<ProviderContainer> _pump(
                 ),
               ),
               home: iconPreview
-                  ? Scaffold(
-                      appBar: AppBar(title: const Text('应用图标')),
+                  ? FluxScaffold(
+                      appBar: FluxPageBar(title: const Text('应用图标')),
                       body: Builder(
                         builder: (context) {
                           // 图标入口仅在移动端显示，直接验证同一模型的实际内容。
@@ -268,7 +265,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('预览卡片仅在用户确认切换成功后震动', (tester) async {
+  testWidgets('预览卡片按压后原位复位，仅在用户确认切换成功后震动', (tester) async {
     final feedback = <String>[];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -283,18 +280,30 @@ void main() {
     );
     final container = await _pump(tester);
     final card = find.byKey(const ValueKey('quick-theme-catppuccin'));
+    final preview = find
+        .descendant(of: card, matching: find.byType(CustomPaint))
+        .first;
+    final neighbor = find.byKey(const ValueKey('quick-theme-nord'));
+    final initial = tester.getRect(preview);
+    final adjacent = tester.getRect(neighbor);
     final gesture = await tester.startGesture(tester.getCenter(card));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 150));
+    expect(tester.getRect(preview).width, lessThan(initial.width));
+    expect(tester.getRect(neighbor), adjacent);
     expect(feedback, isEmpty);
     await gesture.cancel();
     await tester.pumpAndSettle();
+    expect(tester.getRect(preview), initial);
     expect(feedback, isEmpty);
     await tester.tap(card);
     await tester.pumpAndSettle();
     expect(container.read(themeProvider).themeSpec.familyId, 'catppuccin');
+    expect(tester.getRect(preview), initial);
     expect(feedback, ['HapticFeedbackType.selectionClick']);
     await tester.tap(card);
     await tester.pumpAndSettle();
+    expect(tester.getRect(preview), initial);
     expect(feedback, hasLength(1));
     await container.read(themeProvider.notifier).setThemeId('nord');
     await tester.pumpAndSettle();
@@ -306,6 +315,26 @@ void main() {
     final container = await _pump(tester);
     const families = ['material', 'catppuccin', 'nord'];
     Finder card(String family) => find.byKey(ValueKey('quick-theme-$family'));
+    void expectBadge(String selected) {
+      for (final family in families) {
+        final mark = find.descendant(
+          of: card(family),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is AppIcon && widget.icon == AppIcons.checkCircle,
+          ),
+        );
+        expect(mark, family == selected ? findsOneWidget : findsNothing);
+        if (family != selected) continue;
+        final area = tester.getRect(card(family));
+        final badge = tester.getRect(mark);
+        expect(badge.top, greaterThanOrEqualTo(area.top));
+        expect(badge.right, lessThanOrEqualTo(area.right));
+        expect(badge.center.dx, greaterThan(area.center.dx));
+        expect(badge.center.dy, lessThan(area.center.dy));
+      }
+    }
+
     void expectCurrent(String name) {
       expect(
         find.descendant(of: find.byTooltip(name), matching: find.text(name)),
@@ -314,6 +343,7 @@ void main() {
     }
 
     expectCurrent('Material');
+    expectBadge('material');
     final positions = {
       for (final family in families) family: tester.getTopLeft(card(family)),
     };
@@ -321,6 +351,7 @@ void main() {
       await tester.tap(card(family));
       await tester.pumpAndSettle();
       expect(container.read(themeProvider).themeSpec.familyId, family);
+      expectBadge(family);
       for (final family in families) {
         expect(tester.getTopLeft(card(family)), positions[family]);
       }
@@ -361,7 +392,7 @@ void main() {
     await tester.tap(choice);
     await tester.pumpAndSettle();
     expect(container.read(themeProvider).themeId, custom.id);
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byType(AppBackButton));
     await tester.pumpAndSettle();
     expectCurrent('晨雾');
     for (final family in families) {
@@ -419,6 +450,8 @@ void main() {
     await _pump(tester);
     final context = tester.element(find.byType(AppearancePage));
     final results = buildSearchIndex(context);
+    expect(results.map((item) => item.model.id), isNot(contains('m3eStyle')));
+    expect(appearanceSectionForSetting('m3eStyle'), isNull);
     final language = results.singleWhere((item) => item.model.id == 'language');
     expect(
       language.pageBuilder(highlightId: 'language'),
@@ -432,12 +465,23 @@ void main() {
       AppearanceSection.fonts,
     );
     expect(find.text('语言 / Language'), findsNothing);
-    await _pump(tester, highlightId: 'glassEnabled');
-    expect(find.text('背景与效果'), findsOneWidget);
-    final l10n = tester.element(find.byType(AppearanceSectionPage)).l10n;
+    await _pump(tester, highlightId: 'backgroundBlurEnabled');
+    final section = find.byType(AppearanceSectionPage);
     expect(
-      find.widgetWithText(M3eSwitchListTile, l10n.appearance_glassEnabled),
+      tester.widget<AppearanceSectionPage>(section).section,
+      AppearanceSection.background,
+    );
+    final l10n = tester.element(section).l10n;
+    expect(
+      find.descendant(
+        of: find.byType(FluxPageBar),
+        matching: find.text(l10n.appearance_backgroundEffects),
+      ),
       findsOneWidget,
+    );
+    expect(
+      tester.getSemantics(find.text(l10n.appearance_bgBlur).hitTestable()),
+      isSemantics(hasToggledState: true),
     );
     final transition = results.singleWhere(
       (item) => item.model.id == 'pageTransition',
@@ -472,28 +516,67 @@ void main() {
       },
     );
     expect(find.byType(AppBackgroundLayer), findsNWidgets(2));
-    final tile = find.widgetWithText(M3eSwitchListTile, '显示背景图');
+    final tile = find.text('显示背景图');
     expect(tile, findsOneWidget);
     expect(
-      find.descendant(of: tile, matching: find.byType(M3eSwitch)),
-      findsOneWidget,
+      tester.getSemantics(tile),
+      isSemantics(hasToggledState: true, isToggled: true),
     );
     await tester.ensureVisible(tile);
     await tester.tap(tile);
     await tester.pumpAndSettle();
     expect(container.read(themeProvider).transparentEnabled, isFalse);
     expect(find.byType(AppBackgroundLayer), findsNothing);
-    await tester.tap(tile);
+    // 重新开启需要等待真实的文件存在性检查，pumpAndSettle 只等待帧。
+    await tester.runAsync(() async {
+      final enabled = Completer<void>();
+      final subscription = container.listen(
+        themeProvider.select((state) => state.transparentEnabled),
+        (_, value) {
+          if (value && !enabled.isCompleted) enabled.complete();
+        },
+      );
+      try {
+        await tester.tap(tile);
+        await enabled.future.timeout(const Duration(seconds: 5));
+      } finally {
+        subscription.close();
+      }
+    });
     await tester.pumpAndSettle();
     final state = container.read(themeProvider);
     expect(state.transparentEnabled, isTrue);
     expect(state.background.imagePath, imagePath);
     expect(state.background.scrimLight, 0.25);
     expect(state.background.scrimDark, 0.65);
-    await container.read(themeProvider.notifier).setM3eEnabled(false);
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(SwitchListTile, '显示背景图'), findsOneWidget);
+    expect(tester.getSemantics(tile), isSemantics(isToggled: true));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('只剩一个快捷主题时仍和上方模式卡同宽，不随整行拉伸', (tester) async {
+    ThemeRegistry.setFixed(const []);
+    await _pump(tester, size: const Size(1100, 1200));
+    final card = find.byKey(const ValueKey('quick-theme-material'));
+    final label = tester
+        .element(find.byType(AppearancePage))
+        .l10n
+        .appearance_modeAuto;
+    final mode = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.label == label &&
+          widget.properties.inMutuallyExclusiveGroup == true,
+    );
+    expect(mode, findsOneWidget);
+    expect(tester.getSize(card).width, lessThanOrEqualTo(128));
+    expect(
+      tester.getSize(card).width,
+      closeTo(tester.getSize(mode).width, .01),
+    );
+    expect(
+      tester.getTopLeft(card).dx,
+      closeTo(tester.getTopLeft(mode).dx, .01),
+    );
   });
 
   testWidgets('窄屏大字体和宽屏布局无溢出', (tester) async {
@@ -508,6 +591,10 @@ void main() {
         textScale: configuration.$2,
         english: configuration.$3,
       );
+      for (final family in ['material', 'catppuccin', 'nord']) {
+        final card = find.byKey(ValueKey('quick-theme-$family'));
+        expect(tester.getSize(card).width, lessThanOrEqualTo(128));
+      }
       final scrollable = find.byType(Scrollable).first;
       await tester.drag(scrollable, const Offset(0, -900));
       await tester.pumpAndSettle();

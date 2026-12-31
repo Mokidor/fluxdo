@@ -1,14 +1,16 @@
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../models/topic.dart';
 import '../../utils/url_helper.dart';
 import '../common/radial_long_press_menu.dart';
 import '../common/smart_avatar.dart';
+import '../share/share_post_selection.dart';
 import '../user/avatar_action_menu.dart';
 import '../user/user_card.dart';
 import 'nested_reading_scope.dart';
@@ -87,7 +89,7 @@ class _NestedPostAvatarState extends State<NestedPostAvatar> {
             pixelSize: fetchSize,
           )
         : null;
-    return RadialLongPressMenu(
+    final avatar = RadialLongPressMenu(
       onTap: _openUserCard,
       itemsBuilder: () => buildAvatarMenuItems(
         context,
@@ -102,7 +104,7 @@ class _NestedPostAvatarState extends State<NestedPostAvatar> {
           imageUrl: imageUrl,
           radius: rect.shortestSide / 2,
           fallbackText: widget.username,
-          border: Border.all(color: Theme.of(ctx).colorScheme.primary, width: 2),
+          border: Border.all(color: FluxTheme.of(ctx).colorScheme.primary, width: 2),
         ),
       ),
       child: CompositedTransformTarget(
@@ -114,6 +116,14 @@ class _NestedPostAvatarState extends State<NestedPostAvatar> {
           border: widget.border,
         ),
       ),
+    );
+    final post = widget.post;
+    if (post == null) return avatar;
+    return ShareSelectableAvatar(
+      topicId: widget.topicId,
+      post: post,
+      size: widget.avatarSize,
+      child: avatar,
     );
   }
 }
@@ -141,7 +151,7 @@ class NestedRootFloorBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final surface = theme.colorScheme.surface;
     final maskColor = PageBackgroundScope.isActive(context)
         ? Color.alphaBlend(

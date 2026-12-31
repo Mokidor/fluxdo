@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
@@ -19,8 +22,9 @@ import 'package:fluxdo/utils/hero_visibility_controller.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 class _NotReadyModelStore extends Fake implements OcrModelStore {
   @override
@@ -53,7 +57,7 @@ Future<void> _decodeVisible(WidgetTester tester) async {
   expect(views, isNotEmpty);
   await tester.runAsync(() async {
     for (final view in views) {
-      await precacheImage(view.image, tester.element(find.byType(ImageViewerPage)))
+      await precacheImage(view.image!, tester.element(find.byType(ImageViewerPage)))
           .timeout(const Duration(seconds: 5));
     }
   });
@@ -85,14 +89,15 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_NotReadyModelStore()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
               builder: (context) {
                 hostContext = context;
-                return Scaffold(
+                return FluxScaffold(
                   body: Center(
-                    child: TextButton(
+                    child: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => ImageViewerPage.openBytes(context, png),
                       child: const Text('打开'),
                     ),
@@ -116,18 +121,18 @@ void main() {
     expect(find.byType(ExtendedImageSlidePage), findsNothing);
     // 顶部显示图片像素尺寸，底部有直接复制/旋转/1:1/适配宽度按钮
     expect(find.text('200 × 400'), findsOneWidget);
-    expect(find.byIcon(Symbols.content_copy_rounded), findsOneWidget);
-    expect(find.byIcon(Symbols.rotate_right_rounded), findsOneWidget);
-    expect(find.byIcon(Symbols.rotate_left_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.copy), findsOneWidget);
+    expect(findAppIcon(AppIcons.rotateRight), findsOneWidget);
+    expect(findAppIcon(AppIcons.rotateLeft), findsOneWidget);
     expect(find.text('1:1'), findsOneWidget);
-    expect(find.byIcon(Symbols.fit_screen_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.fitWidth), findsOneWidget);
 
     // 放大到 150%：工具栏和关闭按钮依然保持可见
-    await tester.tap(find.byIcon(Symbols.add_rounded));
+    await tester.tap(findAppIcon(AppIcons.add));
     await tester.pumpAndSettle();
     expect(find.text('150%'), findsOneWidget);
-    expect(find.byIcon(Symbols.close_rounded), findsOneWidget);
-    expect(find.byIcon(Symbols.content_copy_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.close), findsOneWidget);
+    expect(findAppIcon(AppIcons.copy), findsOneWidget);
 
     // 点击百分比复原 100%
     await tester.tap(find.text('150%'));
@@ -135,13 +140,13 @@ void main() {
     expect(find.text('100%'), findsOneWidget);
 
     // 顺时针旋转 90°
-    await tester.tap(find.byIcon(Symbols.rotate_right_rounded));
+    await tester.tap(findAppIcon(AppIcons.rotateRight));
     await tester.pumpAndSettle();
     final rotated = tester.widget<RotatedBox>(find.byType(RotatedBox));
     expect(rotated.quarterTurns, 1);
 
     // 逆时针转回 0°
-    await tester.tap(find.byIcon(Symbols.rotate_left_rounded));
+    await tester.tap(findAppIcon(AppIcons.rotateLeft));
     await tester.pumpAndSettle();
     expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 0);
 
@@ -205,14 +210,15 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_NotReadyModelStore()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
               builder: (context) {
                 hostContext = context;
-                return Scaffold(
+                return FluxScaffold(
                   body: Center(
-                    child: TextButton(
+                    child: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => ImageViewerPage.open(
                         context,
                         urls.first,
@@ -253,9 +259,7 @@ void main() {
 
     expect(find.text('1 / 3'), findsOneWidget);
     // 顶部有文件名时，关闭按钮仍紧贴顶栏最右侧（不被 Flexible + Spacer 挤到中间偏右）
-    final closeRect = tester.getRect(
-      find.widgetWithIcon(IconButton, Symbols.close_rounded),
-    );
+    final closeRect = tester.getRect(findAppIconButton(AppIcons.close));
     expect(closeRect.right, closeTo(1000 - 12, 1));
     // 底部 3 张缩略图全部渲染
     final thumbImages = find.descendant(
@@ -273,14 +277,8 @@ void main() {
           )
           .first,
     );
-    final prevBtn = find.widgetWithIcon(
-      IconButton,
-      Symbols.chevron_left_rounded,
-    );
-    final nextBtn = find.widgetWithIcon(
-      IconButton,
-      Symbols.chevron_right_rounded,
-    );
+    final prevBtn = findAppIconButton(AppIcons.chevronLeft);
+    final nextBtn = findAppIconButton(AppIcons.chevronRight);
     expect(prevBtn, findsOneWidget);
     expect(nextBtn, findsOneWidget);
     expect(tester.getRect(prevBtn).top, greaterThanOrEqualTo(canvasRect.bottom));
@@ -323,14 +321,15 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_NotReadyModelStore()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
               builder: (context) {
                 hostContext = context;
-                return Scaffold(
+                return FluxScaffold(
                   body: Center(
-                    child: TextButton(
+                    child: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => ImageViewerPage.openBytes(context, png),
                       child: const Text('打开宽图'),
                     ),
@@ -385,8 +384,8 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: GestureImageView(
             image: const _PendingImageProvider(),
             placeholder: MemoryImage(png),
@@ -455,14 +454,14 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_NotReadyModelStore()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
               builder: (context) {
                 hostContext = context;
                 // 订阅 ModalRoute，模拟真实帖子页在 push 首帧因 isCurrent 变化触发重建
                 ModalRoute.of(context);
-                return Scaffold(
+                return FluxScaffold(
                   body: Center(
                     child: ValueListenableBuilder<bool>(
                       valueListenable: showSource,

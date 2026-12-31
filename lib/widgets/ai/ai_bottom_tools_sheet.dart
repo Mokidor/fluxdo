@@ -1,10 +1,10 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
-import '../common/app_bottom_sheet.dart';
 
 /// 弹出 AI 输入区的"+"号工具菜单
 ///
@@ -21,7 +21,7 @@ Future<void> showAiBottomToolsSheet({
   return showAppBottomSheet<void>(
     context: context,
     showDragHandle: false,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     builder: (ctx) => _AiBottomToolsSheet(
       onCamera: onCamera,
       onPhotos: onPhotos,
@@ -49,13 +49,13 @@ class _AiBottomToolsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       showCloseButton: false,
       contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Row(
         children: [
           _ToolCard(
-            icon: Symbols.camera_alt_rounded,
+            icon: AppIcons.camera,
             label: S.current.ai_toolsCamera,
             onTap: onCamera == null
                 ? null
@@ -66,7 +66,7 @@ class _AiBottomToolsSheet extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           _ToolCard(
-            icon: Symbols.photo_library_rounded,
+            icon: AppIcons.gallery,
             label: S.current.ai_toolsPhotos,
             onTap: onPhotos == null
                 ? null
@@ -77,7 +77,7 @@ class _AiBottomToolsSheet extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           _ToolCard(
-            icon: Symbols.brush_rounded,
+            icon: AppIcons.paintBrush,
             label: imageMode
                 ? S.current.ai_modeBackToChat
                 : S.current.ai_modeSwitchToImage,
@@ -107,7 +107,7 @@ class _ToolCard extends StatelessWidget {
     this.dimmed = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback? onTap;
 
@@ -119,7 +119,7 @@ class _ToolCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final baseColor = active
         ? theme.colorScheme.primaryContainer
         : theme.colorScheme.surfaceContainerHigh;
@@ -129,23 +129,23 @@ class _ToolCard extends StatelessWidget {
               ? theme.colorScheme.onSurface.withValues(alpha: 0.4)
               : theme.colorScheme.onSurface);
 
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(14),
+    );
     return Expanded(
       child: SizedBox(
         height: 80,
-        child: Material(
-          color: baseColor,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: context.shapes.borderRadius(14),
-          ),
-          child: InkWell(
-            onTap: onTap,
-            customBorder: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(14),
-            ),
+        child: FluxPressable(
+          cardPress: true,
+          onTap: onTap,
+          shape: shape,
+          child: FluxSurface(
+            color: baseColor,
+            shape: shape,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 26, fill: active ? 1 : 0, color: fg),
+                AppIcon(icon, size: 26, fill: active ? 1 : 0, color: fg),
                 const SizedBox(height: 6),
                 Text(
                   label,

@@ -1,5 +1,9 @@
 {
   "@@locale": "en",
+  "post_deleteActivity": "Delete this activity?",
+  "post_deleteActivityConfirm": "You can undo this from the notification.",
+  "post_deleteActivityPermanent": "This can’t be undone.",
+  "post_deletedActivities": "Deleted {count} activities",
   "boost_authorProfile": "Profile",
   "boost_created": "Boost sent",
   "boost_danmaku": "Danmaku",
@@ -47,7 +51,7 @@
       }
     }
   },
-  "nested_defaultView": "Default to threaded view",
+  "nested_defaultView": "Open topics in tree view",
   "nested_defaultViewDesc": "Automatically switch to threaded view when opening a topic",
   "nested_contextBanner": "Viewing context of selected replies",
   "nested_contextViewFullTopic": "View full topic",
@@ -99,6 +103,11 @@
   },
   "post_deviceSourceTitle": "Post source",
   "post_detail": "Post Detail",
+  "post_assignPost": "Assign post",
+  "post_copyCookedHtml": "Copy cooked HTML",
+  "post_copySignature": "Copy signature",
+  "post_debugLength": "Debug · {length} characters",
+  "post_debugCopied": "Copied {length} characters",
   "post_discardConfirm": "Discard your post?",
   "post_discardTitle": "Discard post",
   "post_editPostTitle": "Edit post #{postNumber}",

@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -50,13 +51,13 @@ class AiShareImageWidget extends StatelessWidget {
     final bgColor = shareTheme.bgColor;
     final cardColor = shareTheme.cardColor;
 
-    final textColor = isDark ? Colors.white : Colors.black;
+    final textColor = isDark ? FluxSwatches.white : FluxSwatches.black;
     final secondaryTextColor = isDark
-        ? Colors.white.withValues(alpha: 0.6)
-        : Colors.black.withValues(alpha: 0.6);
+        ? FluxSwatches.white.withValues(alpha: 0.6)
+        : FluxSwatches.black.withValues(alpha: 0.6);
     final borderColor = isDark
-        ? Colors.white.withValues(alpha: 0.1)
-        : Colors.black.withValues(alpha: 0.1);
+        ? FluxSwatches.white.withValues(alpha: 0.1)
+        : FluxSwatches.black.withValues(alpha: 0.1);
 
     return RepaintBoundary(
       key: repaintBoundaryKey,
@@ -138,8 +139,8 @@ class AiShareImageWidget extends StatelessWidget {
           ),
         ),
         const Spacer(),
-        Icon(
-          Symbols.auto_awesome_rounded,
+        AppIcon(
+          AppIcons.assistant,
           size: 16,
           color: textColor.withValues(alpha: 0.5),
         ),
@@ -180,8 +181,8 @@ class AiShareImageWidget extends StatelessWidget {
     final isUser = message.role == ChatRole.user;
     return Row(
       children: [
-        Icon(
-          isUser ? Symbols.person_rounded : Symbols.auto_awesome_rounded,
+        AppIcon(
+          isUser ? AppIcons.profile : AppIcons.assistant,
           size: 14,
           color: secondaryTextColor,
         ),
@@ -290,18 +291,16 @@ class AiShareImageWidget extends StatelessWidget {
         // 生成标识
         Row(
           children: [
-            Icon(
-              Symbols.auto_awesome_rounded,
-              size: 12,
-              color: secondaryTextColor,
-            ),
+            AppIcon(AppIcons.assistant, size: 12, color: secondaryTextColor),
             const SizedBox(width: 4),
-            Text(
-              S.current.share_generatedByAi,
-              style: TextStyle(fontSize: 11, color: secondaryTextColor),
+            Expanded(
+              child: Text(
+                S.current.share_generatedByAi,
+                style: TextStyle(fontSize: 11, color: secondaryTextColor),
+              ),
             ),
             if (time.isNotEmpty) ...[
-              const Spacer(),
+              const SizedBox(width: 4),
               Text(
                 time,
                 style: TextStyle(fontSize: 11, color: secondaryTextColor),
@@ -313,7 +312,7 @@ class AiShareImageWidget extends StatelessWidget {
         // 链接
         Row(
           children: [
-            Icon(Symbols.link_rounded, size: 12, color: secondaryTextColor),
+            AppIcon(AppIcons.link, size: 12, color: secondaryTextColor),
             const SizedBox(width: 4),
             Expanded(
               child: Text(

@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import 'composer_tool_action.dart';
@@ -173,18 +174,16 @@ class ComposerToolsToggle extends StatelessWidget {
   Widget _button(BuildContext context) {
     final done = compact && anchor?.customizing == true;
     final expanded = anchor?.expanded ?? active;
-    return IconButton(
-      icon: Icon(
-        done
-            ? Symbols.check_rounded
-            : axis == Axis.vertical
-            ? (expanded ? AppIcons.chevronRight : AppIcons.chevronLeft)
-            : expanded
-            ? Symbols.expand_more_rounded
-            : Symbols.expand_less_rounded,
-        size: 20,
-      ),
-      tooltip: done
+    return FluxIconButton(
+      icon: done
+          ? AppIcon(AppIcons.check, size: 20)
+          : RotatedBox(
+              quarterTurns: axis == Axis.vertical
+                  ? (expanded ? 3 : 1)
+                  : (expanded ? 0 : 2),
+              child: AppIcon(AppIcons.chevronDown, size: 20),
+            ),
+      label: done
           ? S.current.common_done
           : expanded
           ? S.current.composer_collapseToolbar
@@ -281,53 +280,51 @@ class ComposerCompactTools extends StatelessWidget {
                       ? _InlineToolsSearchField(anchor: controller)
                       : Row(
                           children: [
-                            TextButton.icon(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: controller.toggleCustomizing,
-                              style: TextButton.styleFrom(
+                              style: FluxButtonStyle.fixed(
                                 minimumSize: const Size(0, 34),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                 ),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                target: FluxDensity.compact,
                               ),
-                              icon: Icon(
+                              icon: AppIcon(
                                 controller.customizing
-                                    ? Icons.check
-                                    : Icons.edit_outlined,
+                                    ? AppIcons.check
+                                    : AppIcons.compose,
                                 size: 16,
                               ),
-                              label: Text(
+                              child: Text(
                                 controller.customizing
                                     ? S.current.common_done
                                     : S.current.toolPanel_customize,
                               ),
                             ),
-                            if (controller.customizing &&
-                                onResetPinned != null)
-                              TextButton(
+                            if (controller.customizing && onResetPinned != null)
+                              FluxButton(
+                                variant: FluxButtonVariant.plain,
                                 onPressed: onResetPinned,
-                                style: TextButton.styleFrom(
+                                style: FluxButtonStyle.fixed(
                                   minimumSize: const Size(0, 34),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
                                   ),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
+                                  target:
+                                      FluxDensity.compact,
                                 ),
                                 child: Text(S.current.common_reset),
                               ),
                             const Spacer(),
                             if (!controller.customizing && onSearch != null)
-                              IconButton(
+                              FluxIconButton(
                                 key: const ValueKey(
                                   'composer-tools-quick-search',
                                 ),
-                                tooltip: S.current.composer_searchTools,
+                                label: S.current.composer_searchTools,
                                 onPressed: () => controller.setSearching(true),
-                                icon: const Icon(
-                                  Symbols.search_rounded,
-                                  size: 19,
-                                ),
+                                icon: AppIcon(AppIcons.magnifier, size: 19),
                               ),
                           ],
                         ),
@@ -412,7 +409,7 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
@@ -426,21 +423,21 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
         child: Row(
           children: [
             const SizedBox(width: 10),
-            Icon(
-              Symbols.search_rounded,
+            AppIcon(
+              AppIcons.magnifier,
               size: 16,
               color: colors.onSurfaceVariant,
             ),
             const SizedBox(width: 6),
             Expanded(
-              child: TextField(
+              child: FluxTextField(
                 key: const ValueKey('composer-tools-inline-search'),
                 controller: _controller,
                 focusNode: _focusNode,
                 autofocus: true,
                 textAlignVertical: TextAlignVertical.center,
                 style: theme.textTheme.bodySmall,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   hintText: S.current.composer_searchTools,
                   hintStyle: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
@@ -452,21 +449,21 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
                 onChanged: widget.anchor.setSearchQuery,
               ),
             ),
-            IconButton(
-              tooltip: S.current.common_cancel,
-              style: IconButton.styleFrom(
+            FluxIconButton(
+              label: S.current.common_cancel,
+              style: FluxButtonStyle.fixed(
                 minimumSize: const Size(32, 32),
                 maximumSize: const Size(32, 32),
                 padding: EdgeInsets.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                target: FluxDensity.compact,
               ),
               onPressed: () {
                 _controller.clear();
                 widget.anchor.setSearching(false);
                 _focusNode.unfocus();
               },
-              icon: Icon(
-                Symbols.close_rounded,
+              icon: AppIcon(
+                AppIcons.close,
                 size: 16,
                 color: colors.onSurfaceVariant,
               ),
@@ -507,9 +504,9 @@ class _ComposerToolsHandleState extends State<ComposerToolsHandle> {
           widget.onActivate();
         }
       },
-      child: InkWell(
+      child: FluxPressable(
         onTap: widget.onActivate,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),
         ),
         child: SizedBox(
@@ -523,7 +520,7 @@ class _ComposerToolsHandleState extends State<ComposerToolsHandle> {
                 width: 28,
                 height: 3,
                 decoration: ShapeDecoration(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant
+                  color: FluxTheme.of(context).colorScheme.onSurfaceVariant
                       .withValues(alpha: .35),
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(2),

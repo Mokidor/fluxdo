@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart' show UiShapesContext;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
@@ -63,7 +64,7 @@ class TagBadge extends StatelessWidget {
           : FaIcon(
               tagInfo.icon,
               size: size.iconSize,
-              color: ColorUtils.themed(tagInfo.color, Theme.of(context)),
+              color: ColorUtils.themed(tagInfo.color, FluxTheme.of(context)),
             ),
     );
     if (onTap == null) return badge;
@@ -92,7 +93,7 @@ class TopicLabelBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bg =
         backgroundColor ??
         theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5);
@@ -125,6 +126,7 @@ class RemovableTagBadge extends StatelessWidget {
   final String name;
   final VoidCallback onDeleted;
   final BadgeSize size;
+  final double? minimumTarget;
   final Color? backgroundColor;
 
   const RemovableTagBadge({
@@ -132,22 +134,24 @@ class RemovableTagBadge extends StatelessWidget {
     required this.name,
     required this.onDeleted,
     this.size = BadgeSize.compact,
+    this.minimumTarget,
     this.backgroundColor,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final tagInfo = TagIconList.get(name);
     final bg =
         backgroundColor ??
         theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6);
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: onDeleted,
-        customBorder: RoundedSuperellipseBorder(
+        minimumTarget: minimumTarget,
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(size.radius),
         ),
         child: Container(
@@ -165,7 +169,7 @@ class RemovableTagBadge extends StatelessWidget {
                 FaIcon(
                   tagInfo.icon,
                   size: size.iconSize,
-                  color: ColorUtils.themed(tagInfo.color, Theme.of(context)),
+                  color: ColorUtils.themed(tagInfo.color, FluxTheme.of(context)),
                 ),
                 const SizedBox(width: 4),
               ],
@@ -177,8 +181,8 @@ class RemovableTagBadge extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(
-                Symbols.close_rounded,
+              AppIcon(
+                AppIcons.close,
                 size: size.iconSize + 2,
                 color: theme.colorScheme.onSurfaceVariant.withValues(
                   alpha: 0.7,
@@ -197,24 +201,27 @@ class RemovableCategoryBadge extends StatelessWidget {
   final String name;
   final VoidCallback onDeleted;
   final BadgeSize size;
+  final double? minimumTarget;
 
   const RemovableCategoryBadge({
     super.key,
     required this.name,
     required this.onDeleted,
     this.size = BadgeSize.compact,
+    this.minimumTarget,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bg = theme.colorScheme.secondaryContainer;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: onDeleted,
-        customBorder: RoundedSuperellipseBorder(
+        minimumTarget: minimumTarget,
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(size.radius),
         ),
         child: Container(
@@ -228,8 +235,8 @@ class RemovableCategoryBadge extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.category_rounded,
+              AppIcon(
+                AppIcons.layers,
                 size: size.iconSize,
                 color: theme.colorScheme.onSecondaryContainer,
               ),
@@ -242,8 +249,8 @@ class RemovableCategoryBadge extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(
-                Symbols.close_rounded,
+              AppIcon(
+                AppIcons.close,
                 size: size.iconSize + 2,
                 color: theme.colorScheme.onSecondaryContainer.withValues(
                   alpha: 0.7,
@@ -279,10 +286,10 @@ class CategoryBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final categoryColor = ColorUtils.category(
       category.color,
-      Theme.of(context),
+      FluxTheme.of(context),
     );
     final text =
         textStyle ??
@@ -359,6 +366,6 @@ class CategoryBadge extends StatelessWidget {
   }
 
   Widget _buildCategoryLock(Color color) {
-    return Icon(Symbols.lock_rounded, size: size.iconSize, color: color);
+    return AppIcon(AppIcons.topicClosed, size: size.iconSize, color: color);
   }
 }

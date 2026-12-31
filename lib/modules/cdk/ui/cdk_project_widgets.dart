@@ -1,7 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/cdk_user_info.dart';
@@ -22,7 +22,7 @@ class CdkPrice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
+    final text = FluxTheme.of(context).textTheme;
     return Text.rich(
       TextSpan(
         text: project.paid ? project.price : context.l10n.cdk_free,
@@ -45,15 +45,10 @@ class CdkProjectTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final t = FluxTheme.of(context);
     final p = project;
-    return InkWell(
+    return FluxListAction(
       onTap: onTap,
-      borderRadius: SegmentedCardItem.borderRadiusOf(
-        context,
-        index: 0,
-        count: 1,
-      ),
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -61,8 +56,8 @@ class CdkProjectTile extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(
-                  Symbols.key_rounded,
+                AppIcon(
+                  AppIcons.key,
                   size: 20,
                   color: context.emphasis.accent,
                 ),
@@ -131,10 +126,10 @@ class CdkProjectHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final t = FluxTheme.of(context);
     final cs = t.colorScheme;
     final p = project;
-    return Material(
+    return FluxSurface(
       color: cs.primaryContainer,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(28),
@@ -149,8 +144,8 @@ class CdkProjectHero extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Symbols.key_rounded,
+                  AppIcon(
+                    AppIcons.key,
                     color: cs.onPrimaryContainer,
                     size: 22,
                   ),
@@ -212,11 +207,10 @@ class CdkProjectHero extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       // 显式继承凭证底色的文字色。
-                      Theme(
+                      FluxTheme(
                         data: t.copyWith(
                           textTheme: t.textTheme.apply(
-                            bodyColor: cs.onPrimaryContainer,
-                            displayColor: cs.onPrimaryContainer,
+                            color: cs.onPrimaryContainer,
                           ),
                         ),
                         child: CdkPrice(project: p, prominent: true),
@@ -258,13 +252,14 @@ class CdkProjectHero extends StatelessWidget {
               ),
               if (p.available != null && p.total > 0) ...[
                 const SizedBox(height: 14),
-                LinearProgressIndicator(
+                FluxLinearProgress(
+                  minHeight: 4,
                   value: (p.available! / p.total).clamp(0, 1),
                   color: cs.onPrimaryContainer,
-                  backgroundColor: cs.onPrimaryContainer.withValues(
+                  trackColor: cs.onPrimaryContainer.withValues(
                     alpha: 0.12,
                   ),
-                  semanticsLabel: context.l10n.cdk_stock,
+                  semanticLabel: context.l10n.cdk_stock,
                   borderRadius: context.shapes.borderRadius(4),
                 ),
               ],
@@ -284,7 +279,7 @@ class CdkEligibility extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    return SegmentedCardGroup(
+    return FluxListGroup(
       children: [
         _requirement(
           context,
@@ -314,11 +309,11 @@ class CdkEligibility extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     child: Row(
       children: [
-        Icon(
+        AppIcon(
           switch (meets) {
-            true => Symbols.check_circle_rounded,
-            false => Symbols.lock_outline_rounded,
-            null => Symbols.info_rounded,
+            true => AppIcons.checkCircle,
+            false => AppIcons.topicClosed,
+            null => AppIcons.about,
           },
           size: 22,
           color: meets == true ? context.emphasis.accent : null,
@@ -330,13 +325,13 @@ class CdkEligibility extends StatelessWidget {
             children: [
               Text(
                 '$label · $target',
-                style: Theme.of(context).textTheme.titleSmall,
+                style: FluxTheme.of(context).textTheme.titleSmall,
               ),
               if (current != null) ...[
                 const SizedBox(height: 4),
                 Text(
                   context.l10n.cdk_currentValue(current),
-                  style: Theme.of(context).textTheme.bodySmall,
+                  style: FluxTheme.of(context).textTheme.bodySmall,
                 ),
               ],
             ],
@@ -359,7 +354,7 @@ class CdkSectionTitle extends StatelessWidget {
         Expanded(
           child: Text(
             title,
-            style: Theme.of(context).textTheme.titleMedium
+            style: FluxTheme.of(context).textTheme.titleMedium
                 ?.copyWith(fontWeight: FontWeight.w700),
           ),
         ),

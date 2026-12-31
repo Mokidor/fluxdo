@@ -1,10 +1,14 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_view_mode_switcher.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_header_actions.dart';
+import '../../helpers/app_icon_finder.dart';
+import '../../support/flux_ui_finders.dart';
 
 void main() {
   testWidgets('图标提交保留动作说明，加载时尺寸稳定且不可重复提交', (tester) async {
@@ -13,16 +17,16 @@ void main() {
     var calls = 0;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           home: StatefulBuilder(
-            builder: (context, setState) => Scaffold(
-              appBar: AppBar(
+            builder: (context, setState) => FluxScaffold(
+              appBar: FluxPageBar(
                 actions: [
                   ComposerHeaderActions(
                     availableWidth: 390,
                     submitLabel: '保存',
-                    submitIcon: Symbols.check_rounded,
+                    submitIcon: AppIcons.check,
                     submitting: submitting,
                     onSubmit: () => setState(() {
                       calls++;
@@ -40,12 +44,15 @@ void main() {
     );
     final button = find.byKey(const ValueKey('composer-header-submit'));
     final bounds = tester.getRect(button);
-    expect(find.byTooltip('保存'), findsOneWidget);
-    expect(find.byIcon(Symbols.check_rounded), findsOneWidget);
+    expect(
+      find.ancestor(of: button, matching: findFluxTooltip('保存')),
+      findsOneWidget,
+    );
+    expect(findAppIcon(AppIcons.check), findsOneWidget);
     expect(tester.getSemantics(button).label, '保存');
     await tester.tap(button);
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(FluxCircularProgress), findsOneWidget);
     expect(tester.getRect(button), bounds);
     expect(tester.getSemantics(button).label, '保存');
     await tester.tap(button);
@@ -69,14 +76,13 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
             navigatorKey: navigatorKey,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
-              appBar: AppBar(
-                leading: const CloseButton(),
+            home: FluxScaffold(
+              appBar: FluxPageBar(
+                leading: const AppCloseButton(),
                 title: const Text('回复话题'),
                 actions: [
                   ComposerHeaderActions(
@@ -98,14 +104,20 @@ void main() {
         ),
       );
       final send = find.byKey(const ValueKey('composer-header-submit'));
-      final surface = find.descendant(
-        of: send,
-        matching: find.byType(Material),
-      );
+      final surface = findFluxButtonFace(send);
       expect(tester.getSize(send).height, 48, reason: '视觉变轻仍保留触控高度');
       expect(tester.getSize(surface), const Size.square(40));
-      expect(tester.widget<Material>(surface).shape, isA<CircleBorder>());
-      expect(find.byTooltip('发送'), findsOneWidget);
+      final shape = (tester.widget<DecoratedBox>(surface).decoration as ShapeDecoration).shape;
+      expect(shape, isA<RoundedSuperellipseBorder>());
+      final radius = (shape as RoundedSuperellipseBorder).borderRadius.resolve(
+        Directionality.of(tester.element(surface)),
+      );
+      expect(radius, BorderRadius.circular(radius.topLeft.x));
+      expect(radius.topLeft.x, greaterThanOrEqualTo(20));
+      expect(
+        find.ancestor(of: send, matching: findFluxTooltip('发送')),
+        findsOneWidget,
+      );
       expect(
         find.byWidgetPredicate(
           (w) => w is AppIcon && w.icon == AppIcons.paperPlane,
@@ -118,7 +130,7 @@ void main() {
         await tester.tap(more);
         await tester.pumpAndSettle();
         expect(
-          find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+          find.byWidgetPredicate((widget) => widget is FluxMenuItem),
           findsNWidgets(folded),
         );
       }
@@ -132,13 +144,12 @@ void main() {
     var preview = false;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: StatefulBuilder(
-            builder: (context, setState) => Scaffold(
+            builder: (context, setState) => FluxScaffold(
               body: Column(
                 children: [
                   ComposerPreviewButton(
@@ -165,15 +176,14 @@ void main() {
       ),
       findsNothing,
     );
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is AppIcon && w.icon == AppIcons.openBook,
-      ),
-      findsOneWidget,
-    );
+    Finder glyph(AppCustomIcon icon) =>
+        find.byWidgetPredicate((w) => w is AppIcon && w.icon == icon);
+    expect(glyph(AppIcons.preview), findsOneWidget);
+    expect(glyph(AppIcons.richText), findsOneWidget);
     await tester.tap(find.byType(ComposerPreviewButton));
     await tester.pump();
     expect(preview, isTrue);
+    expect(glyph(AppIcons.compose), findsOneWidget);
     expect(
       tester
           .widget<ComposerModeButton>(find.byType(ComposerModeButton))
@@ -183,8 +193,45 @@ void main() {
     await tester.tap(find.byType(ComposerPreviewButton));
     await tester.pump();
     expect(rich, isFalse);
+    expect(glyph(AppIcons.richText), findsOneWidget);
     await tester.tap(find.byType(ComposerModeButton));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(rich, isTrue);
+    expect(glyph(AppIcons.markdownMode), findsOneWidget);
+    expect(glyph(AppIcons.richText), findsNothing);
+  });
+
+  testWidgets('工具栏没有上下文信息时，预览和模式图标仍等大', (tester) async {
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: AppWindow(
+          navigatorKey: navigatorKey,
+          home: FluxScaffold(
+            body: SizedBox(
+              height: 32,
+              child: Row(
+                children: [
+                  ComposerModeButton(rich: false, onPressed: () {}),
+                  ComposerPreviewButton(
+                    inToolbar: true,
+                    previewing: false,
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final icons = find.byType(AppIcon);
+    expect(icons, findsNWidgets(2));
+    for (final icon in [icons.first, icons.last]) {
+      final paint = find.descendant(
+        of: icon,
+        matching: find.byType(CustomPaint),
+      );
+      expect(tester.getSize(paint), const Size.square(19));
+    }
   });
 }

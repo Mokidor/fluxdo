@@ -1,7 +1,7 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/ai_chat_providers.dart';
@@ -23,16 +23,16 @@ class AiProvidersPage extends ConsumerWidget {
     final providerCount = ref.watch(aiProviderListProvider).length;
     final hasModels = ref.watch(hasAvailableAiModelProvider);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(AiL10n.current.aiModelService)),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(AiL10n.current.aiModelService)),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         children: [
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
               // 供应商管理
               _SettingsEntry(
-                icon: Symbols.dns_rounded,
+                icon: AppIcons.nodes,
                 title: AiL10n.current.addProvider.replaceAll('添加', '').trim().isEmpty
                     ? 'Providers'
                     : AiL10n.current.addProvider.replaceAll('添加', '').trim(),
@@ -47,7 +47,7 @@ class AiProvidersPage extends ConsumerWidget {
               // 模型配置
               if (hasModels)
                 _SettingsEntry(
-                  icon: Symbols.tune_rounded,
+                  icon: AppIcons.tune,
                   title: AiL10n.current.modelConfig,
                   onTap: () => Navigator.push(
                     context,
@@ -57,7 +57,7 @@ class AiProvidersPage extends ConsumerWidget {
                 ),
               // 聊天记录
               _SettingsEntry(
-                icon: Symbols.history_rounded,
+                icon: AppIcons.history,
                 title: AiL10n.current.chatHistory,
                 onTap: () => Navigator.push(
                   context,
@@ -69,7 +69,7 @@ class AiProvidersPage extends ConsumerWidget {
               ),
               // 快捷词管理
               _SettingsEntry(
-                icon: Symbols.flash_on_rounded,
+                icon: AppIcons.lightning,
                 title: AiL10n.current.quickPromptsManageTitle,
                 subtitle: AiL10n.current.quickPromptsManageHint,
                 onTap: () => Navigator.push(
@@ -80,7 +80,7 @@ class AiProvidersPage extends ConsumerWidget {
               ),
               // 高级设置
               _SettingsEntry(
-                icon: Symbols.settings_rounded,
+                icon: AppIcons.settings,
                 title: AiL10n.current.advancedSettings,
                 onTap: () => Navigator.push(
                   context,
@@ -97,7 +97,7 @@ class AiProvidersPage extends ConsumerWidget {
 }
 
 class _SettingsEntry extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String title;
   final String? subtitle;
   final VoidCallback onTap;
@@ -111,9 +111,9 @@ class _SettingsEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListTile(
-      leading: Icon(icon, color: theme.colorScheme.onSurfaceVariant),
+    final theme = FluxTheme.of(context);
+    return FluxListRow(
+      leading: AppIcon(icon, color: theme.colorScheme.onSurfaceVariant),
       title: Text(title),
       subtitle: subtitle != null
           ? Text(
@@ -126,8 +126,8 @@ class _SettingsEntry extends StatelessWidget {
               ),
             )
           : null,
-      trailing: Icon(
-        Symbols.chevron_right_rounded,
+      trailing: AppIcon(
+        AppIcons.chevronRight,
         color: theme.colorScheme.outline.withValues(alpha: 0.4),
         size: 20,
       ),

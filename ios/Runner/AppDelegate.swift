@@ -93,28 +93,6 @@ import workmanager_apple
     VisionOcrHandler.shared.register(
       messenger: messenger
     )
-    // 注册代理 CA 证书 channel（原生层 SSL challenge 拦截）
-    let proxyCertChannel = FlutterMethodChannel(
-      name: "com.fluxdo/proxy_cert",
-      binaryMessenger: messenger
-    )
-    proxyCertChannel.setMethodCallHandler { (call, result) in
-      switch call.method {
-      case "setCaCertPem":
-        guard let pem = call.arguments as? String else {
-          result(false)
-          return
-        }
-        DohProxyCertHandler.shared.setCaCertPem(pem)
-        result(true)
-      case "clear":
-        DohProxyCertHandler.shared.clearCaCert()
-        result(true)
-      default:
-        result(FlutterMethodNotImplemented)
-      }
-    }
-
     // 注册描述文件安装 channel
     let profileChannel = FlutterMethodChannel(
       name: "com.fluxdo/profile_install",
@@ -1396,6 +1374,7 @@ private final class MiniAppScenes {
 private final class MiniAppFlutterHost {
   let engine: FlutterEngine
   let controller: FlutterViewController
+  private let publicFiles = PublicFileHandler()
   let bridge: FlutterMethodChannel
   private let controls: FlutterMethodChannel
   let id: String
@@ -1418,6 +1397,8 @@ private final class MiniAppFlutterHost {
     controller = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
     bridge = FlutterMethodChannel(name: "com.fluxdo/mini_app_windows", binaryMessenger: engine.binaryMessenger)
     controls = FlutterMethodChannel(name: "com.fluxdo/mini_app_window_controls", binaryMessenger: engine.binaryMessenger)
+    publicFiles.attach(viewController: controller)
+    publicFiles.register(messenger: engine.binaryMessenger)
     bridge.setMethodCallHandler { [weak self] call, reply in
       guard self != nil, MiniAppScenes.shared.entries[id]?.key == entry.key,
             let parent = MiniAppScenes.shared.channel else {

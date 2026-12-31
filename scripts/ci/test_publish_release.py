@@ -5,18 +5,22 @@ import copy
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "macos"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "linux"))
 
 import generate_appcast
 import generate_distribution_manifests
+from generate_distribution_manifests import checksum, manifests
 import publish_release
+from release import MANAGERS, Version, installers, metadata, release_assets
 import write_generated_config
 
 
@@ -32,6 +36,7 @@ class GitHubFixture:
         self.require_existing_tags = False
         self.upload_error = False
         self.upload_state = "uploaded"
+        self.wrong_digest = False
 
     def add(self, tag, *, draft=False, immutable=False):
         self.tags.add(tag)
@@ -107,6 +112,7 @@ class GitHubFixture:
                 "name": path.name,
                 "size": path.stat().st_size,
                 "state": self.upload_state,
+                "digest": "sha256:wrong" if self.wrong_digest else f"sha256:{checksum(path)}",
             })
 
 
@@ -117,8 +123,9 @@ class PublishReleaseTest(unittest.TestCase):
         root = Path(directory.name)
         self.assets = root / "dist"
         self.assets.mkdir()
-        (self.assets / "fluxdo.apk").write_bytes(b"APK fixture")
-        (self.assets / "fluxdo.apk.sha256").write_text("checksum fixture", encoding="utf-8")
+        for name in release_assets(Version.from_tag("v0.2.31-beta.1")):
+            (self.assets / name).write_bytes(name.encode())
+            self.write_checksum(name)
         self.notes = root / "notes.md"
         self.notes.write_text("更新说明", encoding="utf-8")
         self.github = GitHubFixture()
@@ -130,6 +137,22 @@ class PublishReleaseTest(unittest.TestCase):
             mock = patch(f"publish_release.{target}", replacement)
             mock.start()
             self.addCleanup(mock.stop)
+
+    def write_checksum(self, name):
+        digest = checksum(self.assets / name)
+        (self.assets / f"{name}.sha256").write_text(f"{digest}  ./{name}\n", encoding="utf-8")
+
+    def add_manifests(self, version="0.2.31", *, srcinfo=True, repo=REPOSITORY):
+        hashes = {name: checksum(self.assets / name) for name in installers()}
+        with zipfile.ZipFile(self.assets / MANAGERS, "w") as archive:
+            for name, content in manifests(version, hashes, repo=repo).items():
+                archive.writestr(name, content)
+            if srcinfo:
+                archive.writestr(
+                    "aur/fluxdo-bin/.SRCINFO",
+                    f"pkgver = {version}\nsha256sums = {hashes['fluxdo-linux-x86_64.deb']}\n",
+                )
+        self.write_checksum(MANAGERS)
 
     def publish(self, tag, **kwargs):
         return publish_release.publish_release(
@@ -149,7 +172,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertEqual(release["tag_name"], "v0.2.31-beta.1")
         self.assertEqual(release["name"], "FluxDO v0.2.31-beta.1")
         self.assertEqual(release["body"], "更新说明")
-        self.assertEqual(len(release["assets"]), 2)
+        self.assertEqual({asset["name"] for asset in release["assets"]}, {p.name for p in self.assets.iterdir()})
 
     def test_beta_and_stable_reuse_id_and_replace_old_assets(self):
         release = self.github.add("v0.2.31-beta.9")
@@ -162,6 +185,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertEqual(release["make_latest"], "false")
         self.assertEqual(release["id"], 1)
         self.assertNotIn("obsolete.apk", [asset["name"] for asset in release["assets"]])
+        self.add_manifests()
         self.assertTrue(self.publish("v0.2.31"))
         self.assertEqual(len(self.github.releases), 1)
         self.assertEqual(release["id"], 1)
@@ -190,7 +214,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.publish("v0.2.31-beta.1")
         self.publish("v0.2.31-beta.1")
         self.assertEqual(len(self.github.releases), 1)
-        self.assertEqual(len(self.github.releases[0]["assets"]), 2)
+        self.assertEqual(len(self.github.releases[0]["assets"]), len(list(self.assets.iterdir())))
 
     def test_failed_upload_stays_draft_and_retry_recovers(self):
         release = self.github.add("v0.2.31-beta.9")
@@ -206,9 +230,16 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertEqual(len(self.github.releases), 1)
 
     def test_incomplete_upload_does_not_publish(self):
+        self.add_manifests()
         self.github.upload_state = "starter"
         with self.assertRaisesRegex(RuntimeError, "尚未完整上传"):
             self.publish("v0.2.31")
+        self.assertTrue(self.github.releases[0]["draft"])
+
+    def test_mismatched_remote_digest_stays_draft(self):
+        self.github.wrong_digest = True
+        with self.assertRaisesRegex(RuntimeError, "尚未完整上传"):
+            self.publish("v0.2.31-beta.1")
         self.assertTrue(self.github.releases[0]["draft"])
 
     def test_duplicate_releases_are_removed_after_target_is_published(self):
@@ -227,6 +258,55 @@ class PublishReleaseTest(unittest.TestCase):
             asset.unlink()
         with self.assertRaisesRegex(ValueError, "没有产物"):
             self.publish("v0.2.31")
+        self.assertEqual(self.github.requests, [])
+
+    def test_missing_file_or_checksum_never_touches_existing_release(self):
+        self.github.add("v0.2.31-beta.1")
+        for path in sorted(self.assets.iterdir()):
+            with self.subTest(name=path.name):
+                content = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, re.escape(path.name)):
+                    self.publish("v0.2.31-beta.2")
+                path.write_bytes(content)
+        self.assertEqual(self.github.requests, [])
+
+    def test_empty_extra_or_tampered_file_is_rejected(self):
+        path = self.assets / "fluxdo-unsigned.ipa"
+        for content in (b"", b"changed"):
+            path.write_bytes(content)
+            with self.assertRaisesRegex(ValueError, path.name):
+                self.publish("v0.2.31-beta.1")
+        self.write_checksum(path.name)
+        (self.assets / "internal.txt").touch()
+        with self.assertRaisesRegex(ValueError, "internal.txt"):
+            self.publish("v0.2.31-beta.1")
+        self.assertEqual(self.github.requests, [])
+
+    def test_symlink_and_mislabeled_checksum_are_rejected(self):
+        name = "fluxdo-linux-x86_64.rpm"
+        path = self.assets / name
+        (self.assets / f"{name}.sha256").write_text(f"{checksum(path)}  ./other.rpm\n")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.publish("v0.2.31-beta.1")
+        self.write_checksum(name)
+        target = path.rename(self.assets.parent / name)
+        path.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "无效"):
+            self.publish("v0.2.31-beta.1")
+        self.assertEqual(self.github.requests, [])
+
+    def test_stable_requires_matching_public_manifests(self):
+        with self.assertRaisesRegex(ValueError, MANAGERS):
+            self.publish("v0.2.31")
+        self.add_manifests(srcinfo=False)
+        with self.assertRaisesRegex(ValueError, "清单不完整"):
+            self.publish("v0.2.31")
+        self.add_manifests("0.2.30")
+        with self.assertRaisesRegex(ValueError, "清单"):
+            self.publish("v0.2.31")
+        with self.assertRaisesRegex(ValueError, MANAGERS):
+            self.publish("v0.2.31-beta.2")
         self.assertEqual(self.github.requests, [])
 
     def test_immutable_release_is_reported_before_mutations(self):
@@ -256,6 +336,11 @@ class PublishReleaseTest(unittest.TestCase):
         )
 
     def test_keep_existing_assets_preserves_other_platforms_on_same_tag(self):
+        for asset in list(self.assets.iterdir()):
+            asset.unlink()
+        (self.assets / "fluxdo-arm64-v8a.apk").write_bytes(b"apk")
+        self.write_checksum("fluxdo-arm64-v8a.apk")
+
         release = self.github.add("v0.2.34-beta.1")
         release["assets"] = [
             {
@@ -271,10 +356,19 @@ class PublishReleaseTest(unittest.TestCase):
         names = {asset["name"] for asset in release["assets"]}
         self.assertEqual(
             names,
-            {"fluxdo-windows-x86_64.zip", "fluxdo.apk", "fluxdo.apk.sha256"},
+            {
+                "fluxdo-windows-x86_64.zip",
+                "fluxdo-arm64-v8a.apk",
+                "fluxdo-arm64-v8a.apk.sha256",
+            },
         )
 
     def test_keep_existing_assets_still_cleans_older_tag_assets_on_version_bump(self):
+        for asset in list(self.assets.iterdir()):
+            asset.unlink()
+        (self.assets / "fluxdo-arm64-v8a.apk").write_bytes(b"apk")
+        self.write_checksum("fluxdo-arm64-v8a.apk")
+
         release = self.github.add("v0.2.34-beta.1")
         release["assets"] = [
             {
@@ -288,7 +382,17 @@ class PublishReleaseTest(unittest.TestCase):
             self.publish("v0.2.34-beta.2", keep_existing_assets=True)
         )
         names = {asset["name"] for asset in release["assets"]}
-        self.assertEqual(names, {"fluxdo.apk", "fluxdo.apk.sha256"})
+        self.assertEqual(names, {"fluxdo-arm64-v8a.apk", "fluxdo-arm64-v8a.apk.sha256"})
+
+    def test_allow_missing_appcast_succeeds_without_sparkle_files(self):
+        for arch in ("arm64", "x86_64"):
+            (self.assets / f"appcast-macos-{arch}.xml").unlink()
+            (self.assets / f"appcast-macos-{arch}.xml.sha256").unlink()
+        with self.assertRaisesRegex(ValueError, "appcast-macos-"):
+            self.publish("v0.2.34-beta.1")
+        self.assertTrue(
+            self.publish("v0.2.34-beta.1", allow_missing_appcast=True)
+        )
 
     def test_force_prerelease_marks_clean_tag_as_prerelease(self):
         self.assertTrue(self.publish("v0.2.34", force_prerelease=True))
@@ -314,6 +418,7 @@ class DynamicRepoScriptsTest(unittest.TestCase):
             "fluxdo-macos-arm64.dmg": "a" * 64,
             "fluxdo-macos-x86_64.dmg": "b" * 64,
             "fluxdo-windows-x86_64-setup.exe": "c" * 64,
+            "fluxdo-linux-x86_64.deb": "d" * 64,
         }
         default_files = generate_distribution_manifests.manifests("1.0.0", hashes)
         self.assertIn(
@@ -332,6 +437,10 @@ class DynamicRepoScriptsTest(unittest.TestCase):
         self.assertIn(
             "https://github.com/Mokidor/fluxdo/releases/download/",
             custom_files["homebrew/Casks/fluxdo.rb"],
+        )
+        self.assertIn(
+            "url='https://github.com/Mokidor/fluxdo'",
+            custom_files["aur/fluxdo-bin/PKGBUILD"],
         )
 
     def test_flatpak_dart_defines_encoding(self):
@@ -362,23 +471,38 @@ class DynamicRepoScriptsTest(unittest.TestCase):
 
 
 class VersionTest(unittest.TestCase):
+    def test_download_links_match_all_installers(self):
+        template = Path(__file__).resolve().parents[2] / ".github/release_template.md"
+        links = re.findall(r'/releases/download/vVERSION/([^"]+)', template.read_text(encoding="utf-8"))
+        self.assertCountEqual(links, installers())
+
+    def test_build_matrix_and_release_channel(self):
+        plan = metadata("v0.2.31-beta.2")
+        self.assertEqual(plan["channel"], "prerelease")
+        self.assertEqual(plan["core_version"], "0.2.31")
+        self.assertEqual(metadata("v0.2.31")["channel"], "stable")
+        for target in plan["macos"]["include"]:
+            self.assertNotIn(target["arch"], target["exclude_arch"])
+        with self.assertRaises(ValueError):
+            metadata("v0.2.31-beta.01")
+
     def test_semantic_precedence(self):
         tags = [
             "v0.2.30", "v0.2.31-1", "v0.2.31-alpha", "v0.2.31-beta",
             "v0.2.31-beta.2", "v0.2.31-beta.9", "v0.2.31-beta.10",
             "v0.2.31-beta.10.1", "v0.2.31-rc.1", "v0.2.31", "v0.2.32-beta.1",
         ]
-        keys = [publish_release.Version.from_tag(tag).precedence for tag in tags]
+        keys = [Version.from_tag(tag).precedence for tag in tags]
         self.assertEqual(keys, sorted(keys))
         self.assertEqual(
-            publish_release.Version.from_tag("v0.2.31-beta.10+123").precedence,
-            publish_release.Version.from_tag("v0.2.31-beta.10+456").precedence,
+            Version.from_tag("v0.2.31-beta.10+123").precedence,
+            Version.from_tag("v0.2.31-beta.10+456").precedence,
         )
 
     def test_other_assets_and_invalid_versions_are_excluded(self):
         for tag in ("flatpak-wpe-layer-gnome48-v2", "v0.02.31", "v0.2.31-beta.01", "v0.2", "v0.2.31-"):
             with self.subTest(tag=tag):
-                self.assertIsNone(publish_release.Version.from_tag(tag))
+                self.assertIsNone(Version.from_tag(tag))
 
 
 class GitHubTransportTest(unittest.TestCase):

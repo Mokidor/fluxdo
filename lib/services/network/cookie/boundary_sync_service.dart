@@ -3,7 +3,7 @@ import 'dart:io' as io;
 
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:synchronized/synchronized.dart';
 
 import '../../../constants.dart';
@@ -11,9 +11,9 @@ import '../../account/account_manager_service.dart';
 import '../../auth_session.dart';
 import '../../log/log_writer.dart';
 import '../../cf_clearance_authority.dart';
+import '../webview/webview_cancellation.dart';
 import 'cookie_jar_service.dart';
 import 'cookie_logger.dart';
-import 'raw_cookie_writer.dart';
 import 'strategy/platform_cookie_strategy.dart';
 import 'webview_cookie_priming.dart';
 
@@ -48,7 +48,7 @@ class BoundarySyncService {
   Future<Set<String>> readCookieValuesFromWebView({
     required String name,
     String? currentUrl,
-    InAppWebViewController? controller,
+    WebViewController? controller,
   }) async {
     try {
       final cookies = await _strategy.readCookiesFromWebView(
@@ -80,7 +80,7 @@ class BoundarySyncService {
   /// session cookie 覆盖 native canonical cookie。
   Future<String?> readCookieValueFromWebView({
     String? currentUrl,
-    InAppWebViewController? controller,
+    WebViewController? controller,
     required String name,
     bool allowLowConfidenceSessionCookies = false,
   }) async {
@@ -102,7 +102,7 @@ class BoundarySyncService {
     );
     final matches = <Cookie>[];
     for (final cookie in webViewCookies) {
-      final value = cookie.value?.toString() ?? '';
+      final value = cookie.value;
       if (cookie.name != name || value.isEmpty) continue;
       if (CookieJarService.sessionCookieNames.contains(cookie.name) &&
           _isLowConfidenceWebViewCookie(cookie) &&
@@ -116,7 +116,7 @@ class BoundarySyncService {
     final selected = CookieJarService.sessionCookieNames.contains(name)
         ? _selectBestSessionCookie(matches, host)
         : matches.first;
-    return selected?.value?.toString();
+    return selected?.value;
   }
 
   /// 从 WebView 读 cookie 写入 jar。
@@ -133,7 +133,7 @@ class BoundarySyncService {
   /// （包含值已与 Jar 一致的情况）；若读取为空或仅同步了非认证 Cookie，则抛出异常。
   Future<void> syncFromWebView({
     String? currentUrl,
-    InAppWebViewController? controller,
+    WebViewController? controller,
     Set<String>? cookieNames,
     Set<String>? excludeCookieNames,
     bool allowLowConfidenceSessionCookies = false,
@@ -165,7 +165,7 @@ class BoundarySyncService {
 
   Future<void> _syncFromWebView({
     String? currentUrl,
-    InAppWebViewController? controller,
+    WebViewController? controller,
     Set<String>? cookieNames,
     Set<String>? excludeCookieNames,
     bool allowLowConfidenceSessionCookies = false,
@@ -187,17 +187,13 @@ class BoundarySyncService {
             !AuthSession().isValid(requestGeneration)) ||
         (isCancelled?.call() ?? false);
 
-    Future<void>? effectiveCancelFuture;
-    if (cancelFuture != null || requestGeneration != null) {
-      effectiveCancelFuture = Future.any<void>([
-        ?cancelFuture,
-        if (requestGeneration != null)
-          AuthSession().cancelToken.whenCancel.then<void>((_) {}),
-      ]);
-      unawaited(
-        effectiveCancelFuture.then<void>((_) {}, onError: (Object _) {}),
-      );
-    }
+    final cancellation = cancelFuture != null || requestGeneration != null
+        ? WebViewCancellation([
+            ?cancelFuture,
+            if (requestGeneration != null) AuthSession().cancelToken.whenCancel,
+          ])
+        : null;
+    final effectiveCancelFuture = cancellation?.future;
 
     try {
       if (isStaleOrCancelled()) {
@@ -283,7 +279,7 @@ class BoundarySyncService {
       final cookieGroups = <String, List<Cookie>>{};
 
       for (final wc in webViewCookies) {
-        final value = wc.value?.toString() ?? '';
+        final value = wc.value;
         if (value.isEmpty) continue;
         if (cookieNames != null && !cookieNames.contains(wc.name)) continue;
         if (excludeCookieNames != null &&
@@ -311,16 +307,13 @@ class BoundarySyncService {
         if (selected == null) continue;
 
         if (entry.value.length > 1) {
-          // 日志为 best-effort,不阻塞同步主流程
-          unawaited(
-            _logDuplicateWebViewCookies(
-              url: url,
-              host: host,
-              name: entry.key,
-              cookies: entry.value,
-              selected: selected,
-              isSessionCookie: isSessionCookie,
-            ),
+          _logDuplicateWebViewCookies(
+            url: url,
+            host: host,
+            name: entry.key,
+            cookies: entry.value,
+            selected: selected,
+            isSessionCookie: isSessionCookie,
           );
         }
         cookiesToPersist.add(selected);
@@ -332,7 +325,7 @@ class BoundarySyncService {
       final forcedHostOnlySessionCookies = <Map<String, dynamic>>[];
 
       for (final wc in cookiesToPersist) {
-        final value = wc.value?.toString() ?? '';
+        final value = wc.value;
         final isSessionCookie = CookieJarService.sessionCookieNames.contains(
           wc.name,
         );
@@ -448,6 +441,11 @@ class BoundarySyncService {
             !existingCanonical.isExpired &&
             existingCanonical.effectiveExpiresAt != null) {
           cookie.expires = existingCanonical.effectiveExpiresAt;
+        } else if ((trusted || trustAuthCookies) && wc.name == '_t') {
+          // jar 里原来没有（或已过期）的 `_t`，WebView 又没给过期时间：
+          // 可信写回时按 60 天兜底，否则写出的是不落盘的会话 cookie，
+          // 刚救回来的会话下次冷启动又丢
+          cookie.expires = await _jar.resolveSessionTokenExpiryFor(null);
         }
 
         if (isSessionCookie &&
@@ -457,6 +455,7 @@ class BoundarySyncService {
               domain: domain,
               path: cookie.path ?? '/',
               requestHost: host,
+              requirePersistentToken: wc.name == '_t' && cookie.expires != null,
             )) {
           if (CookieJarService.authCookieNames.contains(wc.name)) {
             verifiedAuthNames.add(wc.name);
@@ -582,6 +581,8 @@ class BoundarySyncService {
     } catch (e) {
       CookieLogger.error(operation: 'boundary_sync', error: e.toString());
       if (throwOnError) rethrow;
+    } finally {
+      cancellation?.dispose();
     }
   }
 
@@ -670,20 +671,25 @@ class BoundarySyncService {
   }
 
   Cookie? _selectBestSessionCookie(List<Cookie> cookies, String requestHost) {
-    if (cookies.isEmpty) return null;
-    final candidates = [...cookies]
-      ..sort((a, b) {
-        final scoreDiff =
-            _scoreSessionCookie(b, requestHost) -
-            _scoreSessionCookie(a, requestHost);
-        if (scoreDiff != 0) return scoreDiff;
+    final now = DateTime.now();
+    final candidates =
+        cookies.where((cookie) {
+          final expiry = CookieJarService.parseWebViewCookieExpires(
+            cookie.expiresDate,
+          );
+          return expiry == null || expiry.isAfter(now);
+        }).toList()..sort((a, b) {
+          final scoreDiff =
+              _scoreSessionCookie(b, requestHost) -
+              _scoreSessionCookie(a, requestHost);
+          if (scoreDiff != 0) return scoreDiff;
 
-        final pathDiff = (b.path?.length ?? 1).compareTo(a.path?.length ?? 1);
-        if (pathDiff != 0) return pathDiff;
+          final pathDiff = (b.path?.length ?? 1).compareTo(a.path?.length ?? 1);
+          if (pathDiff != 0) return pathDiff;
 
-        return (b.value?.length ?? 0).compareTo(a.value?.length ?? 0);
-      });
-    return candidates.first;
+          return b.value.length.compareTo(a.value.length);
+        });
+    return candidates.isEmpty ? null : candidates.first;
   }
 
   Cookie? _selectBestWebViewCookie(List<Cookie> cookies, String requestHost) {
@@ -711,22 +717,15 @@ class BoundarySyncService {
         final pathDiff = (b.path?.length ?? 1).compareTo(a.path?.length ?? 1);
         if (pathDiff != 0) return pathDiff;
 
-        return (b.value?.length ?? 0).compareTo(a.value?.length ?? 0);
+        return b.value.length.compareTo(a.value.length);
       });
     return candidates.first;
   }
 
   int _scoreSessionCookie(Cookie cookie, String requestHost) {
     var score = 0;
-    final value = cookie.value?.toString() ?? '';
+    final value = cookie.value;
     if (value.isNotEmpty) score += 100000;
-
-    final expires = CookieJarService.parseWebViewCookieExpires(
-      cookie.expiresDate,
-    );
-    if (expires == null || expires.isAfter(DateTime.now())) {
-      score += 50000;
-    }
 
     final normalizedDomain = CookieJarService.normalizeWebViewCookieDomain(
       cookie.domain,
@@ -750,7 +749,7 @@ class BoundarySyncService {
 
   int _scoreWebViewCookie(Cookie cookie, String requestHost) {
     var score = 0;
-    final value = cookie.value?.toString() ?? '';
+    final value = cookie.value;
     if (value.isNotEmpty) score += 100000;
 
     final expires = CookieJarService.parseWebViewCookieExpires(
@@ -787,9 +786,14 @@ class BoundarySyncService {
     required String? domain,
     required String path,
     required String requestHost,
+    required bool requirePersistentToken,
   }) async {
     final existing = await _jar.getCanonicalCookie(name);
     if (existing == null || existing.value != value) return false;
+    // 同值也可能需要把内存中的会话 Cookie 补写到磁盘。
+    if (requirePersistentToken && existing.effectiveExpiresAt == null) {
+      return false;
+    }
     if (existing.path != path) return false;
 
     final nextHostOnly = domain == null || domain.trim().isEmpty;
@@ -801,32 +805,18 @@ class BoundarySyncService {
     return existing.normalizedDomain == nextDomain;
   }
 
-  Future<void> _logDuplicateWebViewCookies({
+  void _logDuplicateWebViewCookies({
     required String url,
     required String host,
     required String name,
     required List<Cookie> cookies,
     required Cookie selected,
     required bool isSessionCookie,
-  }) async {
+  }) {
     final distinctValues = cookies
-        .map((cookie) => cookie.value?.toString() ?? '')
+        .map((cookie) => cookie.value)
         .where((value) => value.isNotEmpty)
         .toSet();
-
-    // 诊断增强:flutter_inappwebview 的 Cookie 对象拿不到 Partitioned 属性,
-    // 经 RawCookieWriter(GET_COOKIE_INFO / WKHTTPCookieStore) 按值匹配回查,
-    // 用于实锤 CHIPS 分区副本与普通副本共存的根因。best-effort,失败不阻塞。
-    Map<String, bool?> partitionedByValue = const {};
-    try {
-      final infos = await RawCookieWriter.instance.getAllCookieInfos(url);
-      partitionedByValue = {
-        for (final info in infos.where((i) => i.name == name))
-          info.value: info.isPartitioned,
-      };
-    } catch (_) {}
-    bool? partitionedOf(Cookie cookie) =>
-        partitionedByValue[cookie.value?.toString() ?? ''];
 
     // 降噪:CF 双发的 cf_clearance 双变体是已知良性形态(源头在站点 CF
     // 配置,客户端只能选优),同一对变体只在首见时记 info,轮询重复降 debug;
@@ -836,7 +826,6 @@ class BoundarySyncService {
       cookies: cookies,
       selected: selected,
       isSessionCookie: isSessionCookie,
-      partitionedOf: partitionedOf,
     );
     final String level;
     if (benign) {
@@ -871,11 +860,11 @@ class BoundarySyncService {
         'domain': selected.domain,
         'path': selected.path,
         'hostOnly': selected.domain == null || selected.domain!.trim().isEmpty,
-        'valueLength': selected.value?.length ?? 0,
+        'valueLength': selected.value.length,
         'httpOnly': selected.isHttpOnly,
         'secure': selected.isSecure,
         'expiresDate': selected.expiresDate,
-        'partitioned': partitionedOf(selected),
+        'partitioned': selected.isPartitioned,
       },
       'cookies': cookies
           .map(
@@ -884,11 +873,11 @@ class BoundarySyncService {
               'path': cookie.path,
               'hostOnly':
                   cookie.domain == null || cookie.domain!.trim().isEmpty,
-              'valueLength': cookie.value?.length ?? 0,
+              'valueLength': cookie.value.length,
               'httpOnly': cookie.isHttpOnly,
               'secure': cookie.isSecure,
               'expiresDate': cookie.expiresDate,
-              'partitioned': partitionedOf(cookie),
+              'partitioned': cookie.isPartitioned,
             },
           )
           .toList(growable: false),
@@ -915,7 +904,6 @@ class BoundarySyncService {
     required List<Cookie> cookies,
     required Cookie selected,
     required bool isSessionCookie,
-    required bool? Function(Cookie) partitionedOf,
   }) {
     // 1. 名字与数量
     if (isSessionCookie || name != 'cf_clearance') return false;
@@ -923,7 +911,7 @@ class BoundarySyncService {
 
     // 2. 值非空且互异
     final values = cookies
-        .map((cookie) => cookie.value?.toString() ?? '')
+        .map((cookie) => cookie.value)
         .toList(growable: false);
     if (values.any((value) => value.isEmpty)) return false;
     if (values[0] == values[1]) return false;
@@ -959,7 +947,9 @@ class BoundarySyncService {
     if (selectedExpires != newest) return false;
 
     // 5. 分区属性可读时核验"一分区一非分区"(null=平台读不出,不否决)
-    final partitionFlags = cookies.map(partitionedOf).toList(growable: false);
+    final partitionFlags = cookies
+        .map((c) => c.isPartitioned)
+        .toList(growable: false);
     final partitionedCount = partitionFlags.where((f) => f == true).length;
     final nonPartitionedCount = partitionFlags.where((f) => f == false).length;
     if (partitionedCount > 1 || nonPartitionedCount > 1) return false;
@@ -972,11 +962,8 @@ class BoundarySyncService {
     String name,
     List<Cookie> cookies,
   ) {
-    final valueHashes =
-        cookies
-            .map((cookie) => (cookie.value?.toString() ?? '').hashCode)
-            .toList()
-          ..sort();
+    final valueHashes = cookies.map((cookie) => cookie.value.hashCode).toList()
+      ..sort();
     return '$host|$name|${valueHashes.join(',')}';
   }
 

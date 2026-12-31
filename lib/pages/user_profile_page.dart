@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -53,6 +51,7 @@ import '../services/topic_preview_preloader.dart';
 import '../widgets/post/post_boost/boost_content.dart';
 import '../widgets/badge/badge_ui_utils.dart';
 import '../services/toast_service.dart';
+import '../utils/chat_action_feedback.dart';
 import '../models/badge.dart' as badge_model;
 import 'topic_detail_page/topic_detail_page.dart';
 import 'search_page.dart';
@@ -61,10 +60,11 @@ import '../providers/following_feed_provider.dart';
 import 'image_viewer_page.dart';
 import 'badge_page.dart';
 import 'group_page.dart';
-import 'chat/channel/chat_channel_page.dart';
+import '../utils/chat_navigation.dart';
 import 'forum_preferences/forum_preferences_page.dart';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../l10n/s.dart';
 import '../widgets/common/hero_image.dart';
@@ -110,7 +110,7 @@ class UserProfilePage extends ConsumerStatefulWidget {
 
 class _UserProfilePageState extends ConsumerState<UserProfilePage>
     with TickerProviderStateMixin {
-  late TabController _tabController;
+  late FluxTabController _tabController;
   final ScrollController _scrollController = ScrollController();
   late final AnimationController _pinnedActionProgress;
   bool _actionsPinned = false;
@@ -327,7 +327,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       enabled: () => !widget.embeddedMode || widget.parentActive,
     );
     _registerShortcuts();
-    _tabController = TabController(length: _tabFilters.length, vsync: this);
+    _tabController = FluxTabController(length: _tabFilters.length, vsync: this);
     _tabController.addListener(_onTabChanged);
     _loadUser();
   }
@@ -601,15 +601,10 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         targetUsernames: [_user!.username],
         upsert: true,
       );
-      if (!mounted) return;
-      Navigator.push(
-        context,
-        InteractionPageRoute(
-          builder: (_) => ChatChannelPage(channelId: channel.id),
-        ),
-      );
+      if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+      openDirectMessage(context, channel);
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) showChatActionError(e, context.l10n.chat_startFailed);
     } finally {
       if (mounted) setState(() => _isStartingChat = false);
     }
@@ -701,8 +696,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   /// 资料详情中的封禁/禁言区块
   Widget _buildRestrictionSection(
-    ThemeData theme, {
-    required IconData icon,
+    FluxThemeData theme, {
+    required AppIconSpec icon,
     required String title,
     required String label,
     required String? reason,
@@ -736,7 +731,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 Row(
                   children: [
-                    Icon(icon, size: 18, color: color),
+                    AppIcon(icon, size: 18, color: color),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -769,18 +764,18 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   Widget _buildInfoRow(
     BuildContext context,
-    IconData icon,
+    AppIconSpec icon,
     String label,
     String value, {
     String? url,
     bool isLink = false,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: InkWell(
+      child: FluxPressable(
         onTap: isLink && url != null ? () => launchUrl(Uri.parse(url)) : null,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
         child: Row(
@@ -795,7 +790,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   borderRadius: context.shapes.borderRadius(8),
                 ),
               ),
-              child: Icon(
+              child: AppIcon(
                 icon,
                 size: 20,
                 color: theme.colorScheme.onSurfaceVariant,
@@ -829,8 +824,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ),
             ),
             if (isLink)
-              Icon(
-                Symbols.open_in_new_rounded,
+              AppIcon(
+                AppIcons.openInNew,
                 size: 16,
                 color: theme.colorScheme.outline.withValues(alpha: 0.5),
               ),
@@ -1249,7 +1244,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final currentUser = ref.watch(currentUserProvider).value;
     if (_user != null && _user!.id == currentUser?.id) {
       _user = _user!.copyWith(identity: currentUser);
@@ -1263,8 +1258,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     }
 
     if (_error != null) {
-      return Scaffold(
-        appBar: AppBar(
+      return FluxScaffold(
+        appBar: FluxPageBar(
           title: Text(_username),
           // embeddedMode 但 onEmbeddedBack 为空（master 面板的"上一层
           // 预览"，非当前可交互栈顶）时不该有任何返回键——之前不管
@@ -1276,7 +1271,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           // 自动塞一个隐式返回键，同样的问题。
           automaticallyImplyLeading: !widget.embeddedMode,
           leading: widget.embeddedMode && widget.onEmbeddedBack != null
-              ? BackButton(onPressed: widget.onEmbeddedBack)
+              ? AppBackButton(onPressed: widget.onEmbeddedBack)
               : null,
         ),
         body: ErrorView(
@@ -1368,8 +1363,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     double width,
   ) {
     final own = currentUser?.id == _user!.id;
-    final theme = Theme.of(context);
-    var actionWidth = 48.0;
+    final theme = FluxTheme.of(context);
+    final target = theme.density.minTarget;
+    var actionWidth = target;
     if (!own && _user!.canFollow == true) {
       final direction = Directionality.of(context);
       final scaler = MediaQuery.textScalerOf(context);
@@ -1391,8 +1387,11 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         actionWidth = math.max(actionWidth, measuredWidth + 40);
       }
     }
-    final iconOnly = actionWidth > width - 112;
-    if (iconOnly) actionWidth = 48;
+    const titleSpacing = 4.0;
+    final iconOnly =
+        actionWidth >
+        width - 2 * (FluxBarActionGroup.inset + target + titleSpacing);
+    if (iconOnly) actionWidth = target;
     return ValueListenableBuilder<double>(
       valueListenable: _pinnedActionProgress,
       builder: (context, progress, _) {
@@ -1400,18 +1399,19 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         final actionProgress = canPin ? progress : 0.0;
         final searchOpacity = 1 - actionProgress;
         final pinnedOpacity = actionProgress;
+        // 未吸顶时只占搜索、菜单两个图标位，关注按钮淡入时再展开它所需的宽度。
+        final visibleWidth = target + (actionWidth - target) * actionProgress;
         final actions = _buildHeaderActions(
           own,
           shareCollapsed: shareCollapsed,
           actionsCollapsed: _actionsPinned,
         );
-        return AppBar(
-          titleSpacing: 4,
+        return FluxPageBar(
+          titleSpacing: titleSpacing,
           foregroundColor: theme.colorScheme.onSurface,
           title: Opacity(
             opacity: titleOpacity,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
@@ -1421,9 +1421,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   key: const ValueKey('profile-toolbar-name'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
                 ),
                 if (_summary?.canSeeSummaryStats == true &&
                     MediaQuery.textScalerOf(context).scale(14) < 20)
@@ -1436,23 +1433,23 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ],
             ),
           ),
-          forceMaterialTransparency: true,
+          backgroundColor: FluxSwatches.transparent,
           elevation: 0,
           scrolledUnderElevation: 0,
           automaticallyImplyLeading: !widget.embeddedMode,
           leading: widget.embeddedMode && widget.onEmbeddedBack != null
-              ? BackButton(onPressed: widget.onEmbeddedBack)
+              ? AppBackButton(onPressed: widget.onEmbeddedBack)
               : null,
           actions: [
             SizedBox(
-              width: actionWidth + 48,
-              height: kToolbarHeight,
+              width: target + visibleWidth,
+              height: target,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
                   PositionedDirectional(
-                    start: (actionWidth - 48) * (1 - actionProgress),
-                    width: 48,
+                    start: 0,
+                    width: target,
                     child: IgnorePointer(
                       ignoring: canPin && _actionsPinned,
                       child: Opacity(
@@ -1464,7 +1461,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   ),
                   if (canPin)
                     PositionedDirectional(
-                      start: 48,
+                      end: 0,
                       width: actionWidth,
                       child: IgnorePointer(
                         ignoring: !_actionsPinned,
@@ -1473,12 +1470,12 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                           opacity: pinnedOpacity,
                           child: Center(
                             child: own
-                                ? IconButton(
+                                ? FluxIconButton(
                                     key: const ValueKey('profile-pinned-edit'),
-                                    tooltip: context.l10n.profile_editProfile,
+                                    label: context.l10n.profile_editProfile,
                                     onPressed: () =>
                                         _openPreferences(editProfile: true),
-                                    icon: const Icon(Symbols.edit_rounded),
+                                    icon: AppIcon(AppIcons.compose),
                                   )
                                 : Padding(
                                     key: const ValueKey(
@@ -1497,14 +1494,13 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                       ),
                     ),
                   PositionedDirectional(
-                    start: actionWidth * (1 - actionProgress),
-                    width: 48,
+                    start: target * searchOpacity,
+                    width: target,
                     child: Center(child: actions.last),
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 4),
           ],
         );
       },
@@ -1562,10 +1558,10 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     }
   }
 
-  Widget _buildProfileBody(ThemeData theme, User? currentUser, double width) {
+  Widget _buildProfileBody(FluxThemeData theme, User? currentUser, double width) {
     final topInset = MediaQuery.paddingOf(context).top;
     final pinnedHeaderHeight =
-        topInset + kToolbarHeight + (_user!.profileHidden ? 0 : 48);
+        topInset + FluxPageBar.standardHeight + (_user!.profileHidden ? 0 : 48);
     final wide =
         width >= UserProfileWideLayout.minWidth &&
         width >= MediaQuery.textScalerOf(context).scale(14) * 60;
@@ -1574,7 +1570,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       48.0,
       MediaQuery.textScalerOf(context).scale(14) * 1.4 + 12,
     );
-    return Scaffold(
+    return FluxScaffold(
       body: SafeArea(
         top: false,
         bottom: false,
@@ -1585,10 +1581,10 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             // 内外列表使用相同物理，避免内层弹性滚动重复衰减下拉进度。
             physics: const ClampingScrollPhysics(),
           ),
-          child: M3eRefreshIndicator(
+          child: FluxRefreshIndicator(
             displacement: 32,
             triggerDistance: 96,
-            triggerMode: RefreshIndicatorTriggerMode.anywhere,
+            triggerMode: FluxRefreshTrigger.anywhere,
             onPullExtentChanged: (extent) => _pullExtent.value = extent * 2,
             indicatorBuilder: (context, indicator) => Positioned(
               top: topInset,
@@ -1735,9 +1731,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 if (!_user!.profileHidden)
                   SliverPersistentHeader(
                     pinned: true,
-                    delegate: _ProfileTabsDelegate(
-                      child: _buildTabBar(theme, wide: wide),
-                    ),
+                    delegate: _ProfileTabsDelegate(child: _buildTabBar()),
                   ),
               ],
               body: _user!.profileHidden
@@ -1760,14 +1754,14 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         Text(
           context.l10n.userProfile_hidden,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyMedium,
+          style: FluxTheme.of(context).textTheme.bodyMedium,
         ),
       ],
     );
   }
 
   UserProfileHeader _buildProfileHeader(
-    ThemeData theme,
+    FluxThemeData theme,
     User? currentUser, {
     bool wide = false,
   }) {
@@ -1782,10 +1776,11 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         borderColor: theme.colorScheme.surface,
         borderWidth: 3,
       ),
-      trailing: IconButton.outlined(
-        tooltip: context.l10n.userProfile_shareUser,
+      trailing: FluxIconButton(
+        variant: FluxButtonVariant.outlined,
+        label: context.l10n.userProfile_shareUser,
         onPressed: _shareUser,
-        icon: const Icon(Symbols.share_rounded, size: 20),
+        icon: AppIcon(AppIcons.share, size: 20),
       ),
       onBackground: () {
         final background = _user!.backgroundUrl;
@@ -1805,7 +1800,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   }
 
   List<Widget> _buildProfileActionButtons(
-    ThemeData theme,
+    FluxThemeData theme,
     User? currentUser, {
     bool wide = false,
   }) {
@@ -1814,7 +1809,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     final canMessage =
         currentUser != null && !own && user.canSendPrivateMessageToUser == true;
     final canChat = currentUser != null && !own && user.canChatUser == true;
-    final style = OutlinedButton.styleFrom(
+    final style = FluxButtonStyle.fixed(
       foregroundColor: theme.colorScheme.onSurface,
       textStyle: theme.textTheme.labelLarge?.copyWith(
         fontWeight: FontWeight.w700,
@@ -1822,12 +1817,13 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       padding: const EdgeInsets.symmetric(horizontal: 16),
       side: BorderSide(color: theme.colorScheme.outlineVariant),
       minimumSize: const Size(0, 40),
-      visualDensity: VisualDensity.standard,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      density: FluxDensity.touch,
+      target: FluxDensity.compact,
     );
     return [
       if (own && user.canEdit)
-        OutlinedButton(
+        FluxButton(
+          variant: FluxButtonVariant.outlined,
           style: style,
           onPressed: () => _openPreferences(editProfile: true),
           child: Text(
@@ -1838,7 +1834,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         ),
       if (canMessage && canChat && !wide)
         Builder(
-          builder: (anchorContext) => OutlinedButton(
+          builder: (anchorContext) => FluxButton(
+            variant: FluxButtonVariant.outlined,
             style: style,
             onPressed: () => _showContactMenu(anchorContext),
             child: Row(
@@ -1852,25 +1849,27 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   ),
                 ),
                 const SizedBox(width: 4),
-                const Icon(Symbols.expand_more_rounded, size: 18),
+                AppIcon(AppIcons.chevronDown, size: 18),
               ],
             ),
           ),
         )
       else ...[
         if (canMessage)
-          OutlinedButton.icon(
+          FluxButton(
+            variant: FluxButtonVariant.outlined,
             style: style,
             onPressed: _openMessageDialog,
-            icon: const Icon(Symbols.mail_rounded, size: 18),
-            label: Text(context.l10n.userProfile_message),
+            icon: AppIcon(AppIcons.mail, size: 18),
+            child: Text(context.l10n.userProfile_message),
           ),
         if (canChat)
-          OutlinedButton.icon(
+          FluxButton(
+            variant: FluxButtonVariant.outlined,
             style: style,
             onPressed: _isStartingChat ? null : _startChat,
-            icon: const Icon(Symbols.chat_bubble_rounded, size: 18),
-            label: Text(context.l10n.chat_title),
+            icon: AppIcon(AppIcons.comment, size: 18),
+            child: Text(context.l10n.chat_title),
           ),
       ],
       if (!own && user.canFollow == true) _buildFollowButton(),
@@ -1884,7 +1883,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     final anchor = anchorContext.findRenderObject() as RenderBox;
     final rect =
         anchor.localToGlobal(Offset.zero, ancestor: overlay) & anchor.size;
-    final value = await showSwipeDismissibleMenu<String>(
+    final value = await showFluxMenu<String>(
       context: anchorContext,
       position: RelativeRect.fromRect(
         Rect.fromLTWH(rect.left, rect.bottom + 4, rect.width, 0),
@@ -1894,12 +1893,12 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       items: [
         _profileMenuItem(
           'message',
-          Symbols.mail_rounded,
+          AppIcons.mail,
           context.l10n.userProfile_message,
         ),
         _profileMenuItem(
           'chat',
-          Symbols.chat_bubble_rounded,
+          AppIcons.comment,
           context.l10n.chat_title,
           enabled: !_isStartingChat,
         ),
@@ -1910,7 +1909,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     if (value == 'chat') _startChat();
   }
 
-  Widget _buildProfileDetails(ThemeData theme, {bool wide = false}) {
+  Widget _buildProfileDetails(FluxThemeData theme, {bool wide = false}) {
     final status = ref.watch(userStatusForProvider((userId: _user!.id, initial: _user!.status)));
     final user = _user!.copyWith(status: status, clearStatus: status == null);
     return UserProfileDetails(
@@ -1938,7 +1937,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 if (user.isSuspended)
                   _buildRestrictionBanner(
-                    icon: Symbols.block_rounded,
+                    icon: AppIcons.block,
                     label: user.isSuspendedForever
                         ? context.l10n.userProfile_suspendedBannerForever
                         : context.l10n.userProfile_suspendedBannerUntil(
@@ -1950,7 +1949,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   ),
                 if (user.isSilenced)
                   _buildRestrictionBanner(
-                    icon: Symbols.mic_off_rounded,
+                    icon: AppIcons.microphoneOff,
                     label: user.isSilencedForever
                         ? context.l10n.userProfile_silencedBannerForever
                         : context.l10n.userProfile_silencedBannerUntil(
@@ -2032,8 +2031,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               imageUrl: avatarUrl,
               radius: radius,
               fallbackText: _user?.username,
-              backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-              foregroundColor: Theme.of(context)
+              backgroundColor: FluxTheme.of(context).colorScheme.secondaryContainer,
+              foregroundColor: FluxTheme.of(context)
                   .colorScheme
                   .onSecondaryContainer,
             ),
@@ -2044,18 +2043,17 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   }
 
   Widget _buildFollowButton({bool compact = false, bool iconOnly = false}) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final label = _isFollowLoading
-        ? const LoadingSpinner(size: 16)
+        ? const FluxSpinner(size: 16)
         : iconOnly
-        ? Tooltip(
+        ? FluxTooltip(
             message: _isFollowed
                 ? context.l10n.userProfile_followed
                 : context.l10n.userProfile_follow,
-            child: Icon(
-              _isFollowed
-                  ? Symbols.how_to_reg_rounded
-                  : Symbols.person_add_rounded,
+            child: AppIcon(
+              _isFollowed ? AppIcons.followedUser : AppIcons.addUser,
+              fill: _isFollowed ? 1 : 0,
               size: 18,
             ),
           )
@@ -2066,7 +2064,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           );
-    final style = FilledButton.styleFrom(
+    final style = FluxButtonStyle.fixed(
       padding: EdgeInsets.symmetric(
         horizontal: iconOnly
             ? 8
@@ -2075,8 +2073,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             : 20,
       ),
       minimumSize: Size(compact ? 72 : 0, 40),
-      visualDensity: VisualDensity.standard,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      density: FluxDensity.touch,
+      target: FluxDensity.compact,
       backgroundColor: theme.colorScheme.onSurface,
       foregroundColor: theme.colorScheme.surface,
       textStyle: theme.textTheme.labelLarge?.copyWith(
@@ -2084,8 +2082,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       ),
     );
     return _isFollowed
-        ? OutlinedButton(
-            style: OutlinedButton.styleFrom(
+        ? FluxButton(
+            variant: FluxButtonVariant.outlined,
+            style: FluxButtonStyle.fixed(
               padding: EdgeInsets.symmetric(
                 horizontal: iconOnly
                     ? 8
@@ -2094,8 +2093,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                     : 20,
               ),
               minimumSize: Size(compact ? 72 : 0, 40),
-              visualDensity: VisualDensity.standard,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              density: FluxDensity.touch,
+              target: FluxDensity.compact,
               foregroundColor: theme.colorScheme.onSurface,
               textStyle: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
@@ -2105,7 +2104,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             onPressed: _isFollowLoading ? null : _toggleFollow,
             child: label,
           )
-        : FilledButton(
+        : FluxButton(
             style: style,
             onPressed: _isFollowLoading ? null : _toggleFollow,
             child: label,
@@ -2179,45 +2178,31 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     'solved': context.l10n.userProfile_tabSolved,
   };
 
-  Widget _buildTabBar(ThemeData theme, {bool wide = false}) =>
-      MenuTabBar<String>(
-        controller: _tabController,
-        showAllLabels: wide,
-        items: [
-          for (final section in _tabFilters)
-            switch (section) {
-              'activity' => MenuTabItem(
-                label: _activityFilter == 'all'
-                    ? context.l10n.userProfile_tabActivity
-                    : _activityFilters[_activityFilter] ??
-                          context.l10n.userProfile_tabActivity,
-                icon: Symbols.article_rounded,
-                selectedValue: _activityFilter,
-                onSelected: _showActivity,
-                menuBuilder: (_) => [
-                  for (final filter in _activityFilters.entries)
-                    CheckedPopupMenuItem(
-                      value: filter.key,
-                      checked: filter.key == _activityFilter,
-                      child: Text(filter.value),
-                    ),
-                ],
-              ),
-              'summary' => MenuTabItem(
-                label: context.l10n.userProfile_overview,
-                icon: Symbols.bar_chart_rounded,
-              ),
-              'badges' => MenuTabItem(
-                label: context.l10n.userProfile_badges,
-                icon: Symbols.workspace_premium_rounded,
-              ),
-              _ => MenuTabItem(
-                label: context.l10n.common_about,
-                icon: Symbols.info_rounded,
-              ),
-            },
-        ],
-      );
+  Widget _buildTabBar() => FluxMenuTabBar<String>(
+    controller: _tabController,
+    items: [
+      for (final section in _tabFilters)
+        switch (section) {
+          'activity' => FluxMenuTabItem(
+            label: _activityFilter == 'all'
+                ? context.l10n.userProfile_tabActivity
+                : _activityFilters[_activityFilter] ??
+                      context.l10n.userProfile_tabActivity,
+            selectedValue: _activityFilter,
+            onSelected: _showActivity,
+            options: [
+              for (final filter in _activityFilters.entries)
+                FluxDropdownItem(value: filter.key, label: filter.value),
+            ],
+          ),
+          'summary' => FluxMenuTabItem(
+            label: context.l10n.userProfile_overview,
+          ),
+          'badges' => FluxMenuTabItem(label: context.l10n.userProfile_badges),
+          _ => FluxMenuTabItem(label: context.l10n.common_about),
+        },
+    ],
+  );
 
   /// 顶部统一放置搜索与更多操作，联系入口位于资料头部。
   List<Widget> _buildHeaderActions(
@@ -2226,15 +2211,15 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     required bool actionsCollapsed,
   }) {
     return <Widget>[
-      IconButton(
-        icon: const Icon(Symbols.search_rounded),
+      FluxIconButton(
+        icon: AppIcon(AppIcons.magnifier),
         onPressed: () => _openUserSearch(),
-        tooltip: context.l10n.common_search,
+        label: context.l10n.common_search,
       ),
-      SwipeDismissiblePopupMenuButton<String>(
+      FluxMenuButton<String>(
         key: const ValueKey('profile-more-menu'),
         tooltip: context.l10n.common_more,
-        icon: const Icon(Symbols.more_vert_rounded),
+        icon: AppIcon(AppIcons.moreVert),
         onSelected: (value) {
           switch (value) {
             case 'search':
@@ -2256,25 +2241,25 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           }
         },
         itemBuilder: (context) {
-          final theme = Theme.of(context);
+          final theme = FluxTheme.of(context);
           return [
             if (isOwnProfile && _user?.canEdit == true)
               _profileMenuItem(
                 'preferences',
-                Symbols.settings_rounded,
+                AppIcons.settings,
                 context.l10n.userProfile_forumPreferences,
               ),
             if (actionsCollapsed &&
                 (isOwnProfile ? _user!.canEdit : _user!.canFollow == true))
               _profileMenuItem(
                 'search',
-                Symbols.search_rounded,
+                AppIcons.magnifier,
                 context.l10n.common_search,
               ),
             if (shareCollapsed)
               _profileMenuItem(
                 'share',
-                Symbols.share_rounded,
+                AppIcons.share,
                 context.l10n.userProfile_shareUser,
               ),
             if (actionsCollapsed &&
@@ -2282,13 +2267,13 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 _user?.canSendPrivateMessageToUser == true)
               _profileMenuItem(
                 'message',
-                Symbols.mail_rounded,
+                AppIcons.mail,
                 context.l10n.userProfile_message,
               ),
             if (actionsCollapsed && !isOwnProfile && _user?.canChatUser == true)
               _profileMenuItem(
                 'chat',
-                Symbols.chat_bubble_rounded,
+                AppIcons.comment,
                 context.l10n.chat_title,
                 enabled: !_isStartingChat,
               ),
@@ -2296,21 +2281,22 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             if (!isOwnProfile &&
                 _user != null &&
                 ref.read(currentUserProvider).value != null) ...[
-              if (shareCollapsed) const PopupMenuDivider(),
-              PopupMenuItem<String>(
+              if (shareCollapsed) const FluxMenuDivider(),
+              FluxMenuItem<String>(
                 value: 'level_normal',
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.notifications_rounded,
+                    AppIcon(
+                      AppIcons.notification,
+                      fill: _notificationLevel == 'normal' ? 1 : 0,
                       size: 20,
                       color: theme.colorScheme.onSurface,
                     ),
                     const SizedBox(width: 12),
                     Expanded(child: Text(context.l10n.userProfile_normal)),
                     if (_notificationLevel == 'normal')
-                      Icon(
-                        Symbols.check_rounded,
+                      AppIcon(
+                        AppIcons.check,
                         size: 18,
                         color: context.emphasis.selected,
                       ),
@@ -2318,20 +2304,21 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 ),
               ),
               if (_user!.canMuteUser != false)
-                PopupMenuItem<String>(
+                FluxMenuItem<String>(
                   value: 'level_mute',
                   child: Row(
                     children: [
-                      Icon(
-                        Symbols.notifications_off_rounded,
+                      AppIcon(
+                        AppIcons.notificationOff,
+                        fill: _notificationLevel == 'mute' ? 1 : 0,
                         size: 20,
                         color: theme.colorScheme.onSurface,
                       ),
                       const SizedBox(width: 12),
                       Expanded(child: Text(context.l10n.userProfile_mute)),
                       if (_notificationLevel == 'mute')
-                        Icon(
-                          Symbols.check_rounded,
+                        AppIcon(
+                          AppIcons.check,
                           size: 18,
                           color: context.emphasis.selected,
                         ),
@@ -2339,20 +2326,21 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   ),
                 ),
               if (_user!.canIgnoreUser == true)
-                PopupMenuItem<String>(
+                FluxMenuItem<String>(
                   value: 'level_ignore',
                   child: Row(
                     children: [
-                      Icon(
-                        Symbols.visibility_off_rounded,
+                      AppIcon(
+                        AppIcons.ignoreUser,
+                        fill: _notificationLevel == 'ignore' ? 1 : 0,
                         size: 20,
                         color: theme.colorScheme.onSurface,
                       ),
                       const SizedBox(width: 12),
                       Expanded(child: Text(context.l10n.userProfile_ignored)),
                       if (_notificationLevel == 'ignore')
-                        Icon(
-                          Symbols.check_rounded,
+                        AppIcon(
+                          AppIcons.check,
                           size: 18,
                           color: context.emphasis.selected,
                         ),
@@ -2366,17 +2354,17 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     ];
   }
 
-  PopupMenuItem<String> _profileMenuItem(
+  FluxMenuItem<String> _profileMenuItem(
     String value,
-    IconData icon,
+    Object icon,
     String label, {
     bool enabled = true,
-  }) => PopupMenuItem(
+  }) => FluxMenuItem(
     value: value,
     enabled: enabled,
     child: Row(
       children: [
-        Icon(icon, size: 20),
+        AppIcon(icon, size: 20),
         const SizedBox(width: 12),
         Expanded(child: Text(label)),
       ],
@@ -2384,7 +2372,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   );
 
   Widget _buildRestrictionBanner({
-    required IconData icon,
+    required AppIconSpec icon,
     required String label,
     required String? reason,
     required Color color,
@@ -2404,7 +2392,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: color),
+              AppIcon(icon, size: 16, color: color),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -2425,7 +2413,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: reasonColor ?? Colors.white.withValues(alpha: 0.8),
+                color: reasonColor ?? FluxSwatches.white.withValues(alpha: 0.8),
                 fontSize: 12,
                 height: 1.4,
               ),
@@ -2444,8 +2432,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   Widget _buildActivityTab() {
     if (!_canSeeActivity(_activityFilter)) {
-      return AppEmptyState(
-        icon: const Icon(Symbols.lock_rounded),
+      return FluxEmptyState(
+        icon: AppIcon(AppIcons.topicClosed),
         title: context.l10n.userProfile_activityPrivate,
       );
     }
@@ -2498,15 +2486,15 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     final badges = _badges;
     if (badges == null) return const UserBadgeListSkeleton();
     final own = ref.watch(currentUserProvider).value?.id == _user?.id;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     if (badges.isEmpty) {
       return ListView.builder(
         key: PageStorageKey('user_${_username}_badges'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(20),
         itemCount: 1,
-        itemBuilder: (context, _) => AppEmptyState(
-          icon: const Icon(Symbols.workspace_premium_rounded),
+        itemBuilder: (context, _) => FluxEmptyState(
+          icon: AppEmptyIcon(AppIcons.medal),
           title: context.l10n.myBadges_empty,
         ),
       );
@@ -2532,17 +2520,17 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             :final indexInGroup,
             :final groupCount,
           ):
-            final tile = SegmentedCardItem(
+            final tile = FluxListItem(
               index: indexInGroup,
               count: groupCount,
               gap: 3,
-              child: ListTile(
+              child: FluxListRow(
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 4,
                 ),
-                leading: FaIcon(
-                  BadgeUIUtils.getBadgeIcon(type),
+                leading: AppIcon(
+                  AppIcons.medal,
                   color: BadgeUIUtils.getBadgeColor(context, type),
                   size: 24,
                 ),
@@ -2560,18 +2548,15 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   ),
                 ),
                 trailing: own && entry.canFavorite == true
-                    ? IconButton(
-                        tooltip: entry.isFavorite == true
+                    ? FluxIconButton(
+                        label: entry.isFavorite == true
                             ? context.l10n.userProfile_unfeatureBadge
                             : context.l10n.userProfile_featureBadge,
-                        isSelected: entry.isFavorite == true,
-                        selectedIcon: const Icon(
-                          Symbols.star_rounded,
-                          fill: 1,
-                        ),
+                        selected: entry.isFavorite == true,
+                        selectedIcon: AppIcon(AppIcons.star, fill: 1),
                         icon: _savingBadgeId == entry.id
-                            ? const LoadingSpinner(size: 20)
-                            : const Icon(Symbols.star_rounded),
+                            ? const FluxSpinner(size: 20)
+                            : AppIcon(AppIcons.star),
                         onPressed: _savingBadgeId == null
                             ? () => _toggleFavoriteBadge(entry)
                             : null,
@@ -2595,7 +2580,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   Widget _buildProfileInformation() {
     final user = _user!;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final fields =
         (PreloadedDataService().siteSync?['user_fields'] as List? ?? const [])
             .whereType<Map<String, dynamic>>()
@@ -2625,21 +2610,21 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (user.title?.isNotEmpty == true)
           _buildInfoRow(
             context,
-            Symbols.badge_rounded,
+            AppIcons.idCard,
             context.l10n.userProfile_title,
             user.title!,
           ),
         if (user.location?.isNotEmpty == true)
           _buildInfoRow(
             context,
-            Symbols.location_on_rounded,
+            AppIcons.location,
             context.l10n.userProfile_location,
             user.location!,
           ),
         if (user.website?.isNotEmpty == true)
           _buildInfoRow(
             context,
-            Symbols.link_rounded,
+            AppIcons.link,
             context.l10n.userProfile_website,
             user.websiteName ?? user.website!,
             isLink: true,
@@ -2648,37 +2633,37 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (user.createdAt != null)
           _buildInfoRow(
             context,
-            Symbols.calendar_today_rounded,
+            AppIcons.calendar,
             context.l10n.userProfile_joinDate,
             TimeUtils.formatFullDate(user.createdAt),
           ),
         if (user.lastSeenAt != null)
           _buildInfoRow(
             context,
-            Symbols.schedule_rounded,
+            AppIcons.clock,
             context.l10n.userProfile_lastSeen,
             TimeUtils.formatFullDate(user.lastSeenAt),
           ),
         if (user.lastPostedAt != null)
           _buildInfoRow(
             context,
-            Symbols.edit_rounded,
+            AppIcons.compose,
             context.l10n.userProfile_lastPosted,
             TimeUtils.formatFullDate(user.lastPostedAt),
           ),
         if (user.profileViewCount != null)
           _buildInfoRow(
             context,
-            Symbols.visibility_rounded,
+            AppIcons.preview,
             context.l10n.userProfile_views,
             NumberUtils.formatCount(user.profileViewCount!),
           ),
         if (user.invitedBy != null)
-          ListTile(
+          FluxListRow(
             contentPadding: EdgeInsets.zero,
             title: Text(context.l10n.userProfile_invitedBy),
             subtitle: Text(user.invitedBy!.username),
-            trailing: const Icon(Symbols.chevron_right_rounded),
+            trailing: AppIcon(AppIcons.chevronRight),
             onTap: () => Navigator.of(context).push(
               InteractionPageRoute(
                 builder: (_) =>
@@ -2697,7 +2682,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             runSpacing: 8,
             children: user.groups
                 .map(
-                  (group) => ActionChip(
+                  (group) => FluxActionChip(
                     label: Text(group.displayName),
                     onPressed: () => Navigator.of(context).push(
                       InteractionPageRoute(
@@ -2714,7 +2699,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           if (user.userFields['${field['id']}']?.toString().isNotEmpty == true)
             _buildInfoRow(
               context,
-              Symbols.info_rounded,
+              AppIcons.about,
               field['name'] as String? ?? '',
               user.userFields['${field['id']}'] is List
                   ? (user.userFields['${field['id']}'] as List).join(' · ')
@@ -2723,7 +2708,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (user.isSuspended)
           _buildRestrictionSection(
             theme,
-            icon: Symbols.block_rounded,
+            icon: AppIcons.block,
             title: context.l10n.userProfile_suspendedStatus,
             label: user.isSuspendedForever
                 ? context.l10n.userProfile_permanentlySuspended
@@ -2736,7 +2721,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (user.isSilenced)
           _buildRestrictionSection(
             theme,
-            icon: Symbols.mic_off_rounded,
+            icon: AppIcons.microphoneOff,
             title: context.l10n.userProfile_silencedStatus,
             label: user.isSilencedForever
                 ? context.l10n.userProfile_permanentlySilenced
@@ -2814,8 +2799,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
     // 空状态
     if (actions.isEmpty) {
-      return AppEmptyState(
-        icon: const Icon(Symbols.inbox_rounded),
+      return FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.inbox),
         title: context.l10n.userProfile_noContent,
       );
     }
@@ -2868,7 +2853,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       return const SingleChildScrollView(child: UserSummaryStatsSkeleton());
     }
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final summary = _summary!;
 
     return ListView(
@@ -2879,42 +2864,42 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (summary.canSeeSummaryStats) ...[
           _buildSummaryStats(summary),
           const SizedBox(height: 12),
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
-              ExpansionTile(
-                leading: Icon(
-                  Symbols.menu_book_rounded,
-                  color: context.emphasis.accent,
+              FluxExpansionRow(
+                  leading: AppIcon(
+                    AppIcons.reading,
+                    color: context.emphasis.accent,
+                  ),
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  key: PageStorageKey('$_username/reading-stats'),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  title: Text(context.l10n.userProfile_readingStats),
+                  children: [
+                    _buildSummaryMetric(
+                      context.l10n.profileStats_daysVisited,
+                      '${summary.daysVisited}',
+                    ),
+                    _buildSummaryMetric(
+                      context.l10n.profileStats_topicsEntered,
+                      '${summary.topicsEntered}',
+                    ),
+                    _buildSummaryMetric(
+                      context.l10n.profileStats_postsRead,
+                      '${summary.postsReadCount}',
+                    ),
+                    _buildSummaryMetric(
+                      context.l10n.profileStats_timeRead,
+                      _readingDuration(summary.timeRead),
+                    ),
+                    _buildSummaryMetric(
+                      context.l10n.profileStats_recentTimeRead,
+                      _readingDuration(summary.recentTimeRead),
+                    ),
+                  ],
                 ),
-                shape: const Border(),
-                collapsedShape: const Border(),
-                key: PageStorageKey('$_username/reading-stats'),
-                tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                title: Text(context.l10n.userProfile_readingStats),
-                children: [
-                  _buildSummaryMetric(
-                    context.l10n.profileStats_daysVisited,
-                    '${summary.daysVisited}',
-                  ),
-                  _buildSummaryMetric(
-                    context.l10n.profileStats_topicsEntered,
-                    '${summary.topicsEntered}',
-                  ),
-                  _buildSummaryMetric(
-                    context.l10n.profileStats_postsRead,
-                    '${summary.postsReadCount}',
-                  ),
-                  _buildSummaryMetric(
-                    context.l10n.profileStats_timeRead,
-                    _readingDuration(summary.timeRead),
-                  ),
-                  _buildSummaryMetric(
-                    context.l10n.profileStats_recentTimeRead,
-                    _readingDuration(summary.recentTimeRead),
-                  ),
-                ],
-              ),
             ],
           ),
           const SizedBox(height: 20),
@@ -2926,11 +2911,11 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.push_pin_rounded,
+                  AppIcons.pin,
                   context.l10n.userProfile_featuredTopic,
                 ),
                 const SizedBox(height: 8),
-                SegmentedCardGroup(
+                FluxListGroup(
                   children: [
                     _buildSummaryTopicItem(theme, _user!.featuredTopic!),
                   ],
@@ -2945,14 +2930,14 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.article_rounded,
+                  AppIcons.article,
                   context.l10n.userProfile_topTopics,
                   onTap: summary.canSeeUserActions
                       ? () => _showActivity('4')
                       : null,
                 ),
                 const SizedBox(height: 8),
-                SegmentedCardGroup(
+                FluxListGroup(
                   children: [
                     for (final topic in summary.topics)
                       _buildSummaryTopicItem(theme, topic),
@@ -2969,14 +2954,14 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.chat_bubble_rounded,
+                  AppIcons.comment,
                   context.l10n.userProfile_topReplies,
                   onTap: summary.canSeeUserActions
                       ? () => _showActivity('5')
                       : null,
                 ),
                 const SizedBox(height: 8),
-                SegmentedCardGroup(
+                FluxListGroup(
                   children: [
                     for (final reply in summary.replies)
                       _buildSummaryReplyItem(theme, reply),
@@ -2993,11 +2978,11 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.link_rounded,
+                  AppIcons.link,
                   context.l10n.userProfile_topLinks,
                 ),
                 const SizedBox(height: 8),
-                SegmentedCardGroup(
+                FluxListGroup(
                   children: [
                     for (final link in summary.links)
                       _buildSummaryLinkItem(theme, link),
@@ -3014,7 +2999,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.reply_rounded,
+                  AppIcons.reply,
                   context.l10n.userProfile_mostRepliedTo,
                 ),
                 const SizedBox(height: 8),
@@ -3030,7 +3015,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.favorite_rounded,
+                  AppIcons.heart,
                   context.l10n.userProfile_mostLikedBy,
                 ),
                 const SizedBox(height: 8),
@@ -3046,7 +3031,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.thumb_up_rounded,
+                  AppIcons.like,
                   context.l10n.userProfile_mostLiked,
                 ),
                 const SizedBox(height: 8),
@@ -3062,11 +3047,11 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.category_rounded,
+                  AppIcons.categories,
                   context.l10n.userProfile_topCategories,
                 ),
                 const SizedBox(height: 8),
-                SegmentedCardGroup(
+                FluxListGroup(
                   children: [
                     for (final category in summary.topCategories)
                       _buildSummaryCategoryItem(theme, category),
@@ -3083,7 +3068,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.military_tech_rounded,
+                  AppIcons.medal,
                   context.l10n.userProfile_topBadges,
                   onTap: () => _tabController.animateTo(2),
                 ),
@@ -3105,8 +3090,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             summary.mostLikedUsers.isEmpty &&
             summary.topCategories.isEmpty &&
             summary.badges.isEmpty)
-          AppEmptyState(
-            icon: const Icon(Symbols.summarize_rounded),
+          FluxEmptyState(
+            icon: AppEmptyIcon(AppIcons.article),
             title: context.l10n.userProfile_noSummary,
           ),
       ],
@@ -3151,28 +3136,28 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         summary.topicCount,
         context.l10n.userProfile_statsTopics,
         '4',
-        Symbols.article_rounded,
+        AppIcons.article,
       ),
       (
         summary.postCount,
         context.l10n.userProfile_statsReplies,
         '5',
-        Symbols.chat_bubble_rounded,
+        AppIcons.comment,
       ),
       (
         summary.likesReceived,
         context.l10n.userProfile_statsLikes,
         '2',
-        Symbols.favorite_rounded,
+        AppIcons.heart,
       ),
       (
         summary.likesGiven,
         context.l10n.profileStats_likesGiven,
         '1',
-        Symbols.thumb_up_rounded,
+        AppIcons.like,
       ),
     ];
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final available =
@@ -3182,7 +3167,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             : available >= 14
             ? 2
             : 1;
-        return SegmentedCardGroup(
+        return FluxListGroup(
           children: [
             for (var row = 0; row < metrics.length; row += columns)
               IntrinsicHeight(
@@ -3194,7 +3179,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                       index++
                     ) ...[
                       if (index > row)
-                        VerticalDivider(
+                        FluxDivider.vertical(
                           width: 1,
                           indent: 16,
                           endIndent: 16,
@@ -3203,7 +3188,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                           ),
                         ),
                       Expanded(
-                        child: InkWell(
+                        child: FluxPressable(
                           onTap: _canSeeActivity(metrics[index].$3)
                               ? () => _showActivity(metrics[index].$3)
                               : null,
@@ -3214,15 +3199,15 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                               children: [
                                 Row(
                                   children: [
-                                    Icon(
+                                    AppIcon(
                                       metrics[index].$4,
                                       size: 18,
                                       color: context.emphasis.accent,
                                     ),
                                     const Spacer(),
                                     if (_canSeeActivity(metrics[index].$3))
-                                      Icon(
-                                        Symbols.chevron_right_rounded,
+                                      AppIcon(
+                                        AppIcons.chevronRight,
                                         size: 16,
                                         color:
                                             theme.colorScheme.onSurfaceVariant,
@@ -3230,7 +3215,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                                   ],
                                 ),
                                 const SizedBox(height: 10),
-                                Tooltip(
+                                FluxTooltip(
                                   message: '${metrics[index].$1}',
                                   child: Text(
                                     NumberUtils.formatCount(metrics[index].$1),
@@ -3267,7 +3252,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   }
 
   Widget _buildSummaryMetric(String label, String value) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
@@ -3294,8 +3279,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   }
 
   Widget _buildSectionHeader(
-    ThemeData theme,
-    IconData icon,
+    FluxThemeData theme,
+    AppIconSpec icon,
     String title, {
     VoidCallback? onTap,
   }) {
@@ -3303,7 +3288,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: context.emphasis.accent),
+          AppIcon(icon, size: 18, color: context.emphasis.accent),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -3314,7 +3299,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             ),
           ),
           if (onTap != null)
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: onTap,
               child: Text(context.l10n.common_viewAll),
             ),
@@ -3323,11 +3309,11 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     );
   }
 
-  Widget _buildSummaryTopicItem(ThemeData theme, SummaryTopic topic) {
-    return Material(
-      color: Colors.transparent,
+  Widget _buildSummaryTopicItem(FluxThemeData theme, SummaryTopic topic) {
+    return FluxSurface(
+      color: FluxSwatches.transparent,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FluxListAction(
         onTap: () => _openTopic(topicId: topic.id, initialTitle: topic.title),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -3345,8 +3331,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ),
               if (topic.likeCount > 0) ...[
                 const SizedBox(width: 8),
-                Icon(
-                  Symbols.favorite_rounded,
+                AppIcon(
+                  AppIcons.heart,
                   size: 14,
                   color: theme.colorScheme.outline,
                 ),
@@ -3365,14 +3351,14 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     );
   }
 
-  Widget _buildSummaryReplyItem(ThemeData theme, SummaryReply reply) {
+  Widget _buildSummaryReplyItem(FluxThemeData theme, SummaryReply reply) {
     final topic = reply.topic;
     final targetTopicId = topic?.id ?? reply.topicId;
 
-    return Material(
-      color: Colors.transparent,
+    return FluxSurface(
+      color: FluxSwatches.transparent,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FluxListAction(
         onTap: targetTopicId != null
             ? () => _openTopic(
                 topicId: targetTopicId,
@@ -3399,8 +3385,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ),
               if (reply.likeCount > 0) ...[
                 const SizedBox(width: 8),
-                Icon(
-                  Symbols.favorite_rounded,
+                AppIcon(
+                  AppIcons.heart,
                   size: 14,
                   color: theme.colorScheme.outline,
                 ),
@@ -3419,11 +3405,11 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     );
   }
 
-  Widget _buildSummaryLinkItem(ThemeData theme, SummaryLink link) {
-    return Material(
-      color: Colors.transparent,
+  Widget _buildSummaryLinkItem(FluxThemeData theme, SummaryLink link) {
+    return FluxSurface(
+      color: FluxSwatches.transparent,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FluxListAction(
         onTap: () {
           if (link.topic != null) {
             _openTopic(
@@ -3439,8 +3425,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Icon(
-                Symbols.open_in_new_rounded,
+              AppIcon(
+                AppIcons.openInNew,
                 size: 16,
                 color: theme.colorScheme.outline,
               ),
@@ -3488,16 +3474,16 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     );
   }
 
-  Widget _buildUserChips(ThemeData theme, List<SummaryUserWithCount> users) {
+  Widget _buildUserChips(FluxThemeData theme, List<SummaryUserWithCount> users) {
     return Wrap(
       spacing: 8,
       runSpacing: 8,
       children: users
           .map(
-            (user) => InkWell(
+            (user) => FluxPressable(
               onTap: () =>
                   EmbeddedStackScope.openProfile(context, user.username),
-              customBorder: RoundedSuperellipseBorder(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(20),
               ),
               child: Container(
@@ -3555,16 +3541,16 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     );
   }
 
-  Widget _buildSummaryCategoryItem(ThemeData theme, SummaryCategory cat) {
+  Widget _buildSummaryCategoryItem(FluxThemeData theme, SummaryCategory cat) {
     final color = ColorUtils.category(
       cat.color,
       theme,
       fallback: theme.colorScheme.primary,
     );
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxListAction(
         onTap: () => openCategoryPage(context, cat.id, useWorkspace: false),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -3616,7 +3602,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 ),
               ),
               const SizedBox(width: 8),
-              const Icon(Symbols.chevron_right_rounded, size: 20),
+              AppIcon(AppIcons.chevronRight, size: 20),
             ],
           ),
         ),
@@ -3624,7 +3610,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     );
   }
 
-  Widget _buildBadgeChips(ThemeData theme, List<badge_model.Badge> badges) {
+  Widget _buildBadgeChips(FluxThemeData theme, List<badge_model.Badge> badges) {
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -3649,8 +3635,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                FaIcon(
-                  BadgeUIUtils.getBadgeIcon(badgeType),
+                AppIcon(
+                  AppIcons.medal,
                   size: 14,
                   color: color,
                 ),
@@ -3683,22 +3669,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
     // 空状态
     if (reactions.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Symbols.emoji_emotions_rounded,
-              size: 48,
-              color: context.appColors.grey[400],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.l10n.userProfile_noReactions,
-              style: TextStyle(color: context.appColors.grey[600]),
-            ),
-          ],
-        ),
+      return FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.smile),
+        title: context.l10n.userProfile_noReactions,
       );
     }
 
@@ -3753,22 +3726,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
     // 空状态
     if (boosts.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Symbols.rocket_launch_rounded,
-              size: 48,
-              color: context.appColors.grey[400],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.l10n.userProfile_noBoosts,
-              style: TextStyle(color: context.appColors.grey[600]),
-            ),
-          ],
-        ),
+      return FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.boost),
+        title: context.l10n.userProfile_noBoosts,
       );
     }
 
@@ -3821,8 +3781,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
     // 空状态
     if (topics.isEmpty) {
-      return AppEmptyState(
-        icon: const Icon(Symbols.how_to_vote_rounded),
+      return FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.poll),
         title: context.l10n.userProfile_noVotes,
       );
     }
@@ -3870,7 +3830,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               enabled: enableLongPress,
               bottomGap: index == topics.length - 1
                   ? 0
-                  : SegmentedCardItem.gapOf(context, 4),
+                  : FluxListItem.gapOf(context, 4),
               builder: (cardContext) => ActivityTopicCard(
                 topic: topic,
                 position: (index: index, count: topics.length),
@@ -3890,8 +3850,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                         sourceContext: cardContext,
                         anchorColor: PageBackgroundScope.contentColor(
                           context,
-                          Theme.of(context).cardTheme.color ??
-                              Theme.of(context).colorScheme.surfaceContainerLow,
+                          FluxTheme.of(context).cardTheme.color ??
+                              FluxTheme.of(context).colorScheme.surfaceContainerLow,
                         ),
                       )
                     : null,
@@ -3916,22 +3876,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
     // 空状态
     if (posts.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Symbols.check_circle_rounded,
-              size: 48,
-              color: context.appColors.grey[400],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.l10n.userProfile_noSolved,
-              style: TextStyle(color: context.appColors.grey[600]),
-            ),
-          ],
-        ),
+      return FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.checkCircle),
+        title: context.l10n.userProfile_noSolved,
       );
     }
 
@@ -3985,7 +3932,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       author: boost.author,
       title: boost.topicTitle ?? '',
       actionLabel: context.l10n.userProfile_tabBoosts,
-      actionIcon: Symbols.rocket_launch_rounded,
+      actionIcon: AppIcons.boost,
       occurredAt: boost.createdAt,
       postNumber: boost.postNumber,
       excerpt: boost.excerpt,
@@ -4007,7 +3954,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         author: post.author ?? _activityOwner,
         title: post.topicTitle ?? '',
         actionLabel: context.l10n.post_solutionAccepted,
-        actionIcon: Symbols.check_circle_rounded,
+        actionIcon: AppIcons.checkCircle,
         accepted: true,
         bodyFirst: true,
         occurredAt: post.createdAt,
@@ -4078,20 +4025,12 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     ),
   );
 
-  IconData _getActionIcon(int? type) {
-    switch (type) {
-      case UserActionType.like:
-        return Symbols.favorite_rounded;
-      case UserActionType.wasLiked:
-        return Symbols.favorite_border_rounded;
-      case UserActionType.newTopic:
-        return Symbols.article_rounded;
-      case UserActionType.reply:
-        return Symbols.chat_bubble_rounded;
-      default:
-        return Symbols.history_rounded;
-    }
-  }
+  AppIconSpec _getActionIcon(int? type) => switch (type) {
+    UserActionType.like || UserActionType.wasLiked => AppIcons.heart,
+    UserActionType.newTopic => AppIcons.article,
+    UserActionType.reply => AppIcons.reply,
+    _ => AppIcons.history,
+  };
 
   String _getActionLabel(int? type) {
     switch (type) {

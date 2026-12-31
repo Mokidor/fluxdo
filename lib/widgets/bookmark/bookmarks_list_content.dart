@@ -1,9 +1,9 @@
 import 'package:common_ui/common_ui.dart'
-    show AppDropdown, AppDropdownItem, UiShapesContext;
-import 'package:material_ui/material_ui.dart';
+    show AppEmptyIcon, AppStateIllustration, UiShapesContext;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/category.dart';
@@ -12,12 +12,19 @@ import '../../models/topic_card_style.dart';
 import '../../pages/bookmarks/bookmarks_models.dart';
 import '../../providers/bookmark_sync_controller.dart';
 import '../../providers/preferences_provider.dart';
+import '../../services/auth_session.dart';
+import '../../theme/theme_style.dart';
+import '../topic/topic_card_appearance.dart';
+import '../topic/topic_card.dart' show buildTopicCardFrame;
 import '../topic/topic_card_layout.dart';
 import '../topic/topic_card_prewarmer.dart';
 import '../topic/painted_topic_card.dart';
 import '../../utils/blocked_user_filter.dart';
+import '../../utils/platform_utils.dart';
 import '../../utils/time_utils.dart';
+import 'bookmark_inline_edit_card.dart';
 import 'bookmark_preview_quick_editor.dart';
+import '../common/empty_list_view.dart';
 import '../common/error_view.dart';
 import '../common/morphing_dialog_anchor.dart';
 import '../common/icon_glyph_span.dart';
@@ -30,13 +37,14 @@ import '../topic/topic_item_builder.dart';
 import '../../providers/discourse_providers.dart';
 import '../../services/topic_preview_preloader.dart';
 import '../topic/topic_preview_dialog.dart';
-import '../../theme/app_colors.dart';
+import '../common/skeleton.dart';
 import '../common/emoji_text.dart';
 import '../../utils/emoji_shortcodes.dart';
 
 class BookmarksListContent extends ConsumerWidget {
   const BookmarksListContent({
     super.key,
+    this.topInset = 0,
     required this.bookmarksAsync,
     required this.bookmarkNameSuggestions,
     required this.bookmarkNameSuggestionsLoader,
@@ -67,6 +75,7 @@ class BookmarksListContent extends ConsumerWidget {
     required this.onDeleteBookmark,
   });
 
+  final double topInset;
   final AsyncValue<List<Topic>> bookmarksAsync;
   final List<String> bookmarkNameSuggestions;
   final Future<List<String>> Function() bookmarkNameSuggestionsLoader;
@@ -188,10 +197,11 @@ class BookmarksListContent extends ConsumerWidget {
     // 话题卡自定义样式:改设置触发 rebuild(自绘排版直读全局快照,
     // stamp 变化换新实例);widget 路径进 sig 防命中旧卡
     ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
-    return DesktopRefreshIndicator(
-      onRefresh: onRefresh,
-      child: bookmarksAsync.when(
-        data: (topics) => _buildDataContent(
+    // 本地读取和首次联网同步共用一次计时，避免空缓存短暂显示「暂无书签」。
+    final content = bookmarksAsync.when<Widget?>(
+      data: (topics) {
+        if (topics.isEmpty && syncState.isSyncing) return null;
+        return _buildDataContent(
           context,
           _memoVisible(
             topics,
@@ -199,15 +209,112 @@ class BookmarksListContent extends ConsumerWidget {
               preferencesProvider.select((p) => p.normalizedBlockedUsernames),
             ),
           ),
-          // 列表层订阅一次分类表传给每张卡,取代每张 TopicCard 各自
-          // ref.watch(categoryMapProvider)(快滚双卡同帧就是双份订阅+
-          // 依赖注册)。首页早有此优化,书签页此前漏了
+          // 在列表层订阅一次分类表，避免每张卡片重复订阅。
           ref.watch(categoryMapProvider).value,
-        ),
-        loading: () => const TopicListSkeleton(),
-        error: (error, stack) =>
-            ErrorView(error: error, stackTrace: stack, onRetry: onRefresh),
+        );
+      },
+      loading: () => null,
+      error: (error, stack) => Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: ErrorView(error: error, stackTrace: stack, onRetry: onRefresh),
       ),
+    );
+    final hasList = bookmarksAsync.value?.isNotEmpty ?? false;
+    return DesktopRefreshIndicator(
+      onRefresh: onRefresh,
+      edgeOffset: topInset,
+      // 重试时不缓存失败页或空状态，保留已有列表的滚动位置。
+      child: content != null && (!hasList || bookmarksAsync.hasError)
+          ? content
+          : FluxLoadingSwitcher(
+              identity: AuthSession().generation,
+              loading: content == null,
+              revealDuration: const Duration(milliseconds: 180),
+              loadingBuilder: (context) => Semantics(
+                label: context.l10n.bookmarks_initialSyncing,
+                liveRegion: true,
+                excludeSemantics: true,
+                child: _withSummary(
+                  context,
+                  const [],
+                  TopicListSkeleton(padding: _listPadding(context)),
+                  placeholder: true,
+                ),
+              ),
+              child: content ?? const SizedBox.shrink(),
+            ),
+    );
+  }
+
+  EdgeInsets _listPadding(BuildContext context) => EdgeInsets.fromLTRB(
+    12,
+    showSummaryBar ? 8 : 12 + topInset,
+    12,
+    12 + MediaQuery.paddingOf(context).bottom,
+  );
+
+  Widget _withNameEditor(Topic topic, Widget card) {
+    final id = topic.bookmarkId;
+    if (id == null || !PlatformUtils.isDesktop) return card;
+    return BookmarkInlineEditCard(
+      key: ValueKey(id),
+      editorBuilder: (context, close) {
+        final theme = FluxTheme.of(context);
+        final appearance = TopicCardAppearance.of(theme);
+        final band = _buildBookmarkTopBar(context, topic, editingName: true);
+        final title = topic.title.trim().isEmpty
+            ? _cleanedExcerptOf(topic) ?? ''
+            : topic.title;
+        return buildTopicCardFrame(
+          context,
+          appearance: appearance,
+          selected: false,
+          hasBand: band != null,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ?band,
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: appearance.verticalPadding,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (title.isNotEmpty) ...[
+                      EmojiText(
+                        title,
+                        style: topicHeadline(
+                          theme,
+                          editorial:
+                              context.themeStyle.detail ==
+                              DetailStyle.editorial,
+                          read: false,
+                          fontSize: TopicCardStyleScope.current.titleFontSize,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: FluxSpacing.small),
+                    ],
+                    BookmarkPreviewQuickEditor(
+                      initialName: normalizeBookmarkName(topic.bookmarkName),
+                      suggestions: bookmarkNameSuggestions,
+                      suggestionsLoader: bookmarkNameSuggestionsLoader,
+                      onSave: (value) => onQuickRenameBookmark(topic, value),
+                      closeInline: close,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+      child: card,
     );
   }
 
@@ -233,7 +340,7 @@ class BookmarksListContent extends ConsumerWidget {
       identity: bookmarkTopicIdentity(topic),
       topic: topic,
       width: cardWidth,
-      theme: Theme.of(context),
+      theme: FluxTheme.of(context),
       category: categoryMap?[categoryId],
       excerptText: _cleanedExcerptOf(topic),
       bandPinned: isPinned,
@@ -256,7 +363,10 @@ class BookmarksListContent extends ConsumerWidget {
     Map<int, Category>? categoryMap,
   ) {
     if (topics.isEmpty) {
-      return _buildEmptyState(context);
+      return Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: _buildEmptyState(context),
+      );
     }
 
     final filteredTopics = _memoSorted(
@@ -264,6 +374,25 @@ class BookmarksListContent extends ConsumerWidget {
       sortBy,
       pinnedBookmarkIds,
     );
+    if (filteredTopics.isEmpty) {
+      return _withSummary(
+        context,
+        topics,
+        EmptyListView(
+          controller: scrollController,
+          padding: _listPadding(context),
+          state: FluxEmptyState(
+            icon: AppEmptyIcon(AppIcons.searchEmpty),
+            title: context.l10n.cloudBookmark_emptyFiltered,
+            action: FluxButton(
+              variant: FluxButtonVariant.outlined,
+              onPressed: () => onSelectedBookmarkName(null),
+              child: Text(context.l10n.cloudBookmark_filterReset),
+            ),
+          ),
+        ),
+      );
+    }
     // 每卡入参一次性算好(此前在 itemBuilder 里逐卡算 + 逐卡注册
     // MediaQuery 依赖)
     final double? statsAvailableWidth = Responsive.isMobile(context)
@@ -282,27 +411,9 @@ class BookmarksListContent extends ConsumerWidget {
         return topic.bookmarkReminderAt == null &&
             (avatar == null || avatar.isEmpty);
       },
-      // 顶部间距随筛选栏调整，底部让出 extendBody 注入的底栏高度。
-      padding: EdgeInsets.fromLTRB(
-        12,
-        showSummaryBar ? 8 : 12,
-        12,
-        12 + MediaQuery.paddingOf(context).bottom,
-      ),
+      padding: _listPadding(context),
       itemCount: filteredTopics.length + 1,
       itemBuilder: (context, index) {
-        if (filteredTopics.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
-            child: Center(
-              child: Text(
-                context.l10n.search_noResults,
-                style: TextStyle(color: Theme.of(context).colorScheme.outline),
-              ),
-            ),
-          );
-        }
-
         if (index == filteredTopics.length) {
           return _buildFooter(context);
         }
@@ -326,6 +437,7 @@ class BookmarksListContent extends ConsumerWidget {
           );
           Widget card = MorphingDialogAnchor(
             enabled: enableLongPress,
+            bottomGap: layout.appearance.gap,
             builder: (cardContext) => PaintedTopicCard(
               key: ValueKey(bookmarkTopicIdentity(topic)),
               layout: layout,
@@ -337,6 +449,8 @@ class BookmarksListContent extends ConsumerWidget {
                       topic: topic,
                       onOpen: () => onTap(topic),
                       sourceContext: cardContext,
+                      anchorRadius: layout.appearance.radius,
+                      anchorColor: layout.appearance.background(cardContext),
                       // chat 书签无话题上下文:正文直接用书签 excerpt,
                       // 不按话题 id 拉详情(那个 id 是书签 id,必 404)
                       firstPostLoader: topic.isChatMessageBookmark
@@ -374,7 +488,7 @@ class BookmarksListContent extends ConsumerWidget {
               child: SizedBox(width: cardWidth, child: card),
             );
           }
-          return card;
+          return _withNameEditor(topic, card);
         }
 
         // 提醒过期态进签名:色带颜色依赖 now,跨过提醒时刻要重建。
@@ -388,14 +502,14 @@ class BookmarksListContent extends ConsumerWidget {
           statsAvailableWidth: statsAvailableWidth,
           suggestions: bookmarkNameSuggestions,
           reminderExpired: reminderExpired,
-          themeSig: TopicCardLayout.themeSignature(Theme.of(context)),
+          themeSig: TopicCardLayout.themeSignature(FluxTheme.of(context)),
           categoryMap: categoryMap,
           cardStyle: TopicCardStyleScope.current,
         );
         final cacheKey = bookmarkTopicIdentity(topic);
         final hit = _itemCache[cacheKey];
         if (hit != null && hit.sig == sig) {
-          return hit.item;
+          return _withNameEditor(topic, hit.item);
         }
         final item = buildTopicItem(
           context: context,
@@ -423,7 +537,7 @@ class BookmarksListContent extends ConsumerWidget {
         );
         if (_itemCache.length > 600) _itemCache.clear();
         _itemCache[cacheKey] = (sig: sig, item: item);
-        return item;
+        return _withNameEditor(topic, item);
       },
     );
 
@@ -433,7 +547,7 @@ class BookmarksListContent extends ConsumerWidget {
       signature: (
         identityHashCode(filteredTopics),
         identityHashCode(pinnedBookmarkIds),
-        TopicCardLayout.themeSignature(Theme.of(context)),
+        TopicCardLayout.themeSignature(FluxTheme.of(context)),
         topicCardWidthFor(context),
         statsAvailableWidth,
         identityHashCode(categoryMap),
@@ -448,166 +562,143 @@ class BookmarksListContent extends ConsumerWidget {
       child: listView,
     );
 
-    if (!showSummaryBar) {
-      return bookmarkList;
-    }
+    return _withSummary(context, topics, bookmarkList);
+  }
 
-    final theme = Theme.of(context);
+  Widget _withSummary(
+    BuildContext context,
+    List<Topic> topics,
+    Widget bookmarkList, {
+    bool placeholder = false,
+  }) {
+    if (!showSummaryBar) return bookmarkList;
+    final theme = FluxTheme.of(context);
     final showLoadAll =
         (hasMore || isLoadingAll) && onLoadAll != null && topics.isNotEmpty;
+    final controls = Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: _BookmarkSummaryBar(
+              summaries: _memoSummaries(topics),
+              selectedBookmarkName: selectedBookmarkName,
+              onSelectedBookmarkName: onSelectedBookmarkName,
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        if (onSortChanged != null) ...[
+          FluxDropdown<OfficialBookmarkSortBy>(
+            compact: true,
+            isDense: true,
+            menuMinWidth: 148,
+            value: sortBy,
+            items: [
+              FluxDropdownItem<OfficialBookmarkSortBy>(
+                value: OfficialBookmarkSortBy.defaultOrder,
+                label: context.l10n.bookmarks_sortDefault,
+                leading: AppIcon(AppIcons.sort, size: 16),
+              ),
+              FluxDropdownItem<OfficialBookmarkSortBy>(
+                value: OfficialBookmarkSortBy.oldestFirst,
+                label: context.l10n.bookmarks_sortOldest,
+                leading: AppIcon(AppIcons.history, size: 16),
+              ),
+              FluxDropdownItem<OfficialBookmarkSortBy>(
+                value: OfficialBookmarkSortBy.lastActiveDesc,
+                label: context.l10n.bookmarks_sortLastActive,
+                leading: AppIcon(AppIcons.clock, size: 16),
+              ),
+              FluxDropdownItem<OfficialBookmarkSortBy>(
+                value: OfficialBookmarkSortBy.titleAsc,
+                label: context.l10n.bookmarks_sortTitle,
+                leading: AppIcon(AppIcons.heading, size: 16),
+              ),
+            ],
+            onChanged: (value) {
+              if (value != null) onSortChanged!(value);
+            },
+          ),
+          if (showLoadAll) const SizedBox(width: 2),
+        ],
+        if (showLoadAll)
+          FluxPressable(
+            borderRadius: context.shapes.borderRadius(8),
+            onTap: isLoadingAll ? onCancelLoadAll : onLoadAll,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isLoadingAll)
+                    const FluxSpinner(size: 13)
+                  else
+                    AppIcon(
+                      AppIcons.download,
+                      size: 16,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  const SizedBox(width: 4),
+                  Text(
+                    isLoadingAll
+                        ? context.l10n.bookmarks_loadingAllProgress(
+                            topics.length,
+                          )
+                        : context.l10n.bookmarks_loadAll,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
+          padding: EdgeInsets.fromLTRB(12, 6 + topInset, 12, 4),
+          child: placeholder
+              ? Stack(
                   alignment: Alignment.centerLeft,
-                  child: _BookmarkSummaryBar(
-                    summaries: _memoSummaries(topics),
-                    selectedBookmarkName: selectedBookmarkName,
-                    onSelectedBookmarkName: onSelectedBookmarkName,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              if (onSortChanged != null) ...[
-                AppDropdown<OfficialBookmarkSortBy>(
-                  compact: true,
-                  isDense: true,
-                  menuMinWidth: 148,
-                  value: sortBy,
-                  items: [
-                    AppDropdownItem<OfficialBookmarkSortBy>(
-                      value: OfficialBookmarkSortBy.defaultOrder,
-                      label: context.l10n.bookmarks_sortDefault,
-                      leading: const Icon(Symbols.sort_rounded, size: 16),
-                    ),
-                    AppDropdownItem<OfficialBookmarkSortBy>(
-                      value: OfficialBookmarkSortBy.oldestFirst,
-                      label: context.l10n.bookmarks_sortOldest,
-                      leading: const Icon(Symbols.history_rounded, size: 16),
-                    ),
-                    AppDropdownItem<OfficialBookmarkSortBy>(
-                      value: OfficialBookmarkSortBy.lastActiveDesc,
-                      label: context.l10n.bookmarks_sortLastActive,
-                      leading: const Icon(Symbols.schedule_rounded, size: 16),
-                    ),
-                    AppDropdownItem<OfficialBookmarkSortBy>(
-                      value: OfficialBookmarkSortBy.titleAsc,
-                      label: context.l10n.bookmarks_sortTitle,
-                      leading: const Icon(Symbols.title_rounded, size: 16),
-                    ),
+                  children: [
+                    // 沿用实际控件高度，跟随字体缩放及平台密度变化。
+                    Visibility.maintain(visible: false, child: controls),
+                    SkeletonBox(width: 96, height: 14),
+                    if (onSortChanged != null)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: SkeletonBox(width: 68, height: 14),
+                      ),
                   ],
-                  onChanged: (value) {
-                    if (value != null) onSortChanged!(value);
-                  },
-                ),
-                if (showLoadAll) const SizedBox(width: 2),
-              ],
-              if (showLoadAll)
-                InkWell(
-                  borderRadius: context.shapes.borderRadius(8),
-                  onTap: isLoadingAll ? onCancelLoadAll : onLoadAll,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isLoadingAll)
-                          const LoadingSpinner(size: 13)
-                        else
-                          Icon(
-                            Symbols.download_rounded,
-                            size: 16,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        const SizedBox(width: 4),
-                        Text(
-                          isLoadingAll
-                              ? context.l10n.bookmarks_loadingAllProgress(
-                                  topics.length,
-                                )
-                              : context.l10n.bookmarks_loadAll,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
+                )
+              : controls,
         ),
         Expanded(child: bookmarkList),
       ],
     );
   }
 
-  /// 空态三分:首次同步进行中 → 「正在同步」;同步失败 → 错误 + 重试;
-  /// 其余 → 真没有书签。此前失败态没有任何 UI 出口,断网首开显示
-  /// 「暂无书签」误导用户。
   Widget _buildEmptyState(BuildContext context) {
-    final theme = Theme.of(context);
-    if (syncState.isSyncing) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const LoadingSpinner(size: 32),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.bookmarks_initialSyncing,
-              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-            ),
-          ],
-        ),
+    if (!syncState.isFailed) {
+      return FluxEmptyState(
+        icon: AppEmptyIcon.bookmarks(),
+        title: context.l10n.bookmarks_empty,
       );
     }
-    if (syncState.isFailed) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Symbols.sync_problem_rounded,
-              size: 64,
-              color: theme.colorScheme.outline,
+    return FluxEmptyState(
+      icon: const AppStateIllustration.network(),
+      title: context.l10n.bookmarks_syncFailed,
+      action: onRetrySync == null
+          ? null
+          : FluxButton(
+              variant: FluxButtonVariant.tonal,
+              onPressed: onRetrySync,
+              child: Text(context.l10n.common_retry),
             ),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.bookmarks_syncFailed,
-              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-            ),
-            if (onRetrySync != null) ...[
-              const SizedBox(height: 12),
-              FilledButton.tonal(
-                onPressed: onRetrySync,
-                child: Text(context.l10n.common_retry),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Symbols.bookmark_rounded, size: 64, color: context.appColors.grey),
-          const SizedBox(height: 16),
-          Text(
-            context.l10n.bookmarks_empty,
-            style: TextStyle(color: context.appColors.grey),
-          ),
-        ],
-      ),
     );
   }
 
@@ -621,7 +712,7 @@ class BookmarksListContent extends ConsumerWidget {
   }
 
   List<PreviewAction> _buildPreviewActions(BuildContext context, Topic topic) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bookmarkId = topic.bookmarkId;
     if (bookmarkId == null) {
       return [];
@@ -631,25 +722,25 @@ class BookmarksListContent extends ConsumerWidget {
     return [
       if (onTogglePinBookmark != null)
         PreviewAction(
-          icon: pinned ? Symbols.keep_off_rounded : Symbols.keep_rounded,
+          icon: pinned ? AppIcons.unpin : AppIcons.pin,
           label: pinned
               ? context.l10n.bookmarks_unpin
               : context.l10n.bookmarks_pin,
           onTap: () => onTogglePinBookmark!(topic),
         ),
       PreviewAction(
-        icon: Symbols.edit_rounded,
+        icon: AppIcons.compose,
         label: context.l10n.bookmark_editBookmark,
         onTap: () => onEditBookmark(topic),
       ),
       if (topic.bookmarkReminderAt != null)
         PreviewAction(
-          icon: Symbols.alarm_off_rounded,
+          icon: AppIcons.notificationOff,
           label: context.l10n.bookmarks_cancelReminder,
           onTap: () => onClearReminder(topic),
         ),
       PreviewAction(
-        icon: Symbols.delete_rounded,
+        icon: AppIcons.trash,
         label: context.l10n.common_deleteBookmark,
         color: theme.colorScheme.error,
         onTap: () => onDeleteBookmark(topic),
@@ -657,24 +748,27 @@ class BookmarksListContent extends ConsumerWidget {
     ];
   }
 
-  Widget? _buildBookmarkTopBar(BuildContext context, Topic topic) {
+  Widget? _buildBookmarkTopBar(
+    BuildContext context,
+    Topic topic, {
+    bool editingName = false,
+  }) {
     final isPinned = _isPinned(topic);
-    final bookmarkName = normalizeBookmarkName(topic.bookmarkName);
+    final bookmarkName = editingName
+        ? null
+        : normalizeBookmarkName(topic.bookmarkName);
     final hasName = bookmarkName != null;
     final hasReminder = topic.bookmarkReminderAt != null;
     if (!isPinned && !hasName && !hasReminder) {
       return null;
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
     final isExpired =
         hasReminder && topic.bookmarkReminderAt!.isBefore(DateTime.now());
-    final backgroundColor = isExpired
-        ? colorScheme.errorContainer.withValues(alpha: 0.5)
-        : colorScheme.secondaryContainer.withValues(alpha: 0.6);
-    final foregroundColor = isExpired
-        ? colorScheme.error
-        : colorScheme.onSecondaryContainer;
+    final (backgroundColor, foregroundColor) = bookmarkBandColors(
+      FluxTheme.of(context),
+      expired: isExpired,
+    );
 
     final spans = <InlineSpan>[];
     void appendSeparator() {
@@ -687,38 +781,20 @@ class BookmarksListContent extends ConsumerWidget {
     }
 
     if (isPinned) {
-      spans.add(
-        iconGlyphSpan(
-          context,
-          Symbols.keep_rounded,
-          size: 13,
-          color: foregroundColor,
-        ),
-      );
+      spans.add(iconGlyphSpan(AppIcons.pin, size: 13, color: foregroundColor));
       spans.add(TextSpan(text: ' ${context.l10n.bookmarks_pinned}'));
     }
     if (hasName) {
       if (spans.isNotEmpty) appendSeparator();
-      // 字形 span 替代 WidgetSpan(Icon):见 iconGlyphSpan 注释
       spans.add(
-        iconGlyphSpan(
-          context,
-          Symbols.bookmark_rounded,
-          size: 13,
-          color: foregroundColor,
-        ),
+        iconGlyphSpan(AppIcons.bookmark, size: 13, color: foregroundColor),
       );
       spans.add(TextSpan(text: ' $bookmarkName'));
     }
     if (hasReminder) {
       if (spans.isNotEmpty) appendSeparator();
       spans.add(
-        iconGlyphSpan(
-          context,
-          Symbols.alarm_rounded,
-          size: 13,
-          color: foregroundColor,
-        ),
+        iconGlyphSpan(AppIcons.reminder, size: 13, color: foregroundColor),
       );
       spans.add(
         TextSpan(
@@ -767,7 +843,7 @@ class BookmarksListContent extends ConsumerWidget {
       return null;
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     return EmojiText(
       cleaned,
       inline: true,
@@ -811,22 +887,20 @@ class _BookmarkSummaryBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = <AppDropdownItem<String>>[
-      AppDropdownItem<String>(
+    final items = <FluxDropdownItem<String>>[
+      FluxDropdownItem<String>(
         value: _allSummaryKey,
         label: context.l10n.common_all,
-        leading: const Icon(Symbols.bookmark_rounded, size: 16),
+        leading: AppIcon(AppIcons.bookmark, size: 16),
       ),
       for (final summary in summaries)
-        AppDropdownItem<String>(
+        FluxDropdownItem<String>(
           value: summary.filterKey,
           label: summary.isUnset
               ? '${context.l10n.common_notSet} (${summary.count})'
               : summary.label,
-          leading: Icon(
-            summary.isUnset
-                ? Symbols.label_off_rounded
-                : Symbols.label_rounded,
+          leading: AppIcon(
+            summary.isUnset ? AppIcons.tagUnset : AppIcons.tag,
             size: 16,
           ),
         ),
@@ -837,7 +911,7 @@ class _BookmarkSummaryBar extends StatelessWidget {
         ? currentKey
         : _allSummaryKey;
 
-    return AppDropdown<String>(
+    return FluxDropdown<String>(
       key: const ValueKey('bookmark-summary-dropdown'),
       compact: true,
       isDense: true,

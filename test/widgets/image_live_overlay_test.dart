@@ -1,11 +1,14 @@
 import 'dart:typed_data';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/translation_engine.dart';
 import 'package:fluxdo/providers/ai_translation_provider.dart';
@@ -19,8 +22,9 @@ import 'package:fluxdo/services/ocr/ocr_model_store.dart';
 import 'package:fluxdo/services/translation_service.dart';
 import 'package:fluxdo/widgets/common/image_live_overlay.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 class _ReadyModelStore extends Fake implements OcrModelStore {
   @override
@@ -131,9 +135,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -277,9 +281,9 @@ void main() {
               localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
             ],
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
-                home: Scaffold(
+                home: FluxScaffold(
                   body: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -374,9 +378,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -479,9 +483,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageLiveOverlay(
                 sourceKey: 'long-press-miss',
                 mode: ImageLiveOverlayMode.liveText,
@@ -559,9 +563,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: StatefulBuilder(
                 builder: (context, setState) => Stack(
                   fit: StackFit.expand,
@@ -697,9 +701,9 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(failingStore),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageLiveOverlay(
                 sourceKey: 'download-fail',
                 mode: ImageLiveOverlayMode.liveText,
@@ -783,9 +787,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageLiveOverlay(
                 key: overlayKey,
                 sourceKey: 'slide-sync',
@@ -926,9 +930,9 @@ void main() {
           translationServiceProvider.overrideWithValue(fakeTranslation),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageLiveOverlay(
                 key: overlayKey,
                 sourceKey: 'translate-slide-perf',
@@ -950,9 +954,9 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 25));
       });
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.byIcon(Symbols.save_alt_rounded).evaluate().isNotEmpty) break;
+      if (findAppIcon(AppIcons.download).evaluate().isNotEmpty) break;
     }
-    expect(find.byIcon(Symbols.save_alt_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.download), findsOneWidget);
     await tester.pumpAndSettle();
 
     // 首帧录制完成后清零计数，连续模拟 12 帧下滑关闭。
@@ -989,6 +993,14 @@ void main() {
     gestureController.zoomTo(2.0);
     await tester.pump();
     expect(ImageTranslationService.debugTextLayoutCount, 0);
+    final save = findAppIcon(AppIcons.download).hitTestable();
+    expect(save, findsOneWidget);
+    chromeVisible.value = false;
+    await tester.pump();
+    expect(save, findsNothing);
+    chromeVisible.value = true;
+    await tester.pump();
+    expect(save, findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
@@ -1044,9 +1056,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageLiveOverlay(
                 key: overlayKey,
                 sourceKey: 'select-paragraph-test',

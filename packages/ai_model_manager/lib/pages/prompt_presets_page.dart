@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,21 +44,21 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final all = ref.watch(promptPresetsByTypeProvider(_type));
     final builtIns = all.where((p) => p.builtIn).toList(growable: false);
     final customs = all.where((p) => !p.builtIn).toList(growable: false);
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(AiL10n.current.quickPromptsManageTitle),
         actions: [
-          IconButton(
-            tooltip: AiL10n.current.quickPromptsAddNew,
-            icon: const Icon(Symbols.add_rounded),
+          FluxIconButton(
+            label: AiL10n.current.quickPromptsAddNew,
+            icon: AppIcon(AppIcons.add),
             onPressed: _addNew,
           ),
-          SwipeDismissiblePopupMenuButton<String>(
+          FluxMenuButton<String>(
             clipBehavior: Clip.antiAlias,
             onSelected: (v) {
               switch (v) {
@@ -71,31 +71,31 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
               }
             },
             itemBuilder: (_) => [
-              PopupMenuItem(
+              FluxMenuItem(
                 value: 'import',
-                child: ListTile(
+                child: FluxListRow(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  leading: const Icon(Symbols.content_paste_rounded, size: 20),
+                  leading: AppIcon(AppIcons.clipboard, size: 20),
                   title: Text(AiL10n.current.presetImport),
                 ),
               ),
               if (customs.isNotEmpty)
-                PopupMenuItem(
+                FluxMenuItem(
                   value: 'export_all',
-                  child: ListTile(
+                  child: FluxListRow(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    leading: const Icon(Symbols.file_upload_rounded, size: 20),
+                    leading: AppIcon(AppIcons.upload, size: 20),
                     title: Text(AiL10n.current.presetExportAll),
                   ),
                 ),
-              PopupMenuItem(
+              FluxMenuItem(
                 value: 'reset',
-                child: ListTile(
+                child: FluxListRow(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  leading: const Icon(Symbols.restart_alt_rounded, size: 20),
+                  leading: AppIcon(AppIcons.reset, size: 20),
                   title: Text(AiL10n.current.quickPromptsResetBuiltIns),
                 ),
               ),
@@ -107,17 +107,18 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: M3eButtonGroup<PromptType>(
+            child: FluxButtonGroup<PromptType>.connected(
+              minTargetHeight: 0,
               items: [
-                M3eButtonGroupItem(
+                FluxButtonGroupItem(
                   value: PromptType.image,
                   label: Text(AiL10n.current.quickPromptsImageTab),
-                  icon: const Icon(Symbols.image_rounded),
+                  icon: AppIcon(AppIcons.photo),
                 ),
-                M3eButtonGroupItem(
+                FluxButtonGroupItem(
                   value: PromptType.text,
                   label: Text(AiL10n.current.quickPromptsTextTab),
-                  icon: const Icon(Symbols.chat_rounded),
+                  icon: AppIcon(AppIcons.chat),
                 ),
               ],
               selected: _type,
@@ -187,14 +188,16 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
   Future<void> _confirmReset() async {
     final ok = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         content: Text(AiL10n.current.quickPromptsResetBuiltInsConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(AiL10n.current.cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(AiL10n.current.quickPromptsResetBuiltIns),
           ),
@@ -279,7 +282,7 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
     if (!mounted) return;
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(AiL10n.current.presetImportPreview),
         content: SizedBox(
           width: double.maxFinite,
@@ -288,7 +291,7 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
             itemCount: parsed.length,
             itemBuilder: (_, i) {
               final p = parsed[i];
-              return ListTile(
+              return FluxListRow(
                 leading: PresetIcon(iconRaw: p.iconRaw, size: 28),
                 title: Text(p.name),
                 subtitle: Text(p.type == PromptType.image
@@ -300,11 +303,12 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(AiL10n.current.cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(AiL10n.current.presetImportConfirm),
           ),
@@ -337,7 +341,7 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 4, 0, 6),
       child: Text(
@@ -372,12 +376,11 @@ class _ReorderableGroup extends ConsumerStatefulWidget {
 class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ReorderableListView.builder(
+    final theme = FluxTheme.of(context);
+    return ReorderableList(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       itemCount: widget.presets.length,
-      buildDefaultDragHandles: false,
       onReorderItem: (oldIndex, newIndex) async {
         final ids = [for (final p in widget.presets) p.id];
         final id = ids.removeAt(oldIndex);
@@ -396,19 +399,19 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
             trailingActions: [
               if (!preset.builtIn)
                 SwipeAction(
-                  icon: Symbols.edit_rounded,
-                  color: Theme.of(context).colorScheme.primary,
-                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                  icon: AppIcons.compose,
+                  color: FluxTheme.of(context).colorScheme.primary,
+                  foregroundColor: FluxTheme.of(context).colorScheme.onPrimary,
                   label: AiL10n.current.edit,
                   onPressed: () => widget.onEdit(preset),
                 ),
               if (preset.builtIn)
                 SwipeAction(
                   icon: preset.hidden
-                      ? Symbols.visibility_rounded
-                      : Symbols.visibility_off_rounded,
-                  color: Theme.of(context).colorScheme.tertiary,
-                  foregroundColor: Theme.of(context).colorScheme.onTertiary,
+                      ? AppIcons.preview
+                      : AppIcons.visibilityOff,
+                  color: FluxTheme.of(context).colorScheme.tertiary,
+                  foregroundColor: FluxTheme.of(context).colorScheme.onTertiary,
                   label: preset.hidden
                       ? AiL10n.current.quickPromptsUnhide
                       : AiL10n.current.quickPromptsHide,
@@ -424,17 +427,17 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                 ),
               if (!preset.builtIn)
                 SwipeAction(
-                  icon: Symbols.content_copy_rounded,
-                  color: Theme.of(context).colorScheme.secondary,
-                  foregroundColor: Theme.of(context).colorScheme.onSecondary,
+                  icon: AppIcons.copy,
+                  color: FluxTheme.of(context).colorScheme.secondary,
+                  foregroundColor: FluxTheme.of(context).colorScheme.onSecondary,
                   label: AiL10n.current.presetExport,
                   onPressed: () => _PromptPresetsPageState.exportPreset(preset),
                 ),
               if (!preset.builtIn)
                 SwipeAction(
-                  icon: Symbols.delete_rounded,
-                  color: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
+                  icon: AppIcons.trash,
+                  color: FluxTheme.of(context).colorScheme.error,
+                  foregroundColor: FluxTheme.of(context).colorScheme.onError,
                   label: AiL10n.current.delete,
                   onPressed: () async {
                     final ok = await _confirmDelete(context, preset.name);
@@ -446,12 +449,12 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                   },
                 ),
             ],
-            child: Card(
+            child: FluxCard(
               clipBehavior: Clip.antiAlias,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(12),
               ),
-              child: InkWell(
+              child: FluxPressable(
                 onTap: !preset.builtIn ? () => widget.onEdit(preset) : null,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
@@ -461,8 +464,8 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                         index: index,
                         child: Padding(
                           padding: const EdgeInsets.all(8),
-                          child: Icon(
-                            Symbols.drag_indicator_rounded,
+                          child: AppIcon(
+                            AppIcons.dragHandle,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
@@ -505,8 +508,8 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                                 ),
                                 if (preset.hidden) ...[
                                   const SizedBox(width: 6),
-                                  Icon(
-                                    Symbols.visibility_off_rounded,
+                                  AppIcon(
+                                    AppIcons.visibilityOff,
                                     size: 14,
                                     color: theme.colorScheme.onSurfaceVariant,
                                   ),
@@ -530,12 +533,12 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                           ],
                         ),
                       ),
-                      IconButton(
-                        tooltip: preset.pinned
+                      FluxIconButton(
+                        label: preset.pinned
                             ? AiL10n.current.quickPromptsUnpin
                             : AiL10n.current.quickPromptsPin,
-                        icon: Icon(
-                          Symbols.push_pin_rounded,
+                        icon: AppIcon(
+                          AppIcons.pin,
                           fill: preset.pinned ? 1 : 0,
                           size: 18,
                           color: preset.pinned
@@ -559,7 +562,7 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
     );
   }
 
-  Widget _badge(ThemeData theme, String text, {bool dim = false}) {
+  Widget _badge(FluxThemeData theme, String text, {bool dim = false}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: ShapeDecoration(
@@ -585,17 +588,19 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
   Future<bool> _confirmDelete(BuildContext context, String name) async {
     final result = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         content: Text(AiL10n.current.quickPromptsDeleteConfirm(name)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(AiL10n.current.cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              foregroundColor: FluxTheme.of(context).colorScheme.error,
             ),
             child: Text(AiL10n.current.delete),
           ),

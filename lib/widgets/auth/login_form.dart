@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
@@ -114,20 +115,20 @@ class _LoginFormState extends State<LoginForm> {
     }
   }
 
-  InputDecoration _inputDecoration(
-    ColorScheme scheme, {
+  FluxInputDecoration _inputDecoration(
+    FluxPalette scheme, {
     required String label,
-    required IconData icon,
+    required AppIconSpec icon,
     Widget? suffixIcon,
   }) {
-    return InputDecoration(
+    return FluxInputDecoration(
       labelText: label,
-      prefixIcon: Icon(icon),
+      prefixIcon: AppIcon(icon),
       suffixIcon: suffixIcon,
     );
   }
 
-  Widget _submissionFeedback(ColorScheme scheme) {
+  Widget _submissionFeedback(FluxPalette scheme) {
     final progress = _visibleProgress;
     final label = progress ?? context.l10n.common_loading;
     final reduceMotion =
@@ -145,7 +146,7 @@ class _LoginFormState extends State<LoginForm> {
               children: [
                 TickerMode(
                   enabled: ModalRoute.isCurrentOf(context) ?? true,
-                  child: LoadingSpinner(size: 24, color: scheme.primary),
+                  child: FluxSpinner(size: 24, color: scheme.primary),
                 ),
                 if (progress != null)
                   Flexible(child: Text(progress, textAlign: TextAlign.center)),
@@ -156,14 +157,14 @@ class _LoginFormState extends State<LoginForm> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
 
     return AutofillGroup(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
+          FluxTextField(
             controller: _usernameCtrl,
             focusNode: _usernameFocus,
             enabled: !_submitting,
@@ -174,12 +175,12 @@ class _LoginFormState extends State<LoginForm> {
             decoration: _inputDecoration(
               scheme,
               label: context.l10n.login_identifier,
-              icon: Symbols.person_rounded,
+              icon: AppIcons.profile,
             ),
             onSubmitted: (_) => _passwordFocus.requestFocus(),
           ),
           const SizedBox(height: 14),
-          TextField(
+          FluxTextField(
             controller: _passwordCtrl,
             focusNode: _passwordFocus,
             enabled: !_submitting,
@@ -189,15 +190,13 @@ class _LoginFormState extends State<LoginForm> {
             decoration: _inputDecoration(
               scheme,
               label: context.l10n.login_password,
-              icon: Symbols.lock_rounded,
-              suffixIcon: IconButton(
-                tooltip: _obscure
+              icon: AppIcons.topicClosed,
+              suffixIcon: FluxIconButton(
+                label: _obscure
                     ? context.l10n.login_showPassword
                     : context.l10n.login_hidePassword,
-                icon: Icon(
-                  _obscure
-                      ? Symbols.visibility_rounded
-                      : Symbols.visibility_off_rounded,
+                icon: AppIcon(
+                  _obscure ? AppIcons.preview : AppIcons.visibilityOff,
                 ),
                 onPressed: () => setState(() => _obscure = !_obscure),
               ),
@@ -207,11 +206,11 @@ class _LoginFormState extends State<LoginForm> {
           const SizedBox(height: 4),
           Row(
             children: [
-              Checkbox(
+              FluxCheckbox(
                 value: _remember,
                 onChanged: _submitting
                     ? null
-                    : (v) => setState(() => _remember = v ?? false),
+                    : (v) => setState(() => _remember = v),
               ),
               Expanded(
                 child: GestureDetector(
@@ -223,16 +222,17 @@ class _LoginFormState extends State<LoginForm> {
                 ),
               ),
               if (widget.onForgotPassword != null)
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: _submitting ? null : widget.onForgotPassword,
                   child: Text(context.l10n.login_forgotPassword),
                 ),
             ],
           ),
           const SizedBox(height: 12),
-          FilledButton(
+          FluxButton(
             onPressed: _submitting ? null : _submit,
-            style: FilledButton.styleFrom(
+            style: FluxButtonStyle.fixed(
               minimumSize: const Size(double.infinity, 56),
               disabledForegroundColor: scheme.onSurfaceVariant,
               shape: RoundedSuperellipseBorder(

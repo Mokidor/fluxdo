@@ -3,12 +3,13 @@ import 'dart:io';
 
 import 'modules/mini_apps/mini_app_window_app.dart';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:catcher_2/catcher_2.dart';
 import 'package:chinese_font_library/chinese_font_library.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart' show SemanticsNode, SemanticsTag;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:native_animated_image/native_animated_image.dart'
     show NativeAnimatedImageProvider;
@@ -37,11 +38,12 @@ import 'services/highlighter_service.dart';
 import 'services/launch_splash_handoff.dart';
 import 'widgets/account/account_switcher_sheet.dart';
 import 'widgets/common/notification_icon_button.dart';
-import 'widgets/common/app_glass_settings.dart';
+import 'widgets/common/app_blur_settings.dart';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import 'services/network/cookie/csrf_token_service.dart';
 import 'services/network/system_proxy_service.dart';
@@ -58,6 +60,7 @@ import 'services/toast_service.dart';
 import 'l10n/s.dart';
 
 import 'services/network/doh/network_settings_service.dart';
+import 'services/network/edge_select/edge_select_service.dart';
 import 'services/network/network_lifecycle_coordinator.dart';
 import 'services/network/proxy/proxy_settings_service.dart';
 import 'services/network/webview/webview_adapter_settings_service.dart';
@@ -112,12 +115,14 @@ import 'utils/scroll_busy_signal.dart';
 import 'theme/app_theme.dart';
 import 'theme/festival_calendar.dart';
 import 'theme/shape_presets.dart';
+import 'theme/system_accent.dart';
 import 'theme/theme_registry.dart';
 import 'theme/theme_resolver.dart';
+import 'theme/theme_style.dart';
 import 'widgets/common/app_background_layer.dart';
 import 'widgets/common/paper_texture.dart';
-import 'widgets/festival/festival_decor.dart';
-import 'widgets/festival/festival_pattern.dart';
+import 'widgets/common/theme_decor.dart';
+import 'widgets/common/theme_scene_background.dart';
 import 'widgets/layout/immersive_insets_hold.dart';
 import 'theme/app_background.dart';
 import 'utils/time_utils.dart';
@@ -130,7 +135,6 @@ import 'services/network/adapters/platform_adapter.dart';
 import 'providers/preferences_provider.dart';
 import 'providers/theme_provider.dart';
 
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:video_player_media_kit/video_player_media_kit.dart';
 
@@ -269,13 +273,12 @@ Future<void> _initializeDesktopWindow(SharedPreferences prefs) async {
   WindowStateService.instance.startListening();
   if (isVisible) {
     // 窗口已可见（热重启，或原生隐藏启动未生效的兜底路径）：
-    // macOS 走 restore() 读取并应用保存的窗口状态——attach() 只刷新
-    // 最大化缓存不读状态文件，曾导致 macOS 冷启动永远回到 XIB 默认
-    // 位置；Windows/Linux 可见说明状态已恢复过，attach 即可。
+    // macOS 冷启动可能已可见，仍须恢复存档，否则会回到 XIB 默认位置。
+    // Windows/Linux 已可见时只更新窗口约束和最大化缓存。
     if (Platform.isMacOS) {
       await WindowStateService.instance.restore(prefs);
     } else {
-      await WindowStateService.instance.attach(prefs);
+      await WindowStateService.instance.attach();
     }
     if (Platform.isLinux) {
       await _desktopWindowManager.focus();
@@ -414,6 +417,17 @@ Future<void> main(List<String> arguments) async {
   if (await startMiniAppWindow()) return;
   MetaversePluginFileService.instance.initialize(arguments);
 
+  // 原生依赖和随包字体的许可不在 pub 自动收集范围内，打开许可页时再读取。
+  LicenseRegistry.addLicense(() async* {
+    const directory = 'assets/licenses/';
+    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    for (final path in manifest.listAssets()) {
+      if (!path.startsWith(directory) || !path.endsWith('.txt')) continue;
+      final name = path.substring(directory.length, path.length - 4);
+      yield LicenseEntryWithLineBreaks([name], await rootBundle.loadString(path));
+    }
+  });
+
   // just_audio 不自带 Windows/Linux 实现,必须在创建 AudioPlayer 前注册
   // 后端,否则会落回不存在的 MethodChannel 实现。两平台后端不同:
   // - Windows: MediaKit(libmpv-2.dll 随 media_kit_libs_windows_video 打包,
@@ -502,7 +516,7 @@ Future<void> main(List<String> arguments) async {
 
   // Android：临时关闭 WebView DevTools 调试，停用原生 CDP 链路
   if (Platform.isAndroid) {
-    InAppWebViewController.setWebContentsDebuggingEnabled(false);
+    WebViewController.setWebContentsDebuggingEnabled(false);
   }
 
   // 阶段 1：仅并行执行首帧必需且无 prefs 依赖的初始化。
@@ -531,7 +545,7 @@ Future<void> main(List<String> arguments) async {
   final prefs = stage1Results[0] as SharedPreferences;
 
   // 同步极速恢复持久化缓存 UA（命中直接用真实 UA，未命中/系统升级用默认 UA），
-  // 绝不在 runApp() 前启动 HeadlessInAppWebView；真实 UA 校验在首帧后后台单飞完成。
+  // 绝不在 runApp() 前启动后台网页。真实 UA 校验在首帧后后台单飞完成。
   AppConstants.initUserAgentFromCache(prefs);
 
   // release 下按设置开关启用性能监控(debug/profile 已在上方无条件启用)
@@ -723,12 +737,12 @@ Future<void> main(List<String> arguments) async {
 /// fontFamily 与 weight 配置（避免覆盖 Android OEM 字体导致视觉变粗）。
 ///
 /// 已有 fallback 的样式（主题的宋体 / 等宽标题）保留原链，系统中文字体接在后面。
-ThemeData _withChineseFallback(ThemeData base) {
+FluxThemeData _withChineseFallback(FluxThemeData base) {
   final fallback = SystemChineseFont.fontFamilyFallback;
   TextStyle? merge(TextStyle? style) => style?.copyWith(
     fontFamilyFallback: [...?style.fontFamilyFallback, ...fallback],
   );
-  TextTheme apply(TextTheme t) => t.copyWith(
+  FluxTypeScale apply(FluxTypeScale t) => t.copyWith(
     displayLarge: merge(t.displayLarge),
     displayMedium: merge(t.displayMedium),
     displaySmall: merge(t.displaySmall),
@@ -753,21 +767,21 @@ ThemeData _withChineseFallback(ThemeData base) {
 
 /// 页面背景构建器需保持同一实例：[PageBackgroundScope] 按引用比较，
 /// 换实例会通知所有路由重建背景（顶层函数的引用恒定）。
-Widget _paperBackgroundBuilder(BuildContext context) => PaperBackground(
-  color: Theme.of(context).colorScheme.surface.withValues(alpha: 1),
-);
+final _tiledBackgrounds = <TextureStyle, WidgetBuilder>{};
 
-final Map<FestivalPatternKind, WidgetBuilder> _festivalBackgrounds = {};
+WidgetBuilder _tileBuilder(TextureStyle texture) =>
+    _tiledBackgrounds[texture] ??= (context) => PaperBackground(
+      color: FluxTheme.of(context).colorScheme.surface.withValues(alpha: 1),
+      grain: texture == TextureStyle.grain,
+    );
 
-WidgetBuilder _festivalBackgroundBuilder(FestivalPatternKind kind) =>
-    _festivalBackgrounds[kind] ??= (context) {
-      final scheme = Theme.of(context).colorScheme;
-      return FestivalPatternBackground(
-        kind: kind,
-        color: scheme.surface.withValues(alpha: 1),
-        ink: festivalPatternInk(scheme),
-      );
-    };
+final Map<ThemeScene, WidgetBuilder> _sceneBackgrounds = {};
+
+WidgetBuilder _sceneBackgroundBuilder(ThemeScene scene) =>
+    _sceneBackgrounds[scene] ??= (context) => ThemeSceneBackground(
+      scene: scene,
+      scheme: FluxTheme.of(context).colorScheme,
+    );
 
 (AppBackground, WidgetBuilder)? _userBackground;
 
@@ -798,7 +812,7 @@ typedef _WindowEffectParams = ({
 
 /// 桌面窗口效果参数去重器。
 ///
-/// `MaterialApp.builder` 在 `AnimatedTheme` 过渡期间每帧都会被调用，
+/// 窗口主题过渡和平台亮度更新可能连续产生相同的窗口参数，
 /// 相同的 `(effect, color, dark)` 或 `dark` 不重复跨平台通道调用原生接口。
 /// 仅在调用成功且代际匹配时写入已生效状态；失败时清在途状态允许后续同参重试，
 /// 乱序晚到的旧请求不会覆盖新请求的状态。
@@ -840,7 +854,7 @@ class WindowEffectDeduplicator {
 
   Future<void>? setEffect({
     required acrylic.WindowEffect effect,
-    Color color = Colors.transparent,
+    Color color = FluxSwatches.transparent,
     bool dark = true,
   }) {
     final next = (effect: effect, color: color, dark: dark);
@@ -916,7 +930,7 @@ class WindowEffectDeduplicator {
 /// 高度 30% 必为异常值(真实状态栏 <100dp),钳回合理值。
 ///
 /// 独立为子组件并仅在轻包裹节点按需判断：正常态直接透传 [child]，不创建新的
-/// MediaQuery，也不触发 MaterialApp.builder 根壳或下游内容子树重建。
+/// MediaQuery，也不触发 AppWindow.builder 根壳或下游内容子树重建。
 @visibleForTesting
 class AndroidHyperOsInsetsClamp extends StatelessWidget {
   const AndroidHyperOsInsetsClamp({super.key, required this.child});
@@ -1012,6 +1026,18 @@ class _MainAppState extends ConsumerState<MainApp> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(_loadSystemAccent());
+  }
+
+  Future<void> _loadSystemAccent() async {
+    final color = await readSystemAccent();
+    if (!mounted || color == null) return;
+    ref.read(themeProvider.notifier).setDynamicPrimary(color);
+  }
+
+  @override
   void dispose() {
     _escFallbackObserver.detach();
     super.dispose();
@@ -1037,274 +1063,244 @@ class _MainAppState extends ConsumerState<MainApp> {
       unawaited(_syncSlangLocale(next));
     });
 
-    return DynamicColorBuilder(
-      builder: (lightDynamic, darkDynamic) {
-        // 把系统动态色原始 primary 存到 ThemeState 中；
-        // 明暗两套齐全才采用，缺一侧回退种子色（沿用原逻辑）
-        final rawDynamicPrimary = lightDynamic != null && darkDynamic != null
-            ? lightDynamic.primary
-            : null;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          ref.read(themeProvider.notifier).setDynamicPrimary(rawDynamicPrimary);
-        });
+    // 主题与纯黑/透明修饰由 ThemeResolver 合成（Material 主题默认走
+    // 完整 fromSeed，表面带种子色相）。
+    // 动态色路径只取系统动态色 primary 当种子，不用 OEM 原始 scheme。
+    // 配色取生效主题（节日期间为节日配色），圆角与字体仍跟随用户主题
+    final colorSpec = themeState.effectiveColorSpec;
+    final resolvedTheme = ThemeResolver.resolve(
+      spec: colorSpec,
+      accentId: themeState.accentFor(colorSpec),
+      mode: themeState.mode,
+      black: themeState.blackEnabled,
+      seed: themeState.effectiveSeedColor,
+      variant: themeState.schemeVariant,
+    );
+    // 形状 token：注入 ThemeData，并同步给拿不到 context 的绘制代码
+    final shapes = themeState.effectiveShapes;
+    UiShapes.current = shapes;
+    FluxdoRenderShapes.current = shapes.render;
+    final lightScheme = resolvedTheme.light;
+    final darkScheme = resolvedTheme.dark;
 
-        // 主题与纯黑/透明修饰由 ThemeResolver 合成（Material 主题默认走
-        // 完整 fromSeed，表面带种子色相）。
-        // 动态色路径只取系统动态色 primary 当种子，不用 OEM 原始 scheme。
-        // 配色取生效主题（节日期间为节日配色），圆角与字体仍跟随用户主题
-        final colorSpec = themeState.effectiveColorSpec;
-        final resolvedTheme = ThemeResolver.resolve(
-          spec: colorSpec,
-          accentId: themeState.accentFor(colorSpec),
-          mode: themeState.mode,
-          black: themeState.blackEnabled,
-          seed: themeState.effectiveSeedColor,
-          variant: themeState.schemeVariant,
-        );
-        // 形状 token：注入 ThemeData，并同步给拿不到 context 的绘制代码
-        final shapes = themeState.effectiveShapes;
-        UiShapes.current = shapes;
-        FluxdoRenderShapes.current = shapes.render;
-        final lightScheme = resolvedTheme.light;
-        final darkScheme = resolvedTheme.dark;
-
-        return TranslationProvider(
-          child: Builder(
-            builder: (context) => MaterialApp(
-              scrollBehavior: appScrollBehavior,
-              navigatorKey: navigatorKey,
-              navigatorObservers: _navigatorObservers,
-              title: widget.windowTitle,
-              locale: TranslationProvider.of(context).flutterLocale,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              supportedLocales: AppLocaleUtils.supportedLocales,
-              themeMode: resolvedTheme.mode,
-              // 仅注入 fontFamilyFallback，不替换 textTheme，避免覆盖 Android OEM
-              // 系统字体（chinese_font_library 自带的 ThemeData.useSystemChineseFont
-              // 会强制改为 Roboto，导致字体显得比之前粗）。
-              theme: _withChineseFallback(
-                buildAppTheme(
-                  lightScheme,
-                  resolvedTheme.lightColors,
-                  shapes,
-                  themeState,
-                  fullscreenSwipeBack: fullscreenSwipeBack,
-                  pageTransitionStyle: pageTransitionStyle,
-                  predictiveBackMode: predictiveBackMode,
-                  pageBackground: themeState.hasPageBackground,
-                  style: themeState.effectiveStyle,
-                  contentDisplayStyle: contentDisplayStyle,
-                ),
-              ),
-              darkTheme: _withChineseFallback(
-                buildAppTheme(
-                  darkScheme,
-                  resolvedTheme.darkColors,
-                  shapes,
-                  themeState,
-                  fullscreenSwipeBack: fullscreenSwipeBack,
-                  pageTransitionStyle: pageTransitionStyle,
-                  predictiveBackMode: predictiveBackMode,
-                  pageBackground: themeState.hasPageBackground,
-                  style: themeState.effectiveStyle,
-                  contentDisplayStyle: contentDisplayStyle,
-                ),
-              ),
-              builder: (context, child) {
-                final brightness = Theme.of(context).brightness;
-                // 页面背景：用户背景图优先，其次是节日底纹、主题的纸张纹理
-                final WidgetBuilder? pageBackground =
-                    themeState.isTransparentActive
-                    ? _userBackgroundBuilder(themeState.background)
-                    : themeState.isFestivalPatternActive
-                    ? _festivalBackgroundBuilder(
-                        FestivalPatternKind.forFestival(
-                          themeState.activeFestival!.festival.id,
-                        ),
-                      )
-                    : themeState.isPaperTextureActive
-                    ? _paperBackgroundBuilder
-                    : null;
-                final iconBrightness = brightness == Brightness.light
-                    ? Brightness.dark
-                    : Brightness.light;
-                // 桌面平台：跟随应用主题明暗切换窗口效果（参数去重，避免 AnimatedTheme 逐帧跨通道调用）
-                final enableDesktopWindowEffect =
-                    widget.debugEnableDesktopWindowEffect ??
-                    (widget.windowHome == null &&
-                        (Platform.isMacOS ||
-                            Platform.isWindows ||
-                            Platform.isLinux));
-                if (enableDesktopWindowEffect) {
-                  final isDark = brightness == Brightness.dark;
-                  final effect = themeState.hasPageBackground
-                      // 有页面背景（自定义背景、主题纹理）时禁用系统窗口
-                      // 效果，避免桌面壁纸与页面背景叠在一起
-                      ? acrylic.WindowEffect.disabled
-                      : Platform.isMacOS
-                      ? acrylic.WindowEffect.sidebar
-                      : Platform.isWindows
-                      ? acrylic.WindowEffect.mica
-                      : acrylic.WindowEffect.disabled;
-                  final effectFuture = _windowEffectDeduplicator.setEffect(
-                    effect: effect,
-                    dark: isDark,
-                  );
-                  if (effectFuture != null) {
-                    unawaited(effectFuture.catchError((Object _) {}));
-                  }
-                  if (Platform.isMacOS &&
-                      widget.debugEnableDesktopWindowEffect == null) {
-                    final brightnessFuture = _windowEffectDeduplicator
-                        .overrideMacOSBrightness(dark: isDark);
-                    if (brightnessFuture != null) {
-                      unawaited(brightnessFuture.catchError((Object _) {}));
-                    }
-                  }
-                }
-                Widget result = AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: SystemUiOverlayStyle(
-                    statusBarColor: Colors.transparent,
-                    statusBarIconBrightness: iconBrightness,
-                    systemNavigationBarIconBrightness: iconBrightness,
-                    systemNavigationBarColor: Colors.transparent,
-                    // Android 28 上 dividerColor 不能完全透明，用 withAlpha(1) 兼容
-                    systemNavigationBarDividerColor: Colors.transparent
-                        .withAlpha(1),
-                    // 关闭系统自动 scrim，实现完全沉浸
-                    systemNavigationBarContrastEnforced: false,
-                  ),
-                  child: BrowserDockHost(
-                    enabled: widget.windowHome == null,
-                    blurEnabled: ref.watch(
-                      preferencesProvider.select((p) => p.dialogBlur),
-                    ),
-                    controller: ref.read(browserTabsProvider),
-                    observer: browserDockObserver,
-                    iconBuilder: (context, session, size) =>
-                        session is MiniAppTabSession
-                        ? MiniAppIcon(session.details.app, size: size)
-                        : const Icon(Icons.language_rounded),
-                    subtitleBuilder: (context, session) =>
-                        session is MiniAppTabSession
-                        ? [
-                            context.l10n.miniApp_contentLabel,
-                            session.details.app.author,
-                          ].where((s) => s.isNotEmpty).join(' · ')
-                        : session.url,
-                    onRestore: (session) {
-                      final navigator = navigatorKey.currentState;
-                      if (navigator != null) {
-                        if (session is MiniAppTabSession) {
-                          unawaited(
-                            MiniAppRunnerPage.restore(navigator, session),
-                          );
-                        } else {
-                          WebViewPage.restore(navigator, session);
-                        }
-                      } else {
-                        unawaited(session.close());
-                      }
-                    },
-                    child: Stack(
-                      fit: StackFit.passthrough,
-                      children: [
-                        // 根背景只兜底路由间隙；各普通页面独立铺壁纸，隔离前后页。
-                        if (pageBackground != null)
-                          Positioned.fill(child: pageBackground(context)),
-                        PageBackgroundScope(
-                          backgroundBuilder: pageBackground,
-                          // 节日装饰：空状态与下拉刷新里的节日图案。
-                          // UiDecor 恒驻、只换内容，切换节日不会重建路由树
-                          child: UiDecor(
-                            cornerBadge: themeState.isFestivalDecorActive
-                                ? festivalCornerBadge
-                                : null,
-                            loadingIndicator: themeState.isFestivalDecorActive
-                                ? festivalLoadingIndicator
-                                : null,
-                            child: child!,
-                          ),
-                        ),
-                        if (widget.windowHome == null) const ReadLaterBubble(),
-                      ],
-                    ),
-                  ),
-                );
-
-                result = Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (event) {
-                    if (widget.windowHome == null) {
-                      UserPresenceService().markUserActivity();
-                    }
-                    // 鼠标侧键返回（第 4 按钮，bit flag 0x08）
-                    if (PlatformUtils.isDesktop && event.buttons & 0x08 != 0) {
-                      navigatorKey.currentState?.maybePop();
-                    }
-                  },
-                  onPointerMove: (_) {
-                    if (widget.windowHome == null) {
-                      UserPresenceService().markUserActivity();
-                    }
-                  },
-                  onPointerSignal: (_) {
-                    if (widget.windowHome == null) {
-                      UserPresenceService().markUserActivity();
-                    }
-                  },
-                  child: result,
-                );
-
-                // 全局滚动繁忙信号:后台维护任务(WebView cookie 轮询等
-                // 平台主线程 IPC)据此在滚动中让路,见 ScrollBusySignal
-                result = NotificationListener<ScrollNotification>(
-                  onNotification: (notification) {
-                    ScrollBusySignal.onScrollNotification(notification);
-                    FrameJankMonitor.noteScroll(notification);
-                    return false;
-                  },
-                  child: result,
-                );
-
-                // 桌面端：全局键盘快捷键（HardwareKeyboard）
-                if (PlatformUtils.isDesktop && widget.windowHome == null) {
-                  result = KeyboardShortcutHandler(
-                    navigatorKey: navigatorKey,
-                    child: result,
-                  );
-                }
-
-                // 图片查看器沉浸期间冻结安全区,底下页面不跟着塌陷;
-                // 须在 HyperOS 钳位之内,读到的是钳过的值
-                result = ImmersiveInsetsHoldScope(child: result);
-
-                if (Platform.isAndroid) {
-                  result = AndroidHyperOsInsetsClamp(child: result);
-                }
-
-                return AppThemeBridge(
-                  child: AppGlassSettings(
-                    // 玻璃的背景统一在这里每帧截取一次，包住导航与弹层
-                    child: Builder(
-                      builder: (context) => GlassCaptureHost(
-                        enabled: GlassSettingsScope.of(context).allowsBlur(
-                          highContrast: MediaQuery.highContrastOf(context),
-                        ),
-                        child: result,
-                      ),
-                    ),
-                  ),
-                );
-              },
-              home:
-                  widget.windowHome ??
-                  const OnboardingGate(child: PreheatGate(child: MainPage())),
+    return TranslationProvider(
+      child: Builder(
+        builder: (context) => AppWindow(
+          scrollBehavior: appScrollBehavior,
+          navigatorKey: navigatorKey,
+          navigatorObservers: _navigatorObservers,
+          title: widget.windowTitle,
+          locale: TranslationProvider.of(context).flutterLocale,
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          themeMode: resolvedTheme.mode,
+          // 仅注入 fontFamilyFallback，不替换 textTheme，避免覆盖 Android OEM
+          // 系统字体（chinese_font_library 自带的 ThemeData.useSystemChineseFont
+          // 会强制改为 Roboto，导致字体显得比之前粗）。
+          theme: _withChineseFallback(
+            buildAppTheme(
+              lightScheme,
+              resolvedTheme.lightColors,
+              shapes,
+              themeState,
+              fullscreenSwipeBack: fullscreenSwipeBack,
+              pageTransitionStyle: pageTransitionStyle,
+              predictiveBackMode: predictiveBackMode,
+              pageBackground: themeState.hasPageBackground,
+              style: themeState.effectiveStyle,
+              contentDisplayStyle: contentDisplayStyle,
             ),
           ),
-        );
-      },
+          darkTheme: _withChineseFallback(
+            buildAppTheme(
+              darkScheme,
+              resolvedTheme.darkColors,
+              shapes,
+              themeState,
+              fullscreenSwipeBack: fullscreenSwipeBack,
+              pageTransitionStyle: pageTransitionStyle,
+              predictiveBackMode: predictiveBackMode,
+              pageBackground: themeState.hasPageBackground,
+              style: themeState.effectiveStyle,
+              contentDisplayStyle: contentDisplayStyle,
+            ),
+          ),
+          builder: (context, child) {
+            final theme = FluxTheme.of(context);
+            final brightness = theme.brightness;
+            // 用户背景图优先，场景只装饰顶栏，卡片和正文保留底色。
+            final scene = themeState.pageScene;
+            final tile = themeState.tiledTexture;
+            final WidgetBuilder? pageBackground =
+                themeState.isTransparentActive
+                ? _userBackgroundBuilder(themeState.background)
+                : scene != null
+                ? _sceneBackgroundBuilder(scene)
+                : tile != null
+                ? _tileBuilder(tile)
+                : null;
+            final iconBrightness = brightness == Brightness.light
+                ? Brightness.dark
+                : Brightness.light;
+            // 桌面平台：跟随应用主题明暗切换窗口效果（参数去重，避免 AnimatedTheme 逐帧跨通道调用）
+            final enableDesktopWindowEffect =
+                widget.debugEnableDesktopWindowEffect ??
+                (widget.windowHome == null &&
+                    (Platform.isMacOS ||
+                        Platform.isWindows ||
+                        Platform.isLinux));
+            if (enableDesktopWindowEffect) {
+              final isDark = brightness == Brightness.dark;
+              final effect = themeState.hasPageBackground
+                  // 有页面背景（自定义背景、主题纹理）时禁用系统窗口
+                  // 效果，避免桌面壁纸与页面背景叠在一起
+                  ? acrylic.WindowEffect.disabled
+                  : Platform.isMacOS
+                  ? acrylic.WindowEffect.sidebar
+                  : Platform.isWindows
+                  ? acrylic.WindowEffect.mica
+                  : acrylic.WindowEffect.disabled;
+              final effectFuture = _windowEffectDeduplicator.setEffect(
+                effect: effect,
+                dark: isDark,
+              );
+              if (effectFuture != null) {
+                unawaited(effectFuture.catchError((Object _) {}));
+              }
+              if (Platform.isMacOS &&
+                  widget.debugEnableDesktopWindowEffect == null) {
+                final brightnessFuture = _windowEffectDeduplicator
+                    .overrideMacOSBrightness(dark: isDark);
+                if (brightnessFuture != null) {
+                  unawaited(brightnessFuture.catchError((Object _) {}));
+                }
+              }
+            }
+            // 自绘顶栏没有 AppBar，沿用主题为普通页面选定的状态栏明暗。
+            final overlay = theme.appBarTheme.systemOverlayStyle;
+            Widget result = AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: FluxSwatches.transparent,
+                statusBarIconBrightness:
+                    overlay?.statusBarIconBrightness ?? iconBrightness,
+                statusBarBrightness: overlay?.statusBarBrightness,
+                systemNavigationBarIconBrightness: iconBrightness,
+                systemNavigationBarColor: FluxSwatches.transparent,
+                // Android 28 上 dividerColor 不能完全透明，用 withAlpha(1) 兼容
+                systemNavigationBarDividerColor: FluxSwatches.transparent
+                    .withAlpha(1),
+                // 关闭系统自动 scrim，实现完全沉浸
+                systemNavigationBarContrastEnforced: false,
+              ),
+              child: BrowserDockHost(
+                enabled: widget.windowHome == null,
+                controller: ref.read(browserTabsProvider),
+                observer: browserDockObserver,
+                iconBuilder: (context, session, size) =>
+                    session is MiniAppTabSession
+                    ? MiniAppIcon(session.details.app, size: size)
+                    : AppIcon(AppIcons.network),
+                subtitleBuilder: (context, session) =>
+                    session is MiniAppTabSession
+                    ? [
+                        context.l10n.miniApp_contentLabel,
+                        session.details.app.author,
+                      ].where((s) => s.isNotEmpty).join(' · ')
+                    : session.url,
+                onRestore: (session) {
+                  final navigator = navigatorKey.currentState;
+                  if (navigator != null) {
+                    if (session is MiniAppTabSession) {
+                      unawaited(
+                        MiniAppRunnerPage.restore(navigator, session),
+                      );
+                    } else {
+                      WebViewPage.restore(navigator, session);
+                    }
+                  } else {
+                    unawaited(session.close());
+                  }
+                },
+                child: Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    // 根背景只兜底路由间隙；各普通页面独立铺壁纸，隔离前后页。
+                    if (pageBackground != null)
+                      Positioned.fill(child: pageBackground(context)),
+                    PageBackgroundScope(
+                      backgroundBuilder: pageBackground,
+                      transparentContent: themeState.transparentContent,
+                      child: ThemeDecor(
+                        scene: scene,
+                        dial: themeState.useDialLoading,
+                        child: child!,
+                      ),
+                    ),
+                    if (widget.windowHome == null) const ReadLaterBubble(),
+                  ],
+                ),
+              ),
+            );
+
+            result = Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (event) {
+                if (widget.windowHome == null) {
+                  UserPresenceService().markUserActivity();
+                }
+                // 鼠标侧键返回（第 4 按钮，bit flag 0x08）
+                if (PlatformUtils.isDesktop && event.buttons & 0x08 != 0) {
+                  navigatorKey.currentState?.maybePop();
+                }
+              },
+              onPointerMove: (_) {
+                if (widget.windowHome == null) {
+                  UserPresenceService().markUserActivity();
+                }
+              },
+              onPointerSignal: (_) {
+                if (widget.windowHome == null) {
+                  UserPresenceService().markUserActivity();
+                }
+              },
+              child: result,
+            );
+
+            // 全局滚动繁忙信号:后台维护任务(WebView cookie 轮询等
+            // 平台主线程 IPC)据此在滚动中让路,见 ScrollBusySignal
+            result = NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                ScrollBusySignal.onScrollNotification(notification);
+                FrameJankMonitor.noteScroll(notification);
+                return false;
+              },
+              child: result,
+            );
+
+            // 桌面端：全局键盘快捷键（HardwareKeyboard）
+            if (PlatformUtils.isDesktop && widget.windowHome == null) {
+              result = KeyboardShortcutHandler(
+                navigatorKey: navigatorKey,
+                child: result,
+              );
+            }
+
+            // 图片查看器沉浸期间冻结安全区,底下页面不跟着塌陷;
+            // 须在 HyperOS 钳位之内,读到的是钳过的值
+            result = ImmersiveInsetsHoldScope(child: result);
+
+            if (Platform.isAndroid) {
+              result = AndroidHyperOsInsetsClamp(child: result);
+            }
+
+            return AppThemeBridge(
+              child: AppBlurSettings(child: result),
+            );
+          },
+          home:
+              widget.windowHome ??
+              const OnboardingGate(child: PreheatGate(child: MainPage())),
+        ),
+      ),
     );
   }
 }
@@ -1361,6 +1357,7 @@ class _MainPageState extends ConsumerState<MainPage>
   Timer? _pendingSingleTap;
   List<NavEntry> _lastResolvedEntries = const [];
   late final NetworkLifecycleCoordinator _networkLifecycle;
+  final _backgroundTime = Stopwatch();
   final BackExitGuard _backExitGuard = BackExitGuard();
   bool _doubleBackExitArmed = false;
   Timer? _doubleBackExitTimer;
@@ -1381,7 +1378,13 @@ class _MainPageState extends ConsumerState<MainPage>
         }
       },
       disableBackground: BackgroundNotificationService().disable,
-      restoreNetwork: NetworkSettingsService.instance.ensureProxyAlive,
+      restoreNetwork: () async {
+        _backgroundTime.stop();
+        await ConnectivityService().check(
+          backgroundDuration: _backgroundTime.elapsed,
+        );
+        await NetworkSettingsService.instance.ensureProxyAlive();
+      },
       reloadSession: () async {
         // iOS 后台 isolate 可能轮换 Cookie，恢复请求前先吸收磁盘上的新值并同步回活跃账号快照。
         if (Platform.isIOS) {
@@ -1418,7 +1421,7 @@ class _MainPageState extends ConsumerState<MainPage>
 
       // 初始化 Deep Link 服务
       DeepLinkService.instance.initialize(context);
-      _precacheShaders();
+      _precacheSpoilerShader();
       unawaited(
         _runStartupUiTasks().catchError((Object e, StackTrace s) {
           debugPrint('[MainPage] 启动 UI 任务失败: $e\n$s');
@@ -1595,24 +1598,12 @@ class _MainPageState extends ConsumerState<MainPage>
     await UpdateCheckerHelper.checkUpdateOnStartup(context, updateService);
   }
 
-  /// 首个玻璃组件、首个剧透出现时要加载 shader：`FragmentProgram.fromAsset`
-  /// 实际在 UI 线程上同步读资产并交给渲染后端，首次可达数百毫秒，会卡在
-  /// 它所在页面的入场动画里（如编辑器工具岛、首页之外的第一个提示条）。
-  /// 首屏稳定后趁空闲逐个提前加载，两次加载分开礼让，不叠在同一刻；
-  /// 只加载、不提前离屏渲染，不在冷启动时抢光栅线程编译管线
-  void _precacheShaders() {
-    const patience = Duration(seconds: 10);
-    final glass = GlassSettingsScope.of(context).allowsOptics(
-      shaderSupported: GlassSurface.opticalEdgeAvailable,
-      highContrast: MediaQuery.highContrastOf(context),
+  /// 首屏稳定后趁空闲提前加载剧透着色器，避免首次展开时阻塞 UI 线程。
+  void _precacheSpoilerShader() {
+    scheduleIdleTask(
+      () => unawaited(SpoilerShader.ensureLoaded()),
+      maxDeferral: const Duration(seconds: 10),
     );
-    scheduleIdleTask(() {
-      if (glass) GlassSurface.precacheProgram();
-      scheduleIdleTask(
-        () => unawaited(SpoilerShader.ensureLoaded()),
-        maxDeferral: patience,
-      );
-    }, maxDeferral: patience);
   }
 
   Future<void> _runStartupUiTasks() async {
@@ -1655,15 +1646,16 @@ class _MainPageState extends ConsumerState<MainPage>
 
     final enable = await showAppDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(S.current.preferences_renderGlesDetectedTitle),
         content: Text(S.current.preferences_renderGlesDetectedBody),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(S.current.preferences_renderGlesDetectedDismiss),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(S.current.preferences_renderGlesDetectedEnable),
           ),
@@ -1676,11 +1668,11 @@ class _MainPageState extends ConsumerState<MainPage>
       if (!mounted) return;
       await showAppDialog<void>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
+        builder: (dialogContext) => FluxAlertDialog(
           title: Text(S.current.preferences_renderGlesRestartTitle),
           content: Text(S.current.preferences_renderGlesRestartBody),
           actions: [
-            FilledButton(
+            FluxButton(
               onPressed: () => Navigator.pop(dialogContext),
               child: Text(S.current.common_gotIt),
             ),
@@ -1701,11 +1693,11 @@ class _MainPageState extends ConsumerState<MainPage>
     await showAppDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(S.current.preferences_enableCrashlyticsTitle),
         content: Text(S.current.preferences_enableCrashlyticsContent),
         actions: [
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(context),
             child: Text(S.current.common_confirm),
           ),
@@ -1911,9 +1903,9 @@ class _MainPageState extends ConsumerState<MainPage>
     if (!mounted) return;
     // 等连接池、系统代理和 Cookie 的恢复步骤结束，再恢复信任维护和前台请求。
     BrowserTrustCoordinator.instance.resumeFromBackground(reason: 'resume');
+    EdgeSelectService.instance.setForeground(true);
     MessageBusService().exitBackgroundMode();
     ref.invalidate(notificationListProvider);
-    unawaited(ConnectivityService().check());
     unawaited(_checkClipboardTopicLink());
   }
 
@@ -1979,7 +1971,11 @@ class _MainPageState extends ConsumerState<MainPage>
 
   /// 立即登记后台模式；保活服务的异步交接由网络生命周期协调器串行执行。
   void _enterBackground() {
+    _backgroundTime
+      ..reset()
+      ..start();
     MessageBusService().enterBackgroundMode();
+    EdgeSelectService.instance.setForeground(false);
     BrowserTrustCoordinator.instance.pauseForBackground();
     // 清后台图片内存缓存按平台分派:
     // - 桌面端跳过——最小化即触发本回调,一次性并发销毁大量 GPU 贴图
@@ -2012,23 +2008,25 @@ class _MainPageState extends ConsumerState<MainPage>
     final action = await showAppDialog<_AuthErrorDialogAction>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(S.current.auth_loginExpiredTitle),
         content: Text(content),
         actions: [
           if (advice.suggestClearData)
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () =>
                   Navigator.pop(context, _AuthErrorDialogAction.clearData),
               child: Text(S.current.auth_clearDataAction),
             ),
           if (hasOtherValidAccount)
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () =>
                   Navigator.pop(context, _AuthErrorDialogAction.switchAccount),
               child: Text(S.current.auth_switchOtherAccountAction),
             ),
-          FilledButton(
+          FluxButton(
             onPressed: () =>
                 Navigator.pop(context, _AuthErrorDialogAction.confirm),
             child: Text(S.current.common_confirm),
@@ -2132,24 +2130,9 @@ class _MainPageState extends ConsumerState<MainPage>
 
     final destinations = [
       for (final e in entries)
-        AdaptiveDestination(
-          id: e.id,
-          // 自定义图标内部会 watch 未读数/用户头像，下沉到局部 Consumer 隔离订阅，
-          // 防止未读数或用户字段变动触发整棵 MainPage 重建。
-          icon: e.customIconBuilder != null
-              ? Consumer(
-                  builder: (context, ref, _) =>
-                      e.customIconBuilder!(context, ref),
-                )
-              : Icon(e.iconData),
-          selectedIcon: e.customSelectedIconBuilder != null
-              ? Consumer(
-                  builder: (context, ref, _) =>
-                      e.customSelectedIconBuilder!(context, ref),
-                )
-              // 同一 IconData 用 fill:1 表达选中态，避免不同字形错位
-              : Icon(e.selectedIconData, fill: 1),
-          label: e.label(context),
+        AdaptiveDestination.fromEntry(
+          context,
+          e,
           onLongPress: e.id == NavEntryIds.profile
               ? () => AccountSwitcherSheet.show(context)
               : null,
@@ -2231,47 +2214,50 @@ class _MainPageState extends ConsumerState<MainPage>
                 onDestinationSelected: _onDestinationSelected,
                 destinations: destinations,
                 railBottomLeading: (isLoggedIn && !hasNotificationEntry)
-                    ? const NotificationIconButton()
+                    ? NotificationIconButton(icon: AppIcon(AppIcons.notification))
                     : null,
                 hideNavigationRail: hideNavigationRail,
                 // 投影态底栏隐藏:详情全宽盖在 tab 体内,底栏还留着会像
                 // "详情页悬在 tab 骨架上";合成路由时代盖住一切,投影态
                 // 用显式谓词达成同样观感。
                 hideBottomNavigation: paneProjectionOpen,
-                body: IndexedStack(
-                  index: safePageIndex,
-                  children: [
-                    for (int i = 0; i < pageEntries.length; i++)
-                      KeyedSubtree(
-                        key: ValueKey('nav-entry-${pageEntries[i].id}'),
-                        child: TickerMode(
-                          enabled: safePageIndex == i,
-                          child: ExcludeFocus(
-                            excluding: safePageIndex != i,
-                            child: KeyboardInsetIsolation(
-                              active: safePageIndex == i,
-                              child: _NavTabActivityScope(
-                                entryId: pageEntries[i].id,
+                body: FluxBarTabTransition(
+                  selection: _currentEntryId,
+                  child: IndexedStack(
+                    index: safePageIndex,
+                    children: [
+                      for (int i = 0; i < pageEntries.length; i++)
+                        KeyedSubtree(
+                          key: ValueKey('nav-entry-${pageEntries[i].id}'),
+                          child: TickerMode(
+                            enabled: safePageIndex == i,
+                            child: ExcludeFocus(
+                              excluding: safePageIndex != i,
+                              child: KeyboardInsetIsolation(
                                 active: safePageIndex == i,
-                                child: pageEntries[i].lazy
-                                    ? LazyNavigationPage(
-                                        active: safePageIndex == i,
-                                        builder: (context) => pageEntries[i]
-                                            .pageBuilder!(
+                                child: _NavTabActivityScope(
+                                  entryId: pageEntries[i].id,
+                                  active: safePageIndex == i,
+                                  child: pageEntries[i].lazy
+                                      ? LazyNavigationPage(
+                                          active: safePageIndex == i,
+                                          builder: (context) => pageEntries[i]
+                                              .pageBuilder!(
+                                            context,
+                                            safePageIndex == i,
+                                          ),
+                                        )
+                                      : pageEntries[i].pageBuilder!(
                                           context,
                                           safePageIndex == i,
                                         ),
-                                      )
-                                    : pageEntries[i].pageBuilder!(
-                                        context,
-                                        safePageIndex == i,
-                                      ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2283,7 +2269,10 @@ class _MainPageState extends ConsumerState<MainPage>
       page = Focus(autofocus: true, child: page);
     }
 
-    return page;
+    return HomeSceneScope(
+      active: _currentEntryId == NavEntryIds.home,
+      child: page,
+    );
   }
 
   /// 按偏好的顺序解析 entry 列表（含所有 kind）
@@ -2321,6 +2310,7 @@ class _NavTabActivityScope extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final action = ref.watch(navActionForProvider(entryId));
     return NavigationActivityScope(
+      tabRoute: ModalRoute.of(context),
       active: active,
       action: action,
       child: child,

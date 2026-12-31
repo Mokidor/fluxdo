@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -146,7 +147,8 @@ class _AiPostReviewButtonState extends ConsumerState<AiPostReviewButton> {
         if (custom != null) {
           return custom(anchorContext, _isReviewing, trigger);
         }
-        return TextButton(
+        return FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: trigger,
           child: _isReviewing
               ? Row(
@@ -155,9 +157,10 @@ class _AiPostReviewButtonState extends ConsumerState<AiPostReviewButton> {
                     SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(
+                      child: FluxCircularProgress(
+                        size: 36,
                         strokeWidth: 2,
-                        color: Theme.of(context).colorScheme.primary,
+                        color: FluxTheme.of(context).colorScheme.primary,
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -291,16 +294,17 @@ class _AiPostReviewButtonState extends ConsumerState<AiPostReviewButton> {
   Future<_ChangedContentAction?> _showChangedContentChoice() {
     return showAppDialog<_ChangedContentAction>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(context.l10n.aiPostReview_contentChangedTitle),
         content: Text(context.l10n.aiPostReview_contentChangedDesc),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () =>
                 Navigator.pop(dialogContext, _ChangedContentAction.viewLast),
             child: Text(context.l10n.aiPostReview_viewLastResult),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(
               dialogContext,
               _ChangedContentAction.reviewCurrent,
@@ -349,7 +353,7 @@ class _AiPostReviewButtonState extends ConsumerState<AiPostReviewButton> {
     _CachedAiPostReview cached, {
     required bool isStaleForCurrentInput,
   }) {
-    final theme = Theme.of(anchorContext);
+    final theme = FluxTheme.of(anchorContext);
     return showPopover(
       context: anchorContext,
       bodyBuilder: (popoverContext) => _AiPostReviewPopover(
@@ -374,11 +378,11 @@ class _AiPostReviewButtonState extends ConsumerState<AiPostReviewButton> {
         arrowHeight: 8,
         arrowWidth: 12,
         backgroundColor: theme.colorScheme.surface,
-        barrierColor: Colors.transparent,
+        barrierColor: FluxSwatches.transparent,
         radius: 8,
         shadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.15),
+            color: FluxSwatches.black.withValues(alpha: 0.15),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
@@ -388,7 +392,7 @@ class _AiPostReviewButtonState extends ConsumerState<AiPostReviewButton> {
   }
 
   void _showReviewError(String message, {String? details}) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final messenger = FluxMessenger.maybeOf(context);
     final copyDetailsLabel = context.l10n.aiPostReview_copyDetails;
     final detailsCopiedMessage = context.l10n.aiPostReview_detailsCopied;
     if (messenger == null) {
@@ -396,13 +400,13 @@ class _AiPostReviewButtonState extends ConsumerState<AiPostReviewButton> {
       return;
     }
     messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
+      ..dismissCurrent()
+      ..show(
+        FluxMessage(
           content: Text(message),
           action: details == null || details.isEmpty
               ? null
-              : SnackBarAction(
+              : FluxMessageAction(
                   label: copyDetailsLabel,
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: details));
@@ -451,14 +455,14 @@ class _AiPostReviewPopover extends StatelessWidget {
             if (isStaleForCurrentInput) ...[
               const SizedBox(height: 10),
               _NoticeBox(
-                icon: Symbols.history_rounded,
+                icon: AppIcons.history,
                 text: context.l10n.aiPostReview_previousResultNotice,
               ),
             ],
             if (result.usedCachedGuidelines) ...[
               const SizedBox(height: 12),
               _NoticeBox(
-                icon: Symbols.info_rounded,
+                icon: AppIcons.about,
                 text: context.l10n.aiPostReview_cachedGuidelines,
               ),
             ],
@@ -467,10 +471,11 @@ class _AiPostReviewPopover extends StatelessWidget {
             const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerRight,
-              child: FilledButton.tonalIcon(
+              child: FluxButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: onReviewAgain,
-                icon: const Icon(Symbols.refresh_rounded, size: 18),
-                label: Text(context.l10n.aiPostReview_reviewAgain),
+                icon: AppIcon(AppIcons.reload, size: 18),
+                child: Text(context.l10n.aiPostReview_reviewAgain),
               ),
             ),
           ],
@@ -481,17 +486,17 @@ class _AiPostReviewPopover extends StatelessWidget {
 
   _ReviewTone _toneFor(AiPostReviewLevel level) {
     return switch (level) {
-      AiPostReviewLevel.low => const _ReviewTone(
-        color: Color(0xFF2E7D32),
-        icon: Symbols.check_circle_rounded,
+      AiPostReviewLevel.low => _ReviewTone(
+        color: const Color(0xFF2E7D32),
+        icon: AppIcons.checkCircle,
       ),
-      AiPostReviewLevel.medium => const _ReviewTone(
-        color: Color(0xFFF57C00),
-        icon: Symbols.error_rounded,
+      AiPostReviewLevel.medium => _ReviewTone(
+        color: const Color(0xFFF57C00),
+        icon: AppIcons.error,
       ),
-      AiPostReviewLevel.high => const _ReviewTone(
-        color: Color(0xFFC62828),
-        icon: Symbols.warning_amber_rounded,
+      AiPostReviewLevel.high => _ReviewTone(
+        color: const Color(0xFFC62828),
+        icon: AppIcons.warning,
       ),
     };
   }
@@ -513,11 +518,11 @@ class _ModelInfoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       children: [
-        Icon(
-          Symbols.smart_toy_rounded,
+        AppIcon(
+          AppIcons.robot,
           size: 16,
           color: theme.colorScheme.onSurfaceVariant,
         ),
@@ -532,11 +537,12 @@ class _ModelInfoRow extends StatelessWidget {
             ),
           ),
         ),
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: onChangeModel,
-          style: TextButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          style: FluxButtonStyle.fixed(
+            density: FluxDensity.compact,
+            target: FluxDensity.compact,
           ),
           child: Text(context.l10n.aiPostReview_changeModel),
         ),
@@ -549,7 +555,7 @@ class _ReviewTone {
   const _ReviewTone({required this.color, required this.icon});
 
   final Color color;
-  final IconData icon;
+  final AppIconSpec icon;
 }
 
 class _LevelHeader extends StatelessWidget {
@@ -560,7 +566,7 @@ class _LevelHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -573,7 +579,7 @@ class _LevelHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(tone.icon, size: 20, color: tone.color),
+          AppIcon(tone.icon, size: 20, color: tone.color),
           const SizedBox(width: 8),
           Text(
             context.l10n.aiPostReview_levelLabel,
@@ -593,7 +599,7 @@ class _LevelHeader extends StatelessWidget {
             child: Text(
               levelText,
               style: theme.textTheme.labelMedium?.copyWith(
-                color: Colors.white,
+                color: FluxSwatches.white,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -612,13 +618,13 @@ class _SuggestionList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (var index = 0; index < items.length; index++) ...[
           if (index > 0)
-            Divider(
+            FluxDivider(
               height: 18,
               color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
             ),
@@ -638,14 +644,14 @@ class _SuggestionList extends StatelessWidget {
                   child: Text(
                     '${index + 1}',
                     style: theme.textTheme.labelMedium?.copyWith(
-                      color: Colors.white,
+                      color: FluxSwatches.white,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: SelectableText(
+                  child: FluxSelectableText(
                     items[index],
                     style: theme.textTheme.bodyMedium,
                   ),
@@ -662,12 +668,12 @@ class _SuggestionList extends StatelessWidget {
 class _NoticeBox extends StatelessWidget {
   const _NoticeBox({required this.icon, required this.text});
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -680,7 +686,7 @@ class _NoticeBox extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 16, color: theme.colorScheme.onSecondaryContainer),
+          AppIcon(icon, size: 16, color: theme.colorScheme.onSecondaryContainer),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
