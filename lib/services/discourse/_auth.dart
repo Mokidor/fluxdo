@@ -19,6 +19,13 @@ mixin _AuthMixin on _DiscourseServiceBase {
   DateTime? _previousTTokenFallbackAt;
   Future<bool?>? _activeProbe;
   int? _probeGeneration;
+  int? _switchedSessionGeneration;
+
+  /// 当前会话是否刚通过多账号切换切入、正等待后台预加载完成。
+  bool get isAwaitingSwitchedSessionPreload =>
+      _switchedSessionGeneration == AuthSession().generation &&
+      _tToken != null &&
+      _tToken!.isNotEmpty;
 
   void _resetStrikes() {
     _authStrikeCount = 0;
@@ -1500,10 +1507,16 @@ mixin _AuthMixin on _DiscourseServiceBase {
   /// 切换到另一个已保存的有效账号（全程互斥保护，绝不调用服务端登出或撤销原账号 API Key）。
   ///
   /// 返回 `false` 表示目标账号不存在或会话已过期（调用方应引导该账号重新登录）。
+  ///
+  /// 默认 [awaitPreload] 与 [awaitWebViewCleanup] 为 `false`：原生 CookieJar 与账号作用域
+  /// 原子切换完成后立即返回，站点 HTML 预加载与 WebView Cookie 清理在后台屏障下并行收口，
+  /// 将感知切号耗时从数秒压缩到数十毫秒。
   Future<bool> switchToAccount(
     String accountKey, {
     bool clearWebView = true,
     bool refreshPreload = true,
+    bool awaitPreload = false,
+    bool awaitWebViewCleanup = false,
   }) async {
     final manager = AccountManagerService.instance;
     return manager.runExclusively(() async {
@@ -1520,6 +1533,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
       try {
         // 1. 切断所有在途请求与后台轮询，绝不调用服务端登出
         AuthSession().advance();
+        final nextGeneration = AuthSession().generation;
         MessageBusService().stopAll();
         CfClearanceRefreshService().stopInBackground(reason: 'account_switch');
         WebViewAdapterSettingsService.instance.resetSessionFallback();
@@ -1529,32 +1543,36 @@ mixin _AuthMixin on _DiscourseServiceBase {
         final incoming = await manager.activateStoredAccountStorage(
           accountKey,
           clearWebView: clearWebView,
+          awaitWebViewCleanup: awaitWebViewCleanup,
         );
         if (!incoming.hasAuthSession) {
+          _switchedSessionGeneration = null;
           await manager.deactivateActiveAccountOnExpiry(
             reason: S.current.auth_loginExpiredTitle,
             clearWebView: clearWebView,
           );
           _tToken = null;
           _username = null;
-          await _storage.delete(key: DiscourseService._usernameKey);
+          unawaited(_storage.delete(key: DiscourseService._usernameKey));
           currentUserNotifier.value = null;
           _authStateController.add(null);
           return false;
         }
 
-        // 3. 同步内存认证态与用户名指针
+        // 3. 同步内存认证态与用户名指针（直接复用 incoming 快照中的 _t，减少重复读盘）
         _clearPreviousTTokenFallback();
-        final nextToken = await _cookieJar.getTToken();
+        final nextToken = incoming.tToken ?? await _cookieJar.getTToken();
         _tToken = (nextToken != null && nextToken.isNotEmpty)
             ? nextToken
             : null;
         final active = manager.activeAccount;
         _username = active?.username;
         if (_username != null && _username!.isNotEmpty) {
-          await _storage.write(
-            key: DiscourseService._usernameKey,
-            value: _username!,
+          unawaited(
+            _storage.write(
+              key: DiscourseService._usernameKey,
+              value: _username!,
+            ),
           );
         }
         _cachedUserSummary = null;
@@ -1564,15 +1582,21 @@ mixin _AuthMixin on _DiscourseServiceBase {
         _resetStrikes();
         AuthIssueNoticeService.instance.clearSessionCookieRepairHint();
 
-        // 4. 重置并预热新账号的站点预加载数据
-        PreloadedDataService().reset();
+        // 4. 重置并预热新账号的站点预加载数据（保留站点 CDN 配置，默认后台单飞刷新不阻塞切号）
+        PreloadedDataService().resetForAccountSwitch();
+        _switchedSessionGeneration =
+            (_tToken != null && _tToken!.isNotEmpty) ? nextGeneration : null;
         if (refreshPreload) {
-          try {
-            await PreloadedDataService().refresh().timeout(
-              _preloadRefreshTimeout,
-            );
-          } catch (e) {
-            debugPrint('[DiscourseService] 切号预加载刷新失败(忽略): $e');
+          final preloadTask = PreloadedDataService()
+              .refresh()
+              .timeout(_preloadRefreshTimeout)
+              .catchError((Object e) {
+                debugPrint('[DiscourseService] 切号预加载刷新失败(忽略): $e');
+              });
+          if (awaitPreload) {
+            await preloadTask;
+          } else {
+            unawaited(preloadTask);
           }
         }
 
@@ -1603,6 +1627,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
       manager.setTransitioning(true);
       try {
         AuthSession().advance();
+        _switchedSessionGeneration = null;
         MessageBusService().stopAll();
         CfClearanceRefreshService().stopInBackground(reason: 'add_account');
         WebViewSessionCookieRefreshService.instance.resetSessionState();
@@ -1627,6 +1652,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
   Future<StoredAccount?> rollbackAddAccountContextIfNeeded({
     bool clearWebView = true,
     bool refreshPreload = false,
+    bool awaitPreload = false,
   }) async {
     final manager = AccountManagerService.instance;
     if (!manager.isAddingAccount) return manager.activeAccount;
@@ -1636,6 +1662,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
       manager.setTransitioning(true);
       try {
         AuthSession().advance();
+        final nextGeneration = AuthSession().generation;
         WebViewSessionCookieRefreshService.instance.resetSessionState();
 
         final restored = await manager.restoreStagedAccountAfterCancel(
@@ -1648,28 +1675,37 @@ mixin _AuthMixin on _DiscourseServiceBase {
             : null;
         _username = restored?.username;
         if (_username != null && _username!.isNotEmpty) {
-          await _storage.write(
-            key: DiscourseService._usernameKey,
-            value: _username!,
+          unawaited(
+            _storage.write(
+              key: DiscourseService._usernameKey,
+              value: _username!,
+            ),
           );
         } else {
-          await _storage.delete(key: DiscourseService._usernameKey);
+          unawaited(_storage.delete(key: DiscourseService._usernameKey));
         }
         _credentialsLoaded = false;
         _resetStrikes();
 
         if (restored != null && _tToken != null && _tToken!.isNotEmpty) {
+          _switchedSessionGeneration = nextGeneration;
           if (refreshPreload) {
-            try {
-              await PreloadedDataService().refresh().timeout(
-                _preloadRefreshTimeout,
-              );
-            } catch (_) {}
+            final preloadTask = PreloadedDataService()
+                .refresh()
+                .timeout(_preloadRefreshTimeout)
+                .catchError((Object _) {});
+            if (awaitPreload) {
+              await preloadTask;
+            } else {
+              unawaited(preloadTask);
+            }
           }
           WebViewSessionCookieRefreshService.instance.ensureInBackground(
             reason: 'add_account_rollback',
             force: false,
           );
+        } else {
+          _switchedSessionGeneration = null;
         }
         _authStateController.add(null);
         return restored;
@@ -1688,6 +1724,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
     bool callApi = true,
     bool refreshPreload = true,
     bool clearWebView = true,
+    bool awaitPreload = false,
   }) async {
     final manager = AccountManagerService.instance;
     return manager.runExclusively(() async {
@@ -1715,6 +1752,8 @@ mixin _AuthMixin on _DiscourseServiceBase {
       manager.setTransitioning(true);
       try {
         AuthSession().advance();
+        final nextGeneration = AuthSession().generation;
+        _switchedSessionGeneration = null;
         MessageBusService().stopAll();
         CfClearanceRefreshService().stopInBackground(reason: 'logout_account');
         WebViewAdapterSettingsService.instance.resetSessionFallback();
@@ -1744,17 +1783,20 @@ mixin _AuthMixin on _DiscourseServiceBase {
           final incoming = await manager.activateStoredAccountStorage(
             nextCandidate.accountKey,
             clearWebView: clearWebView,
+            awaitWebViewCleanup: false,
           );
           if (incoming.hasAuthSession) {
             _clearPreviousTTokenFallback();
-            final nextToken = await _cookieJar.getTToken();
+            final nextToken = incoming.tToken ?? await _cookieJar.getTToken();
             _tToken = (nextToken != null && nextToken.isNotEmpty)
                 ? nextToken
                 : null;
             _username = nextCandidate.username;
-            await _storage.write(
-              key: DiscourseService._usernameKey,
-              value: nextCandidate.username,
+            unawaited(
+              _storage.write(
+                key: DiscourseService._usernameKey,
+                value: nextCandidate.username,
+              ),
             );
             _cachedUserSummary = null;
             _cachedUserSummaryUsername = null;
@@ -1762,14 +1804,22 @@ mixin _AuthMixin on _DiscourseServiceBase {
             _credentialsLoaded = false;
             _resetStrikes();
             WebViewSessionCookieRefreshService.instance.resetSessionState();
-            PreloadedDataService().reset();
+            PreloadedDataService().resetForAccountSwitch();
+            _switchedSessionGeneration =
+                (_tToken != null && _tToken!.isNotEmpty)
+                ? nextGeneration
+                : null;
             if (refreshPreload) {
-              try {
-                await PreloadedDataService().refresh().timeout(
-                  _preloadRefreshTimeout,
-                );
-              } catch (e) {
-                debugPrint('[DiscourseService] 退号自动切号预加载刷新失败(忽略): $e');
+              final preloadTask = PreloadedDataService()
+                  .refresh()
+                  .timeout(_preloadRefreshTimeout)
+                  .catchError((Object e) {
+                    debugPrint('[DiscourseService] 退号自动切号预加载刷新失败(忽略): $e');
+                  });
+              if (awaitPreload) {
+                await preloadTask;
+              } else {
+                unawaited(preloadTask);
               }
             }
             if (_tToken != null && _tToken!.isNotEmpty) {

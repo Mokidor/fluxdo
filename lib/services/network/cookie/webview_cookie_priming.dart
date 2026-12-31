@@ -135,6 +135,14 @@ class WebViewCookiePriming {
     final host = uri.host.toLowerCase();
     final generation = AuthSession().generation;
     while (true) {
+      final pendingCleanup = _jar.pendingWebViewCleanup;
+      if (pendingCleanup == null) break;
+      await _awaitOrCancel(pendingCleanup, cancelFuture);
+      if (!AuthSession().isValid(generation)) {
+        throw StateError('预热所属会话已结束');
+      }
+    }
+    while (true) {
       // 1. 先排空尚未落地的旧认证写/删回调，再执行预热，避免旧回调在预热后覆盖或清空凭据。
       var drainedStale = false;
       while (true) {
@@ -343,6 +351,14 @@ class WebViewCookiePriming {
     final origin = uri.origin;
     final host = uri.host.toLowerCase();
     final generation = AuthSession().generation;
+    while (true) {
+      final pendingCleanup = _jar.pendingWebViewCleanup;
+      if (pendingCleanup == null) break;
+      await _awaitOrCancel(pendingCleanup, cancelFuture);
+      if (!AuthSession().isValid(generation)) {
+        return (shortCircuited: false, snapshot: null);
+      }
+    }
     var staleRetries = 0;
 
     while (true) {

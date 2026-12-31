@@ -43,14 +43,26 @@ class AccountFlowHelper {
 
     final container = ProviderScope.containerOf(context, listen: false);
     final rootNav = Navigator.of(context, rootNavigator: true);
-    final loading = LoadingDialog.show(
-      context,
-      message: S.current.account_switchingLoading,
-    );
+
+    LoadingDialogController? loading;
+    var finished = false;
+    // 本地切换通常在数十毫秒内完成；延迟显示过渡弹窗可避免瞬时闪烁，仅在钥匙串/磁盘较慢时兜底提示
+    final loadingTimer = Timer(const Duration(milliseconds: 150), () {
+      if (!finished && rootNav.mounted) {
+        loading = LoadingDialog.show(
+          rootNav.context,
+          message: S.current.account_switchingLoading,
+        );
+      }
+    });
 
     bool switched = false;
     try {
-      switched = await DiscourseService().switchToAccount(target.accountKey);
+      switched = await DiscourseService().switchToAccount(
+        target.accountKey,
+        awaitPreload: false,
+        awaitWebViewCleanup: false,
+      );
       if (!switched) {
         await AppStateRefresher.resetForPassiveExpiry(container);
       } else {
@@ -58,21 +70,19 @@ class AccountFlowHelper {
           container,
           keepUsername: target.username,
         );
-        try {
-          await Future.wait([
-            container.read(currentUserProvider.future),
-            container.read(userSummaryProvider.future),
-          ]).timeout(const Duration(seconds: 8));
-        } catch (e) {
-          debugPrint('[AccountFlow] 切号后预热用户资料超时或异常(忽略): $e');
-        }
+        // 主动触发后台刷新，不阻塞切号交互收口（UI 已通过目标账号本地缓存即时呈现）
+        unawaited(
+          container.read(currentUserProvider.future).catchError((_) => null),
+        );
       }
     } catch (e) {
       debugPrint('[AccountFlow] 切换账号失败: $e');
       ToastService.showError(e.toString());
       return false;
     } finally {
-      loading.hide();
+      finished = true;
+      loadingTimer.cancel();
+      loading?.hide();
     }
 
     if (!switched) {
@@ -246,12 +256,9 @@ class AccountFlowHelper {
             container,
             keepUsername: result.switchedTo!.username,
           );
-          try {
-            await Future.wait([
-              container.read(currentUserProvider.future),
-              container.read(userSummaryProvider.future),
-            ]).timeout(const Duration(seconds: 8));
-          } catch (_) {}
+          unawaited(
+            container.read(currentUserProvider.future).catchError((_) => null),
+          );
         } else {
           await AppStateRefresher.resetForLogout(container);
         }

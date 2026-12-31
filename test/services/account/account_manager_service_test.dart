@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,15 +9,98 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/constants.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/services/account/account_manager_service.dart';
+import 'package:fluxdo/services/account/account_session_store.dart';
 import 'package:fluxdo/services/credential_store_service.dart';
 import 'package:fluxdo/services/data_management/data_backup_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
+import 'package:fluxdo/services/network/cookie/cookie_full_info.dart';
 import 'package:fluxdo/services/network/cookie/cookie_jar_service.dart';
 import 'package:fluxdo/services/network/cookie/csrf_token_service.dart';
+import 'package:fluxdo/services/network/cookie/raw_cookie_writer.dart';
 import 'package:fluxdo/services/storage/secret_store.dart';
 import 'package:fluxdo/services/user_api_key_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _CountingSecretStore implements SecretStore {
+  final InMemorySecretStore _inner = InMemorySecretStore();
+  int readCount = 0;
+  int writeCount = 0;
+  int deleteCount = 0;
+  int deleteScopeCount = 0;
+
+  @override
+  Future<String?> read(SecretKey key) {
+    readCount++;
+    return _inner.read(key);
+  }
+
+  @override
+  Future<void> write(SecretKey key, String value) {
+    writeCount++;
+    return _inner.write(key, value);
+  }
+
+  @override
+  Future<void> delete(SecretKey key) {
+    deleteCount++;
+    return _inner.delete(key);
+  }
+
+  @override
+  Future<void> deleteScope(SecretScope scope) {
+    deleteScopeCount++;
+    return _inner.deleteScope(scope);
+  }
+
+  @override
+  Future<Map<String, String>> readScope(SecretScope scope) =>
+      _inner.readScope(scope);
+
+  @override
+  Future<SecretStoreAvailability> checkAvailability() =>
+      _inner.checkAvailability();
+}
+
+class _HeldRawCookieWriter implements RawCookieWriter {
+  _HeldRawCookieWriter({this.holdDelete});
+
+  final Completer<void>? holdDelete;
+  final List<({String url, String name})> deletedCalls = [];
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  void invalidateReads() {}
+
+  @override
+  Future<void> clearSharedAuthCookieCopies(
+    String url,
+    Iterable<String> names,
+  ) async {}
+
+  @override
+  Future<int> nukeAllVariants({
+    required String url,
+    required String name,
+    required List<String?> domainCandidates,
+    required List<String> pathCandidates,
+  }) async {
+    if (holdDelete != null && !holdDelete!.isCompleted) {
+      await holdDelete!.future;
+    }
+    deletedCalls.add((url: url, name: name));
+    return 1;
+  }
+
+  @override
+  Future<List<CookieFullInfo>> getAllCookieInfos(String url) async => const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('${invocation.memberName}');
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -60,6 +144,7 @@ void main() {
 
   tearDown(() async {
     AccountManagerService.instance.configureForTesting();
+    CookieJarService().setRawCookieWriterForTesting(null);
     CookieJarService().setCookieJarForTesting(null);
     if (await tempCookieDir.exists()) {
       await tempCookieDir.delete(recursive: true);
@@ -507,5 +592,213 @@ void main() {
     );
     expect(exportedData.containsKey('ldc_enabled'), isFalse);
     expect(exportedData.containsKey('cdk_enabled'), isFalse);
+  });
+
+  test('AccountSessionStore 命中写穿内存缓存与内容指纹脏检查，避免重复钥匙串 IPC', () async {
+    final countingStore = _CountingSecretStore();
+    final store = AccountSessionStore(secretStore: countingStore);
+    final expiry = DateTime.now().toUtc().add(const Duration(days: 7));
+    final created = DateTime.now().toUtc().subtract(const Duration(minutes: 5));
+
+    final cookieT = CanonicalCookie(
+      name: '_t',
+      value: 'tok_v1',
+      domain: 'linux.do',
+      path: '/',
+      hostOnly: true,
+      persistent: true,
+      expiresAt: expiry,
+      creationTime: created,
+      lastAccessTime: created,
+      originUrl: 'https://linux.do',
+    );
+    final cookieLdc = CanonicalCookie(
+      name: 'linux_do_credit_session_id',
+      value: 'ldc_v1',
+      domain: 'credit.linux.do',
+      path: '/',
+      hostOnly: true,
+      persistent: true,
+      expiresAt: expiry,
+      creationTime: created,
+      lastAccessTime: created,
+      originUrl: 'https://credit.linux.do',
+    );
+
+    await store.writeSession(
+      'uid:101',
+      cookies: [cookieT, cookieLdc],
+      csrfToken: 'csrf_v1',
+    );
+    expect(countingStore.writeCount, 2);
+
+    // 重复读直接命中内存缓存，不触发底层钥匙串读取
+    final cached = await store.readSession('uid:101');
+    expect(cached.tToken, 'tok_v1');
+    expect(cached.csrfToken, 'csrf_v1');
+    expect(countingStore.readCount, 0);
+
+    // 即使 Cookie 顺序不同但内容完全一致，脏检查应跳过重复写入
+    await store.writeSession(
+      'uid:101',
+      cookies: [cookieLdc, cookieT],
+      csrfToken: 'csrf_v1',
+    );
+    expect(countingStore.writeCount, 2);
+
+    // _t 发生轮换后正常落盘
+    await store.writeSession(
+      'uid:101',
+      cookies: [cookieT.copyWith(value: 'tok_v2'), cookieLdc],
+      csrfToken: 'csrf_v1',
+    );
+    expect(countingStore.writeCount, 4);
+
+    // 清空内存缓存后从底层安全存储重读并重建缓存
+    store.clearMemoryCache();
+    final reloaded = await store.readSession('uid:101');
+    expect(reloaded.tToken, 'tok_v2');
+    expect(countingStore.readCount, 2);
+    await store.readSession('uid:101');
+    expect(countingStore.readCount, 2);
+  });
+
+  test('switchAccountCookies 非阻塞释放切号并按宿主域精准清理 WebView，保留 cf_clearance 且提供完成屏障',
+      () async {
+    final expiry = DateTime.now().toUtc().add(const Duration(days: 7));
+    await testJar.saveCanonicalCookies(baseUri, [
+      CanonicalCookie(
+        name: 'cf_clearance',
+        value: 'cf_keep_device',
+        domain: '.linux.do',
+        path: '/',
+        hostOnly: false,
+        persistent: true,
+        expiresAt: expiry,
+        originUrl: 'https://linux.do',
+      ),
+      CanonicalCookie(
+        name: '_t',
+        value: 'alice_token',
+        domain: 'linux.do',
+        path: '/',
+        hostOnly: true,
+        persistent: true,
+        expiresAt: expiry,
+        originUrl: 'https://linux.do',
+      ),
+      CanonicalCookie(
+        name: '_forum_session',
+        value: 'alice_sess',
+        domain: 'linux.do',
+        path: '/',
+        hostOnly: true,
+        persistent: true,
+        expiresAt: expiry,
+        originUrl: 'https://linux.do',
+      ),
+    ], trusted: true);
+    await testJar.saveCanonicalCookies(creditUri, [
+      CanonicalCookie(
+        name: 'linux_do_credit_session_id',
+        value: 'alice_credit_only',
+        domain: 'credit.linux.do',
+        path: '/',
+        hostOnly: true,
+        persistent: true,
+        expiresAt: expiry,
+        originUrl: 'https://credit.linux.do',
+      ),
+    ], trusted: true);
+
+    final holdDelete = Completer<void>();
+    final writer = _HeldRawCookieWriter(holdDelete: holdDelete);
+    CookieJarService().setRawCookieWriterForTesting(writer);
+
+    final bobCookies = [
+      CanonicalCookie(
+        name: '_t',
+        value: 'bob_token',
+        domain: 'linux.do',
+        path: '/',
+        hostOnly: true,
+        persistent: true,
+        expiresAt: expiry,
+        originUrl: 'https://linux.do',
+      ),
+      CanonicalCookie(
+        name: 'linux_do_cdk_session_id',
+        value: 'bob_cdk_only',
+        domain: 'cdk.linux.do',
+        path: '/',
+        hostOnly: true,
+        persistent: true,
+        expiresAt: expiry,
+        originUrl: 'https://cdk.linux.do',
+      ),
+    ];
+
+    // awaitWebViewCleanup: false 应在 WebView 删除尚未完成前立即返回，同时 CookieJar 已切换就绪
+    await CookieJarService().switchAccountCookies(
+      bobCookies,
+      clearWebView: true,
+      awaitWebViewCleanup: false,
+    );
+
+    expect(await readCookieFromJar(baseUri, '_t'), 'bob_token');
+    expect(
+      await readCookieFromJar(cdkUri, 'linux_do_cdk_session_id'),
+      'bob_cdk_only',
+    );
+    expect(
+      await readCookieFromJar(creditUri, 'linux_do_credit_session_id'),
+      isNull,
+    );
+    expect(await readCookieFromJar(baseUri, 'cf_clearance'), 'cf_keep_device');
+
+    // 后台清理仍在等待 holdDelete，屏障应处于活动态
+    expect(CookieJarService().pendingWebViewCleanup, isNotNull);
+    var barrierDone = false;
+    final barrierFuture = CookieJarService()
+        .waitForPendingWebViewCleanup()
+        .then((_) => barrierDone = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(barrierDone, isFalse);
+
+    // 放行 WebView 删除，验证屏障收敛且只按真实宿主域删除（无笛卡尔积扩散、不删 cf_clearance）
+    holdDelete.complete();
+    await barrierFuture;
+    expect(barrierDone, isTrue);
+    expect(CookieJarService().pendingWebViewCleanup, isNull);
+
+    expect(
+      writer.deletedCalls.any((c) => c.name == 'cf_clearance'),
+      isFalse,
+    );
+    expect(
+      writer.deletedCalls,
+      contains((url: 'https://linux.do', name: '_t')),
+    );
+    expect(
+      writer.deletedCalls,
+      contains((url: 'https://linux.do', name: '_forum_session')),
+    );
+    expect(
+      writer.deletedCalls,
+      contains((url: 'https://credit.linux.do', name: 'linux_do_credit_session_id')),
+    );
+    // credit 的会话 Cookie 不应向主站或其他子域笛卡尔积重复删除
+    expect(
+      writer.deletedCalls.any(
+        (c) => c.name == 'linux_do_credit_session_id' && c.url != 'https://credit.linux.do',
+      ),
+      isFalse,
+    );
+    expect(
+      writer.deletedCalls.any(
+        (c) => c.name == '_t' && c.url != 'https://linux.do',
+      ),
+      isFalse,
+    );
   });
 }

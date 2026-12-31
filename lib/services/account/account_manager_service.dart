@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -570,7 +571,9 @@ class AccountManagerService extends ChangeNotifier {
     await _snapshotActivePrefsToSlot(prefs, key);
   }
 
-  Future<void> _persistLiveCookiesToAccount(String accountKey) async {
+  Future<List<CanonicalCookie>> _persistLiveCookiesToAccount(
+    String accountKey,
+  ) async {
     final cookies = await _cookieJar.exportAccountCookies();
     final hasLiveAuth = cookies.any(
       (c) => c.name == '_t' && c.value.isNotEmpty && !c.isExpired,
@@ -578,13 +581,14 @@ class AccountManagerService extends ChangeNotifier {
     if (!hasLiveAuth) {
       // 当前活跃 Jar 已无有效 _t 时，避免用空快照覆盖已有有效会话（被动失效由 markAccountExpired 显式处理）。
       final existing = await _sessionStore.readSession(accountKey);
-      if (existing.hasAuthSession) return;
+      if (existing.hasAuthSession) return existing.cookies;
     }
     await _sessionStore.writeSession(
       accountKey,
       cookies: cookies,
       csrfToken: _csrfService.csrfToken,
     );
+    return cookies;
   }
 
   /// 保存当前活跃账号的会话与偏好槽位，随后切换到干净的「添加账号」上下文（保留设备级 `cf_clearance`）。
@@ -604,14 +608,25 @@ class AccountManagerService extends ChangeNotifier {
         final liveCookies = await _cookieJar.exportAccountCookies();
         final liveCsrf = _csrfService.csrfToken;
         if (liveCookies.isNotEmpty || (liveCsrf != null && liveCsrf.isNotEmpty)) {
-          await _sessionStore.writeSession(
-            current.accountKey,
+          await Future.wait<void>([
+            _sessionStore.writeSession(
+              current.accountKey,
+              cookies: liveCookies,
+              csrfToken: liveCsrf,
+            ),
+            _snapshotActivePrefsToSlot(prefs, current.accountKey),
+          ]);
+          previousSnapshot = AccountSessionSnapshot(
             cookies: liveCookies,
             csrfToken: liveCsrf,
           );
+        } else {
+          final results = await Future.wait<Object?>([
+            _sessionStore.readSession(current.accountKey),
+            _snapshotActivePrefsToSlot(prefs, current.accountKey),
+          ]);
+          previousSnapshot = results[0]! as AccountSessionSnapshot;
         }
-        previousSnapshot = await _sessionStore.readSession(current.accountKey);
-        await _snapshotActivePrefsToSlot(prefs, current.accountKey);
       }
       _stagedAddContext = _StagedAccountContext(
         previousAccount: current,
@@ -621,12 +636,15 @@ class AccountManagerService extends ChangeNotifier {
 
     final extraHosts =
         _stagedAddContext?.previousSession.knownHosts ?? const <String>{};
-    await _cookieJar.switchAccountCookies(
-      const [],
-      extraHosts: extraHosts,
-      clearWebView: clearWebView,
-    );
-    await _clearActivePrefs(prefs);
+    await Future.wait<void>([
+      _cookieJar.switchAccountCookies(
+        const [],
+        extraHosts: extraHosts,
+        clearWebView: clearWebView,
+      ),
+      _clearActivePrefs(prefs),
+      _userApiKeyService.clearPendingNonce(),
+    ]);
     final isReloginTarget =
         reloginAccountKey != null && reloginAccountKey.isNotEmpty;
     _bindServiceScopes(
@@ -636,7 +654,6 @@ class AccountManagerService extends ChangeNotifier {
       allowLegacyFallback: isReloginTarget && _accounts.length <= 1,
       updateCsrfMemory: true,
     );
-    await _userApiKeyService.clearPendingNonce();
     notifyListeners();
   }
 
@@ -650,17 +667,19 @@ class AccountManagerService extends ChangeNotifier {
 
     final prefs = await _ensurePrefs();
     _stagedAddContext = null;
-    await _userApiKeyService.clearPendingNonce();
 
     final prevAccount = staged.previousAccount;
     if (prevAccount == null) {
-      await _cookieJar.switchAccountCookies(
-        const [],
-        clearWebView: clearWebView,
-      );
-      await _clearActivePrefs(prefs);
       _activeAccountKey = null;
-      await _persistRegistry(prefs);
+      await Future.wait<void>([
+        _userApiKeyService.clearPendingNonce(),
+        _cookieJar.switchAccountCookies(
+          const [],
+          clearWebView: clearWebView,
+        ),
+        _clearActivePrefs(prefs),
+        _persistRegistry(prefs),
+      ]);
       _bindServiceScopes(
         null,
         isAdding: false,
@@ -672,14 +691,17 @@ class AccountManagerService extends ChangeNotifier {
       return null;
     }
 
-    await _cookieJar.switchAccountCookies(
-      staged.previousSession.cookies,
-      extraHosts: staged.previousSession.knownHosts,
-      clearWebView: clearWebView,
-    );
-    await _restoreAccountPrefsFromSlot(prefs, prevAccount.accountKey);
     _activeAccountKey = prevAccount.accountKey;
-    await _persistRegistry(prefs);
+    await Future.wait<void>([
+      _userApiKeyService.clearPendingNonce(),
+      _cookieJar.switchAccountCookies(
+        staged.previousSession.cookies,
+        extraHosts: staged.previousSession.knownHosts,
+        clearWebView: clearWebView,
+      ),
+      _restoreAccountPrefsFromSlot(prefs, prevAccount.accountKey),
+      _persistRegistry(prefs),
+    ]);
     _bindServiceScopes(
       prevAccount.accountKey,
       isAdding: false,
@@ -696,6 +718,7 @@ class AccountManagerService extends ChangeNotifier {
   Future<AccountSessionSnapshot> activateStoredAccountStorage(
     String targetAccountKey, {
     bool clearWebView = true,
+    bool awaitWebViewCleanup = true,
   }) async {
     final prefs = await _ensurePrefs();
     _persistDebounce?.cancel();
@@ -709,24 +732,28 @@ class AccountManagerService extends ChangeNotifier {
 
     Set<String> outgoingHosts = const <String>{};
     final outgoing = activeAccount;
+    final AccountSessionSnapshot incomingSession;
     if (outgoing != null && outgoing.accountKey != targetAccountKey) {
-      await _persistLiveCookiesToAccount(outgoing.accountKey);
-      await _snapshotActivePrefsToSlot(prefs, outgoing.accountKey);
-      final outgoingSession = await _sessionStore.readSession(
+      final outgoingCookiesFuture = _persistLiveCookiesToAccount(
         outgoing.accountKey,
       );
-      outgoingHosts = outgoingSession.knownHosts;
+      final incomingFuture = _sessionStore.readSession(targetAccountKey);
+      final results = await Future.wait<Object?>([
+        outgoingCookiesFuture,
+        incomingFuture,
+        _snapshotActivePrefsToSlot(prefs, outgoing.accountKey),
+      ]);
+      final outgoingCookies = results[0]! as List<CanonicalCookie>;
+      incomingSession = results[1]! as AccountSessionSnapshot;
+      outgoingHosts = {
+        for (final cookie in outgoingCookies)
+          if (cookie.normalizedDomain != null &&
+              cookie.normalizedDomain!.isNotEmpty)
+            cookie.normalizedDomain!,
+      };
+    } else {
+      incomingSession = await _sessionStore.readSession(targetAccountKey);
     }
-
-    final incomingSession = await _sessionStore.readSession(targetAccountKey);
-    await _cookieJar.switchAccountCookies(
-      incomingSession.cookies,
-      extraHosts: {...outgoingHosts, ...incomingSession.knownHosts},
-      clearWebView: clearWebView,
-    );
-
-    await _clearActivePrefs(prefs);
-    await _restoreAccountPrefsFromSlot(prefs, targetAccountKey);
 
     final updatedTarget = target.copyWith(lastActiveAt: DateTime.now());
     _accounts = [
@@ -735,7 +762,18 @@ class AccountManagerService extends ChangeNotifier {
         if (a.accountKey != targetAccountKey) a,
     ];
     _activeAccountKey = targetAccountKey;
-    await _persistRegistry(prefs);
+
+    await Future.wait<void>([
+      _cookieJar.switchAccountCookies(
+        incomingSession.cookies,
+        extraHosts: {...outgoingHosts, ...incomingSession.knownHosts},
+        clearWebView: clearWebView,
+        awaitWebViewCleanup: awaitWebViewCleanup,
+      ),
+      // _restoreAccountPrefsFromSlot 会对目标槽位缺失的键执行移除，无需先额外清空一遍
+      _restoreAccountPrefsFromSlot(prefs, targetAccountKey),
+      _persistRegistry(prefs),
+    ]);
 
     _bindServiceScopes(
       targetAccountKey,
@@ -939,12 +977,20 @@ class AccountManagerService extends ChangeNotifier {
 
   Future<void> _persistRegistry(SharedPreferences prefs) async {
     final encoded = jsonEncode(_accounts.map((a) => a.toJson()).toList());
-    await prefs.setString(registryPrefsKey, encoded);
+    final tasks = <Future<bool>>[];
+    if (prefs.getString(registryPrefsKey) != encoded) {
+      tasks.add(prefs.setString(registryPrefsKey, encoded));
+    }
     final activeKey = _activeAccountKey;
     if (activeKey != null && activeKey.isNotEmpty) {
-      await prefs.setString(activeAccountPrefsKey, activeKey);
-    } else {
-      await prefs.remove(activeAccountPrefsKey);
+      if (prefs.getString(activeAccountPrefsKey) != activeKey) {
+        tasks.add(prefs.setString(activeAccountPrefsKey, activeKey));
+      }
+    } else if (prefs.containsKey(activeAccountPrefsKey)) {
+      tasks.add(prefs.remove(activeAccountPrefsKey));
+    }
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
     }
   }
 
@@ -955,36 +1001,43 @@ class AccountManagerService extends ChangeNotifier {
     SharedPreferences prefs,
     String accountKey,
   ) async {
+    final tasks = <Future<bool>>[];
     for (final key in _scopedBoolPrefKeys) {
       final slot = _slotKey(accountKey, key);
-      if (prefs.containsKey(key)) {
-        final val = prefs.getBool(key);
-        if (val != null) {
-          await prefs.setBool(slot, val);
-        } else {
-          await prefs.remove(slot);
+      final val = prefs.containsKey(key) ? prefs.getBool(key) : null;
+      if (val != null) {
+        if (!prefs.containsKey(slot) || prefs.getBool(slot) != val) {
+          tasks.add(prefs.setBool(slot, val));
         }
-      } else {
-        await prefs.remove(slot);
+      } else if (prefs.containsKey(slot)) {
+        tasks.add(prefs.remove(slot));
       }
     }
     for (final key in _scopedStringPrefKeys) {
       final slot = _slotKey(accountKey, key);
       final val = prefs.getString(key);
       if (val != null) {
-        await prefs.setString(slot, val);
-      } else {
-        await prefs.remove(slot);
+        if (prefs.getString(slot) != val) {
+          tasks.add(prefs.setString(slot, val));
+        }
+      } else if (prefs.containsKey(slot)) {
+        tasks.add(prefs.remove(slot));
       }
+    }
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
     }
   }
 
   Future<void> _clearActivePrefs(SharedPreferences prefs) async {
-    for (final key in _scopedBoolPrefKeys) {
-      await prefs.remove(key);
-    }
-    for (final key in _scopedStringPrefKeys) {
-      await prefs.remove(key);
+    final tasks = <Future<bool>>[
+      for (final key in _scopedBoolPrefKeys)
+        if (prefs.containsKey(key)) prefs.remove(key),
+      for (final key in _scopedStringPrefKeys)
+        if (prefs.containsKey(key)) prefs.remove(key),
+    ];
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
     }
   }
 
@@ -992,27 +1045,31 @@ class AccountManagerService extends ChangeNotifier {
     SharedPreferences prefs,
     String accountKey,
   ) async {
+    final tasks = <Future<bool>>[];
     for (final key in _scopedBoolPrefKeys) {
       final slot = _slotKey(accountKey, key);
-      if (prefs.containsKey(slot)) {
-        final val = prefs.getBool(slot);
-        if (val != null) {
-          await prefs.setBool(key, val);
-        } else {
-          await prefs.remove(key);
+      final val = prefs.containsKey(slot) ? prefs.getBool(slot) : null;
+      if (val != null) {
+        if (!prefs.containsKey(key) || prefs.getBool(key) != val) {
+          tasks.add(prefs.setBool(key, val));
         }
-      } else {
-        await prefs.remove(key);
+      } else if (prefs.containsKey(key)) {
+        tasks.add(prefs.remove(key));
       }
     }
     for (final key in _scopedStringPrefKeys) {
       final slot = _slotKey(accountKey, key);
       final val = prefs.getString(slot);
       if (val != null) {
-        await prefs.setString(key, val);
-      } else {
-        await prefs.remove(key);
+        if (prefs.getString(key) != val) {
+          tasks.add(prefs.setString(key, val));
+        }
+      } else if (prefs.containsKey(key)) {
+        tasks.add(prefs.remove(key));
       }
+    }
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
     }
   }
 

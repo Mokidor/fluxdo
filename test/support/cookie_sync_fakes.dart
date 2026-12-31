@@ -64,6 +64,11 @@ class MemoryJar implements CookieJarService {
   }
 
   @override
+  Future<void>? get pendingWebViewCleanup => null;
+  @override
+  Future<void> waitForPendingWebViewCleanup() async {}
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('${invocation.memberName}');
 }

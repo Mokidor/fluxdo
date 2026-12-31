@@ -612,6 +612,13 @@ class PreloadedDataService {
     AvatarUrl.configure(_siteSettings?['avatar_sizes']);
   }
 
+  /// 账号切换时清空用户态与站点动态快照，保留与用户无关的站点 CDN/S3 地址，
+  /// 避免后台预加载窗口期内头像与静态资源退化为非 CDN 路径。
+  void resetForAccountSwitch() {
+    _cancelInFlightForReset();
+    _clearCachedData(clearSessionFields: true);
+  }
+
   void reset() {
     _cancelInFlightForReset();
     _clearCachedData(clearSessionFields: true);

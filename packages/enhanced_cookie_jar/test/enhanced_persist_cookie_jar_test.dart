@@ -4,6 +4,18 @@ import 'dart:io';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:test/test.dart';
 
+class _CountingFileCookieStore extends FileCookieStore {
+  _CountingFileCookieStore(super.directoryPath);
+
+  int writeCalls = 0;
+
+  @override
+  Future<void> writeAll(List<CanonicalCookie> cookies) {
+    writeCalls++;
+    return super.writeAll(cookies);
+  }
+}
+
 void main() {
   group('EnhancedPersistCookieJar', () {
     late Directory tempDir;
@@ -697,6 +709,148 @@ void main() {
           hasLength(1),
         );
         expect(all.map((c) => c.name), contains('cf_clearance'));
+      });
+    });
+
+    group('replaceSiteCookies', () {
+      test('单次临界区原子替换站点 Cookie，保留设备级 cf_clearance 与他站 Cookie 且仅写盘一次',
+          () async {
+        final countingStore = _CountingFileCookieStore(tempDir.path);
+        final localJar = EnhancedPersistCookieJar(store: countingStore);
+        final futureExpiry = DateTime.now().toUtc().add(const Duration(days: 7));
+
+        await localJar.saveCanonicalCookies(
+          Uri.parse('https://linux.do'),
+          [
+            CanonicalCookie(
+              name: '_t',
+              value: 'alice-t',
+              domain: 'linux.do',
+              path: '/',
+              hostOnly: true,
+              persistent: true,
+              expiresAt: futureExpiry,
+              originUrl: 'https://linux.do',
+            ),
+            CanonicalCookie(
+              name: '_forum_session',
+              value: 'alice-sess',
+              domain: 'linux.do',
+              path: '/',
+              hostOnly: true,
+              persistent: true,
+              expiresAt: futureExpiry,
+              originUrl: 'https://linux.do',
+            ),
+            CanonicalCookie(
+              name: 'cf_clearance',
+              value: 'device-cf',
+              domain: '.linux.do',
+              path: '/',
+              hostOnly: false,
+              persistent: true,
+              expiresAt: futureExpiry,
+              originUrl: 'https://linux.do',
+            ),
+          ],
+          trusted: true,
+        );
+        await localJar.saveCanonicalCookies(
+          Uri.parse('https://credit.linux.do'),
+          [
+            CanonicalCookie(
+              name: 'linux_do_credit_session_id',
+              value: 'alice-ldc',
+              domain: 'credit.linux.do',
+              path: '/',
+              hostOnly: true,
+              persistent: true,
+              expiresAt: futureExpiry,
+              originUrl: 'https://credit.linux.do',
+            ),
+          ],
+          trusted: true,
+        );
+        await localJar.saveCanonicalCookies(
+          Uri.parse('https://example.com'),
+          [
+            CanonicalCookie(
+              name: '_t',
+              value: 'external-site',
+              domain: 'example.com',
+              path: '/',
+              hostOnly: true,
+              persistent: true,
+              expiresAt: futureExpiry,
+              originUrl: 'https://example.com',
+            ),
+          ],
+          trusted: true,
+        );
+
+        countingStore.writeCalls = 0;
+
+        final removed = await localJar.replaceSiteCookies(
+          Uri.parse('https://linux.do'),
+          shouldRemove: (cookie) => cookie.name != 'cf_clearance',
+          replacements: [
+            CanonicalCookie(
+              name: '_t',
+              value: 'bob-t',
+              domain: 'linux.do',
+              path: '/',
+              hostOnly: true,
+              persistent: true,
+              expiresAt: futureExpiry,
+              originUrl: 'https://linux.do',
+            ),
+            CanonicalCookie(
+              name: 'linux_do_cdk_session_id',
+              value: 'bob-cdk',
+              domain: 'cdk.linux.do',
+              path: '/',
+              hostOnly: true,
+              persistent: true,
+              expiresAt: futureExpiry,
+              originUrl: 'https://cdk.linux.do',
+            ),
+          ],
+        );
+
+        expect(removed, 3);
+        expect(countingStore.writeCalls, 1, reason: '整次切号替换应合并为单次写盘');
+
+        final all = await localJar.readAllCookies();
+        expect(
+          all.where((c) => c.normalizedDomain == 'linux.do' && c.name == '_t')
+              .single
+              .value,
+          'bob-t',
+        );
+        expect(
+          all.where((c) => c.name == '_forum_session'),
+          isEmpty,
+        );
+        expect(
+          all.where((c) => c.name == 'linux_do_credit_session_id'),
+          isEmpty,
+        );
+        expect(
+          all.where((c) => c.name == 'linux_do_cdk_session_id').single.value,
+          'bob-cdk',
+        );
+        expect(
+          all.where((c) => c.name == 'cf_clearance').single.value,
+          'device-cf',
+        );
+        expect(
+          all
+              .where(
+                  (c) => c.normalizedDomain == 'example.com' && c.name == '_t')
+              .single
+              .value,
+          'external-site',
+        );
       });
     });
 

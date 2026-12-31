@@ -350,6 +350,54 @@ class EnhancedPersistCookieJar implements base.CookieJar {
     });
   }
 
+  /// 在单次临界区与单次落盘内，原子替换与 [uri] 站点相关的指定子集 Cookie。
+  ///
+  /// 供多账号切换使用：保留匹配失败（如 `cf_clearance`）的设备级条目，移除旧账号
+  /// Cookie 并写入目标账号快照，避免逐条 `deleteByName` / `saveCanonicalCookies`
+  /// 触发十余次串行文件重写。
+  Future<int> replaceSiteCookies(
+    Uri uri, {
+    required bool Function(CanonicalCookie cookie) shouldRemove,
+    required List<CanonicalCookie> replacements,
+  }) {
+    return _synchronized(() async {
+      final host = uri.host.toLowerCase();
+      final all = [...await _readAll()];
+      final before = all.length;
+
+      all.removeWhere(
+        (cookie) => _isSiteRelated(host, cookie) && shouldRemove(cookie),
+      );
+      final removed = before - all.length;
+
+      final indexByKey = <String, int>{
+        for (var i = 0; i < all.length; i++) all[i].storageKey: i,
+      };
+      var addedOrUpdated = 0;
+      for (final cookie in replacements) {
+        final originHost = _originHost(cookie);
+        final resolved = cookie.copyWith(
+          domain: cookie.domain ?? originHost ?? host,
+          path: cookie.path.isEmpty ? '/' : cookie.path,
+        );
+        if (!ignoreExpires && resolved.isExpired) continue;
+        final existingIdx = indexByKey[resolved.storageKey];
+        if (existingIdx != null) {
+          all[existingIdx] = resolved;
+        } else {
+          indexByKey[resolved.storageKey] = all.length;
+          all.add(resolved);
+        }
+        addedOrUpdated++;
+      }
+
+      if (removed > 0 || addedOrUpdated > 0) {
+        await _writeAll(all);
+      }
+      return removed;
+    });
+  }
+
   @override
   Future<void> deleteAll() {
     return _synchronized(() async {

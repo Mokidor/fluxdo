@@ -268,6 +268,12 @@ class _FakeCookieJarService extends Fake implements CookieJarService {
   bool get isInitialized => true;
 
   @override
+  Future<void>? get pendingWebViewCleanup => null;
+
+  @override
+  Future<void> waitForPendingWebViewCleanup() async {}
+
+  @override
   Future<int> enforceAuthCookiePolicy({
     String reason = 'unknown',
     Iterable<String>? names,

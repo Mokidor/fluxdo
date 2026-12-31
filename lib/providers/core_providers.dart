@@ -134,38 +134,86 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
         // 缓存损坏，忽略
       }
     }
+    if (cachedUser == null) {
+      final active = AccountManagerService.instance.activeAccount;
+      if (active != null && !active.sessionExpired && active.userId != null) {
+        cachedUser = User(
+          id: active.userId!,
+          username: active.username,
+          name: active.name,
+          avatarTemplate: active.avatarTemplate,
+          trustLevel: active.trustLevel,
+        );
+        state = AsyncValue.data(cachedUser);
+      }
+    }
 
-    final hasToken = await service.isLoggedIn();
-    if (revision != _identityRevision) return state.value;
-    if (!hasToken) {
-      await prefs.remove(_cacheKey);
-      await prefs.remove(_cacheUserKey);
-      return null;
+    final fastSwitchedPath = service.isAwaitingSwitchedSessionPreload;
+    if (!fastSwitchedPath) {
+      final hasToken = await service.isLoggedIn();
+      if (revision != _identityRevision) return state.value;
+      if (!hasToken) {
+        await prefs.remove(_cacheKey);
+        await prefs.remove(_cacheUserKey);
+        return null;
+      }
     }
 
     try {
-      final preloadedUser = await service.getPreloadedCurrentUser();
+      // 并行拉取预加载当前用户与完整资料，减少一次完整 RTT 串行等待；
+      // 提前捕获 userFuture 异常，避免在等待 preloaded/isLoggedIn 期间提前返回导致未处理异常。
+      final preloadedFuture = service.getPreloadedCurrentUser();
+      final userFuture = service.getCurrentUser().then<
+          ({User? user, Object? error, StackTrace? stackTrace})
+      >(
+        (user) => (user: user, error: null, stackTrace: null),
+        onError: (Object error, StackTrace stackTrace) =>
+            (user: null, error: error, stackTrace: stackTrace),
+      );
+
+      final preloadedUser = await preloadedFuture;
       if (revision != _identityRevision) return state.value;
       if (preloadedUser != null) {
+        service.currentUserNotifier.value = preloadedUser;
         state = AsyncValue.data(preloadedUser);
+      } else if (fastSwitchedPath) {
+        // 切号快速路径下若预加载返回访客态（如目标账号 _t 已在服务端失效），补做会话探测确认
+        final verified = await service.isLoggedIn();
+        if (revision != _identityRevision) return state.value;
+        if (!verified) {
+          await prefs.remove(_cacheKey);
+          await prefs.remove(_cacheUserKey);
+          service.currentUserNotifier.value = null;
+          return null;
+        }
       }
-      final user = await service.getCurrentUser();
+
+      final userOutcome = await userFuture;
       if (revision != _identityRevision) {
         service.currentUserNotifier.value = state.value;
         return state.value;
       }
+      if (userOutcome.error != null) {
+        Error.throwWithStackTrace(userOutcome.error!, userOutcome.stackTrace!);
+      }
+      final user = userOutcome.user;
       final resolved = user == null
           ? preloadedUser
           : (preloadedUser == null ? user : _mergeUser(user, preloadedUser));
       if (resolved != null) {
         service.currentUserNotifier.value = resolved;
         _saveCache(prefs, resolved);
-        unawaited(AccountManagerService.instance.syncFromUser(resolved));
+        unawaited(
+          AccountManagerService.instance.syncFromUser(
+            resolved,
+            persistLiveCookies: false,
+          ),
+        );
         return resolved;
       }
       // 网络返回 null 但本地有缓存时，保守处理：保留缓存返回，
       // 避免短暂鉴权抖动把 UI 误判成已登出。
-      // 只有在已确认没有 token 的分支（第 48-53 行）才清理缓存。
+      // 只有在已确认没有 token 的分支（上方 isLoggedIn 返回 false）才清理缓存。
       if (cachedUser != null) return cachedUser;
       return null;
     } catch (e) {
@@ -177,8 +225,12 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
   }
 
   Future<User?> _loadUser(DiscourseService service) async {
-    final preloadedUser = await service.getPreloadedCurrentUser();
-    final user = await service.getCurrentUser();
+    final results = await Future.wait<User?>([
+      service.getPreloadedCurrentUser(),
+      service.getCurrentUser(),
+    ]);
+    final preloadedUser = results[0];
+    final user = results[1];
     if (user == null) return preloadedUser;
     if (preloadedUser == null) return user;
     return _mergeUser(user, preloadedUser);
@@ -328,6 +380,8 @@ class UserSummaryNotifier extends AsyncNotifier<UserSummary?> {
       try {
         final json = jsonDecode(cached) as Map<String, dynamic>;
         cachedSummary = UserSummary.fromCacheJson(json);
+        // 优先亮出目标账号本地缓存统计，避免切号后统计卡片白等网络
+        state = AsyncValue.data(cachedSummary);
       } catch (_) {
         // 缓存损坏，忽略
       }

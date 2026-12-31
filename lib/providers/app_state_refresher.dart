@@ -106,7 +106,12 @@ class AppStateRefresher {
 
     final targetUsername =
         keepUsername ?? AccountManagerService.instance.activeAccount?.username;
-    await AppDatabase.closeAccountBoxes(keepAccountId: targetUsername);
+    // 新账号使用独立 username 前缀 Box，关闭旧账号 Box 放后台执行不阻塞切号响应
+    unawaited(
+      AppDatabase.closeAccountBoxes(keepAccountId: targetUsername).catchError(
+        (_) {},
+      ),
+    );
   }
 
   /// 被动失效时的 UI 状态清理：清空当前失效会话的页面状态与打开的 Hive Box，

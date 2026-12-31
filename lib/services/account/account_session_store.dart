@@ -19,6 +19,15 @@ class AccountSessionSnapshot {
   bool get hasAuthSession =>
       cookies.any((c) => c.name == '_t' && c.value.isNotEmpty && !c.isExpired);
 
+  String? get tToken {
+    for (final cookie in cookies) {
+      if (cookie.name == '_t' && cookie.value.isNotEmpty && !cookie.isExpired) {
+        return cookie.value;
+      }
+    }
+    return null;
+  }
+
   Set<String> get knownHosts => {
     for (final cookie in cookies)
       if (cookie.normalizedDomain != null &&
@@ -31,6 +40,7 @@ class AccountSessionSnapshot {
 ///
 /// 统一将每个账号的会话 Cookie（主站 `_t`、`_forum_session` 及子域 OAuth 会话）
 /// 与 CSRF Token 保存在系统安全存储中，不落明文 SharedPreferences。
+/// 内置写穿内存缓存与内容指纹脏检查，避免反复切号时重复触发系统钥匙串 IPC。
 class AccountSessionStore {
   AccountSessionStore({SecretStore? secretStore})
     : _secretStore = secretStore ?? SystemSecretStore.instance;
@@ -40,6 +50,8 @@ class AccountSessionStore {
   static const String _csrfField = 'csrf_token';
 
   final SecretStore _secretStore;
+  final Map<String, AccountSessionSnapshot> _cache = {};
+  final Map<String, String> _lastPersistedFingerprint = {};
 
   static SecretScope scopeFor(String accountKey) =>
       SecretScope(namespace: namespace, accountId: accountKey);
@@ -58,9 +70,35 @@ class AccountSessionStore {
     fallbackPolicy: SecretFallbackPolicy.memoryOnly,
   );
 
+  @visibleForTesting
+  void clearMemoryCache() {
+    _cache.clear();
+    _lastPersistedFingerprint.clear();
+  }
+
   Future<AccountSessionSnapshot> readSession(String accountKey) async {
-    final rawCookies = await _secretStore.read(_cookiesKey(accountKey));
-    final csrfToken = await _secretStore.read(_csrfKey(accountKey));
+    final cached = _cache[accountKey];
+    if (cached != null) {
+      final activeCookies = cached.cookies
+          .where((c) => !c.isExpired)
+          .toList(growable: false);
+      if (activeCookies.length == cached.cookies.length) {
+        return cached;
+      }
+      final pruned = AccountSessionSnapshot(
+        cookies: activeCookies,
+        csrfToken: cached.csrfToken,
+      );
+      _cache[accountKey] = pruned;
+      return pruned;
+    }
+
+    final results = await Future.wait<String?>([
+      _secretStore.read(_cookiesKey(accountKey)),
+      _secretStore.read(_csrfKey(accountKey)),
+    ]);
+    final rawCookies = results[0];
+    final csrfToken = results[1];
     final cookies = <CanonicalCookie>[];
     if (rawCookies != null && rawCookies.isNotEmpty) {
       try {
@@ -82,10 +120,18 @@ class AccountSessionStore {
         debugPrint('[AccountSessionStore] 解析账号会话 Cookie 失败 ($accountKey): $e');
       }
     }
-    return AccountSessionSnapshot(
-      cookies: cookies,
-      csrfToken: (csrfToken != null && csrfToken.isNotEmpty) ? csrfToken : null,
+    final normalizedCsrf =
+        (csrfToken != null && csrfToken.isNotEmpty) ? csrfToken : null;
+    final snapshot = AccountSessionSnapshot(
+      cookies: List.unmodifiable(cookies),
+      csrfToken: normalizedCsrf,
     );
+    _cache[accountKey] = snapshot;
+    if (rawCookies != null) {
+      _lastPersistedFingerprint[accountKey] =
+          _buildFingerprint(rawCookies, normalizedCsrf);
+    }
+    return snapshot;
   }
 
   Future<void> writeSession(
@@ -93,17 +139,38 @@ class AccountSessionStore {
     required List<CanonicalCookie> cookies,
     String? csrfToken,
   }) async {
-    final activeCookies = cookies
+    final activeList = cookies
         .where((c) => !c.isExpired && c.value.isNotEmpty && c.value != 'del')
-        .map((c) => c.toJson())
-        .toList(growable: false);
-    await _secretStore.write(_cookiesKey(accountKey), jsonEncode(activeCookies));
-    if (csrfToken != null && csrfToken.isNotEmpty) {
-      await _secretStore.write(_csrfKey(accountKey), csrfToken);
-    } else {
-      await _secretStore.delete(_csrfKey(accountKey));
+        .toList(growable: true)
+      ..sort((a, b) => a.storageKey.compareTo(b.storageKey));
+    final encodedCookies = jsonEncode(
+      activeList.map((c) => c.toJson()).toList(growable: false),
+    );
+    final normalizedCsrf =
+        (csrfToken != null && csrfToken.isNotEmpty) ? csrfToken : null;
+    final snapshot = AccountSessionSnapshot(
+      cookies: List.unmodifiable(activeList),
+      csrfToken: normalizedCsrf,
+    );
+    _cache[accountKey] = snapshot;
+
+    final fingerprint = _buildFingerprint(encodedCookies, normalizedCsrf);
+    if (_lastPersistedFingerprint[accountKey] == fingerprint) {
+      return;
     }
+
+    await Future.wait<void>([
+      _secretStore.write(_cookiesKey(accountKey), encodedCookies),
+      if (normalizedCsrf != null)
+        _secretStore.write(_csrfKey(accountKey), normalizedCsrf)
+      else
+        _secretStore.delete(_csrfKey(accountKey)),
+    ]);
+    _lastPersistedFingerprint[accountKey] = fingerprint;
   }
+
+  static String _buildFingerprint(String encodedCookies, String? csrfToken) =>
+      '$encodedCookies\u0000${csrfToken ?? ''}';
 
   /// 被动失效时仅剔除该账号已失效的主站认证 Cookie（保留子域或其他未失效状态，或清空认证令牌）。
   Future<void> clearAuthCookies(
@@ -142,6 +209,8 @@ class AccountSessionStore {
   }
 
   Future<void> deleteSession(String accountKey) async {
+    _cache.remove(accountKey);
+    _lastPersistedFingerprint.remove(accountKey);
     await _secretStore.deleteScope(scopeFor(accountKey));
   }
 }

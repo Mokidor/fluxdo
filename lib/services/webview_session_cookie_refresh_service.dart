@@ -183,6 +183,7 @@ class WebViewSessionCookieRefreshService {
     if (!_jar.isInitialized) {
       await _jar.initialize();
     }
+    await _jar.waitForPendingWebViewCleanup();
 
     final tToken = await _jar.getTToken();
     if (tToken == null || tToken.isEmpty) {
