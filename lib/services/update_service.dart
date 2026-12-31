@@ -136,7 +136,7 @@ class UpdateInfo {
 
 /// 应用更新检查服务
 class UpdateService {
-  static const String defaultRepository = 'Lingyan000/fluxdo';
+  static const String defaultRepository = 'Mokidor/fluxdo';
   static const String repository = String.fromEnvironment(
     'FLUXDO_UPDATE_REPO',
     defaultValue: defaultRepository,

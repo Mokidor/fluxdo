@@ -1,13 +1,13 @@
 {
-  "name": "FluxDO Source",
-  "identifier": "com.github.lingyan000.fluxdo.AltStore",
+  "name": "KluxDO Source",
+  "identifier": "com.github.mokidor.fluxdo.AltStore",
   "apps": [
     {
-      "name": "FluxDO",
-      "bundleIdentifier": "com.github.lingyan000.fluxdo",
-      "developerName": "lingyan000",
+      "name": "KluxDO",
+      "bundleIdentifier": "com.github.mokidor.fluxdo",
+      "developerName": "Mokidor",
       "localizedDescription": "A third-party client for LINUX DO community.",
-      "iconURL": "https://lingyan000.github.io/fluxdo/icon.png",
+      "iconURL": "https://mokidor.github.io/fluxdo/icon.png",
       "versions": []
     }
   ]

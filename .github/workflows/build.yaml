@@ -387,7 +387,7 @@ jobs:
             exit 0
           fi
           python3 scripts/ci/macos/generate_appcast.py \
-            --app build/macos/Build/Products/Release/fluxdo.app \
+            --app build/macos/Build/Products/Release/KluxDO.app \
             --dmg "dist/fluxdo-macos-${{ matrix.arch }}.dmg" \
             --arch "${{ matrix.arch }}" \
             --tag "${{ needs.release_metadata.outputs.tag_name }}"
@@ -505,7 +505,7 @@ jobs:
       - name: Build Flatpak bundle
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          manifest-path: flatpak/com.github.lingyan000.fluxdo.yml
+          manifest-path: flatpak/com.github.mokidor.fluxdo.yml
           bundle: fluxdo-linux-x86_64.flatpak
           branch: stable
           repository-name: flathub

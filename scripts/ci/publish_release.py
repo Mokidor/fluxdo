@@ -195,7 +195,7 @@ def publish_release(
 
     metadata = {
         "tag_name": tag,
-        "name": f"FluxDO {tag}",
+        "name": f"KluxDO {tag}",
         "body": notes,
         "draft": True,
         "prerelease": is_prerelease,

@@ -31,7 +31,7 @@ bool ForwardPluginFilesToInstance(const std::vector<std::string>& arguments) {
       !std::all_of(arguments.begin(), arguments.end(), IsPluginPath)) {
     return false;
   }
-  const HWND target = ::FindWindow(L"FLUTTER_RUNNER_WIN32_WINDOW", L"FluxDO");
+  const HWND target = ::FindWindow(L"FLUTTER_RUNNER_WIN32_WINDOW", L"KluxDO");
   if (!target) return false;
 
   // 整批确认，避免后续文件发送失败时冷启动重复导入已转发的文件。

@@ -1,10 +1,10 @@
-#define MyAppName "FluxDO"
+#define MyAppName "KluxDO"
 #define MyAppExeName "fluxdo.exe"
-#define MyAppPublisher "FluxDO"
-#define MyAppURL "https://github.com/lingyan000/fluxdo"
+#define MyAppPublisher "Mokidor"
+#define MyAppURL "https://github.com/Mokidor/fluxdo"
 
 [Setup]
-AppId={{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
+AppId={{DA061FFC-AF13-4A20-AC23-E8477AAA7B84}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -44,10 +44,10 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
-Root: HKA; Subkey: "Software\Classes\.fluxplugin\OpenWithProgids"; ValueType: string; ValueName: "FluxDO.Plugin"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\FluxDO.Plugin"; ValueType: string; ValueName: ""; ValueData: "FluxDO Plugin"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\FluxDO.Plugin\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
-Root: HKA; Subkey: "Software\Classes\FluxDO.Plugin\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.fluxplugin\OpenWithProgids"; ValueType: string; ValueName: "KluxDO.Plugin"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\KluxDO.Plugin"; ValueType: string; ValueName: ""; ValueData: "KluxDO Plugin"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\KluxDO.Plugin\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKA; Subkey: "Software\Classes\KluxDO.Plugin\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Check: not IsAppUpdate
@@ -82,19 +82,19 @@ begin
   WindowProcessId := 0;
   GetWindowThreadProcessId(AppWindow, WindowProcessId);
   if (ProcessId = 0) or (WindowProcessId <> ProcessId) then begin
-    Result := 'Cannot find the FluxDO window. Close FluxDO and run the installer again.';
+    Result := 'Cannot find the KluxDO window. Close KluxDO and run the installer again.';
     Exit;
   end;
   ProcessHandle := OpenProcess($00100000, False, ProcessId);
   if ProcessHandle = 0 then begin
-    Result := 'Cannot wait for FluxDO to exit. Close FluxDO and run the installer again.';
+    Result := 'Cannot wait for KluxDO to exit. Close KluxDO and run the installer again.';
     Exit;
   end;
   try
     // UAC 和安装准备成功后才请求退出；让 Flutter 保存窗口状态并正常销毁插件。
     PostMessage(AppWindow, $0010, 0, 0);
     if WaitForSingleObject(ProcessHandle, 30000) <> 0 then
-      Result := 'FluxDO did not exit in time. Close FluxDO and retry the update.';
+      Result := 'KluxDO did not exit in time. Close KluxDO and retry the update.';
   finally
     CloseHandle(ProcessHandle);
   end;

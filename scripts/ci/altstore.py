@@ -11,7 +11,7 @@ import subprocess
 from release import Version
 
 
-DEFAULT_REPO = "Lingyan000/fluxdo"
+DEFAULT_REPO = "Mokidor/fluxdo"
 
 
 def load_source():

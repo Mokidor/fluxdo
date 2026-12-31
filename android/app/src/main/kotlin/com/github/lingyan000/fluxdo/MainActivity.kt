@@ -915,9 +915,11 @@ class MainActivity : FlutterFragmentActivity() {
     private fun setAlternateIcon(iconName: String?) {
         val pm = packageManager
         val pkgName = packageName
+        val classNamespace = javaClass.`package`?.name ?: pkgName
 
-        // 目标 alias：null → 经典图标
-        val targetAlias = "$pkgName.${iconName ?: "DefaultIcon"}"
+        // 目标 alias：null → 经典图标（清单中的相对名 .DefaultIcon/.ModernIcon 始终归属于 namespace，
+        // 而 ComponentName 的首参必须是运行期 applicationId）
+        val targetAlias = "$classNamespace.${iconName ?: "DefaultIcon"}"
 
         val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_DISABLED_COMPONENTS
         val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -954,8 +956,9 @@ class MainActivity : FlutterFragmentActivity() {
 
     /** 当前启用的图标 alias 短名，经典图标返回 null（与 [setAlternateIcon] 入参同语义）。 */
     private fun currentIconAlias(): String? {
+        val classNamespace = javaClass.`package`?.name ?: packageName
         val state = packageManager.getComponentEnabledSetting(
-            ComponentName(packageName, "$packageName.ModernIcon")
+            ComponentName(packageName, "$classNamespace.ModernIcon")
         )
         return if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) "ModernIcon" else null
     }

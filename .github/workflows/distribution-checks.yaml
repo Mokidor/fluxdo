@@ -109,7 +109,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends flatpak-builder
-          flatpak-builder --show-manifest flatpak/com.github.lingyan000.fluxdo.yml > /dev/null
+          flatpak-builder --show-manifest flatpak/com.github.mokidor.fluxdo.yml > /dev/null
           python3 -m unittest discover -s scripts/ci/flatpak
 
   macos-packages:
@@ -174,10 +174,10 @@ jobs:
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
-          CASK_FILE: ${{ runner.temp }}/distribution-fixtures/homebrew/Casks/fluxdo.rb
+          CASK_FILE: ${{ runner.temp }}/distribution-fixtures/homebrew/Casks/kluxdo.rb
         run: |
           ruby -c "$CASK_FILE"
-          brew ruby -r cask/cask_loader -e 'cask = Cask::CaskLoader::FromContentLoader.new(File.read(ARGV.fetch(0))).load(config: nil); abort "Unexpected Cask" unless cask.token == "fluxdo" && cask.version.to_s == "1.0.0"; puts "Cask DSL valid"' "$CASK_FILE"
+          brew ruby -r cask/cask_loader -e 'cask = Cask::CaskLoader::FromContentLoader.new(File.read(ARGV.fetch(0))).load(config: nil); abort "Unexpected Cask" unless cask.token == "kluxdo" && cask.version.to_s == "1.0.0"; puts "Cask DSL valid"' "$CASK_FILE"
       - name: Validate WinGet manifests
         if: runner.os == 'Windows'
         shell: pwsh

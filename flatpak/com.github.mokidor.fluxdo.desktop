@@ -1,10 +1,10 @@
 [Desktop Entry]
-Name=FluxDO
+Name=KluxDO
 Comment=Linux.do client
-Exec=fluxdo %U
-Icon=com.github.lingyan000.fluxdo
+Exec=kluxdo %U
+Icon=com.github.mokidor.fluxdo
 Terminal=false
 Type=Application
 Categories=Network;
 MimeType=x-scheme-handler/fluxdo;application/vnd.fluxdo.plugin+json;
-StartupWMClass=Com.github.lingyan000.fluxdo
+StartupWMClass=Com.github.mokidor.fluxdo

@@ -11,7 +11,8 @@ import xml.etree.ElementTree as ET
 
 
 SPARKLE_NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
-DEFAULT_REPOSITORY = "Lingyan000/fluxdo"
+DEFAULT_REPOSITORY = "Mokidor/fluxdo"
+EXPECTED_BUNDLE_ID = "com.github.mokidor.fluxdo"
 
 
 def resolve_repository_url(repo=None):
@@ -36,7 +37,7 @@ def generate_feed(app, dmg, architecture, tag, output, tool, private_key, repo=N
     repository_url = resolve_repository_url(repo)
     with (app / "Contents/Info.plist").open("rb") as source:
         info = plistlib.load(source)
-    if info["CFBundleIdentifier"] != "com.github.lingyan000.fluxdo":
+    if info["CFBundleIdentifier"] != EXPECTED_BUNDLE_ID:
         raise ValueError("Unexpected application bundle identifier")
     version = tag.removeprefix("v")
     core_version = version.split("-", 1)[0]
@@ -58,9 +59,9 @@ def generate_feed(app, dmg, architecture, tag, output, tool, private_key, repo=N
     ET.register_namespace("sparkle", SPARKLE_NAMESPACE)
     rss = ET.Element("rss", {"version": "2.0"})
     channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = f"FluxDO macOS {architecture}"
+    ET.SubElement(channel, "title").text = f"KluxDO macOS {architecture}"
     item = ET.SubElement(channel, "item")
-    ET.SubElement(item, "title").text = f"FluxDO {version}"
+    ET.SubElement(item, "title").text = f"KluxDO {version}"
     ET.SubElement(item, "link").text = f"{repository_url}/releases/tag/{tag}"
     ET.SubElement(item, f"{{{SPARKLE_NAMESPACE}}}version").text = str(info["CFBundleVersion"])
     ET.SubElement(item, f"{{{SPARKLE_NAMESPACE}}}shortVersionString").text = version

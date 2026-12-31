@@ -1,9 +1,9 @@
-pkgname=fluxdo-bin
+pkgname=kluxdo-bin
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc='Desktop client for the Linux.do community'
+pkgdesc='Desktop client for the Linux.do community (KluxDO)'
 arch=('x86_64')
-url='https://github.com/Lingyan000/fluxdo'
+url='https://github.com/Mokidor/fluxdo'
 license=('GPL-3.0-only')
 depends=(
   'gtk3' 'gtk4' 'webkitgtk-6.0>=2.42' 'glib-networking' 'libsecret'
@@ -12,10 +12,10 @@ depends=(
   'libxkbcommon' 'pixman'
 )
 optdepends=('org.freedesktop.secrets: save credentials using the desktop keyring')
-provides=("fluxdo=$pkgver")
-conflicts=('fluxdo')
+provides=("kluxdo=$pkgver")
+conflicts=('kluxdo')
 options=('!strip' '!debug')
-source=("fluxdo-$pkgver-x86_64.deb::$url/releases/download/v$pkgver/fluxdo-linux-x86_64.deb")
+source=("kluxdo-$pkgver-x86_64.deb::$url/releases/download/v$pkgver/fluxdo-linux-x86_64.deb")
 sha256sums=('@SHA256@')
 
 package() {

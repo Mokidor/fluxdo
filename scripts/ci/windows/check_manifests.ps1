@@ -9,5 +9,5 @@ if ($packages.Count -ne 1) { throw "Expected one x64 WinGet package" }
 [System.IO.Compression.ZipFile]::ExtractToDirectory($packages[0].FullName, "$env:RUNNER_TEMP/winget/cli")
 & "$env:RUNNER_TEMP/winget/cli/winget.exe" --version
 if ($LASTEXITCODE -ne 0) { throw "WinGet startup failed" }
-& "$env:RUNNER_TEMP/winget/cli/winget.exe" validate --manifest "$env:RUNNER_TEMP/distribution-fixtures/winget/manifests/l/Lingyan000/FluxDO/1.0.0"
+& "$env:RUNNER_TEMP/winget/cli/winget.exe" validate --manifest "$env:RUNNER_TEMP/distribution-fixtures/winget/manifests/m/Mokidor/KluxDO/1.0.0"
 if ($LASTEXITCODE -ne 0) { throw "WinGet manifest validation failed" }

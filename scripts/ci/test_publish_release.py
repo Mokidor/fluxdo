@@ -149,7 +149,7 @@ class PublishReleaseTest(unittest.TestCase):
                 archive.writestr(name, content)
             if srcinfo:
                 archive.writestr(
-                    "aur/fluxdo-bin/.SRCINFO",
+                    "aur/kluxdo-bin/.SRCINFO",
                     f"pkgver = {version}\nsha256sums = {hashes['fluxdo-linux-x86_64.deb']}\n",
                 )
         self.write_checksum(MANAGERS)
@@ -170,7 +170,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertTrue(release["prerelease"])
         self.assertEqual(release["make_latest"], "false")
         self.assertEqual(release["tag_name"], "v0.2.31-beta.1")
-        self.assertEqual(release["name"], "FluxDO v0.2.31-beta.1")
+        self.assertEqual(release["name"], "KluxDO v0.2.31-beta.1")
         self.assertEqual(release["body"], "更新说明")
         self.assertEqual({asset["name"] for asset in release["assets"]}, {p.name for p in self.assets.iterdir()})
 
@@ -180,7 +180,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertTrue(self.publish("v0.2.31-beta.10"))
         self.assertEqual(len(self.github.releases), 1)
         self.assertEqual(release["tag_name"], "v0.2.31-beta.10")
-        self.assertEqual(release["name"], "FluxDO v0.2.31-beta.10")
+        self.assertEqual(release["name"], "KluxDO v0.2.31-beta.10")
         self.assertTrue(release["prerelease"])
         self.assertEqual(release["make_latest"], "false")
         self.assertEqual(release["id"], 1)
@@ -190,7 +190,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertEqual(len(self.github.releases), 1)
         self.assertEqual(release["id"], 1)
         self.assertEqual(release["tag_name"], "v0.2.31")
-        self.assertEqual(release["name"], "FluxDO v0.2.31")
+        self.assertEqual(release["name"], "KluxDO v0.2.31")
         self.assertFalse(release["prerelease"])
         self.assertEqual(release["make_latest"], "legacy")
 
@@ -422,25 +422,25 @@ class DynamicRepoScriptsTest(unittest.TestCase):
         }
         default_files = generate_distribution_manifests.manifests("1.0.0", hashes)
         self.assertIn(
-            "winget/manifests/l/Lingyan000/FluxDO/1.0.0/Lingyan000.FluxDO.yaml",
+            "winget/manifests/m/Mokidor/KluxDO/1.0.0/Mokidor.KluxDO.yaml",
             default_files,
         )
         custom_files = generate_distribution_manifests.manifests(
             "1.0.0",
             hashes,
-            repo="Mokidor/fluxdo",
+            repo="CustomOwner/fluxdo",
         )
         self.assertIn(
-            "winget/manifests/m/Mokidor/FluxDO/1.0.0/Mokidor.FluxDO.installer.yaml",
+            "winget/manifests/c/CustomOwner/KluxDO/1.0.0/CustomOwner.KluxDO.installer.yaml",
             custom_files,
         )
         self.assertIn(
-            "https://github.com/Mokidor/fluxdo/releases/download/",
-            custom_files["homebrew/Casks/fluxdo.rb"],
+            "https://github.com/CustomOwner/fluxdo/releases/download/",
+            custom_files["homebrew/Casks/kluxdo.rb"],
         )
         self.assertIn(
-            "url='https://github.com/Mokidor/fluxdo'",
-            custom_files["aur/fluxdo-bin/PKGBUILD"],
+            "url='https://github.com/CustomOwner/fluxdo'",
+            custom_files["aur/kluxdo-bin/PKGBUILD"],
         )
 
     def test_flatpak_dart_defines_encoding(self):

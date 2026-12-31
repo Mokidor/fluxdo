@@ -23,7 +23,7 @@ with open(os.environ['COMMAND_LOG'], 'a') as log:
 if command[:2] == ['openssl', 'rand']:
     print('test-keychain-password')
 if command[:2] == ['security', 'find-identity']:
-    print('1) test-identity "FluxDO Code Signing"')
+    print('1) test-identity "KluxDO Code Signing"')
 """
 
 

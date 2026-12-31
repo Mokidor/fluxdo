@@ -33,9 +33,9 @@ openssl pkcs12 -in "$RUNNER_TEMP/codesign.p12" -passin "pass:$P12_PASSWORD" \
 sudo security add-trusted-cert -d -p codeSign -r trustRoot \
   -k /Library/Keychains/System.keychain "$RUNNER_TEMP/codesign.cer"
 rm -f "$RUNNER_TEMP/codesign.p12"
-security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -q "FluxDO Code Signing"
+security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -q "KluxDO Code Signing"
 # 通过 Local.xcconfig 覆盖签名身份(与本地开发同一机制)
 printf '%s\n' \
-  'FLUXDO_APPLE_CODE_SIGN_IDENTITY_MACOSX = FluxDO Code Signing' \
+  'FLUXDO_APPLE_CODE_SIGN_IDENTITY_MACOSX = KluxDO Code Signing' \
   'FLUXDO_APPLE_CODE_SIGN_STYLE = Manual' \
   'FLUXDO_APPLE_CODE_SIGNING_ALLOWED = YES' > apple/Local.xcconfig

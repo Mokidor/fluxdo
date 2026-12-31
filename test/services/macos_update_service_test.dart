@@ -58,14 +58,14 @@ void main() {
       expect(call.arguments, {
         'githubProxy': '',
         'version': '2.0.0',
-        'repository': 'Mokidor/fluxdo',
+        'repository': 'CustomOwner/fluxdo',
       });
       return true;
     });
     expect(
       await MacOSUpdateService.checkForUpdates(
         '2.0.0',
-        repository: 'Mokidor/fluxdo',
+        repository: 'CustomOwner/fluxdo',
       ),
       isTrue,
     );

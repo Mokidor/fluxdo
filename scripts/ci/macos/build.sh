@@ -3,20 +3,20 @@ set -euo pipefail
 
 version=$1
 arch=$FLUXDO_MACOS_ARCH
-app=build/macos/Build/Products/Release/fluxdo.app
+app=build/macos/Build/Products/Release/KluxDO.app
 defines=(--dart-define="FLUXDO_RELEASE_VERSION=$version")
 if [[ -n "${FLUXDO_UPDATE_REPO:-}" ]]; then
   defines+=(--dart-define="FLUXDO_UPDATE_REPO=${FLUXDO_UPDATE_REPO}")
 fi
 dart tool/flutterw.dart build macos --release --verbose \
   --build-name="${version%%[-+]*}" "${defines[@]}"
-lipo -archs "$app/Contents/MacOS/fluxdo" | grep -qw "$arch"
+lipo -archs "$app/Contents/MacOS/KluxDO" | grep -qw "$arch"
 dart tool/bridge/check_exports.dart macos "$arch" "$app/Contents/Frameworks/libfluxdo_core.dylib"
 codesign --verify --deep --strict "$app"
 # 配了证书就不允许静默回退到临时签名。
 if [[ ${HAS_CODESIGN_CERT:-false} == true ]]; then
   signature=$(codesign -dvv "$app" 2>&1)
-  if [[ "$signature" != *"Authority=FluxDO Code Signing"* || "$signature" == *"flags=0x2(adhoc)"* ]]; then
+  if [[ "$signature" != *"Authority=KluxDO Code Signing"* || "$signature" == *"flags=0x2(adhoc)"* ]]; then
     echo "macOS 应用未使用预期的签名证书" >&2
     exit 1
   fi
@@ -27,7 +27,7 @@ config=$(mktemp ./dmg-config.XXXXXX)
 trap 'rm -f "$config"' EXIT
 cat > "$config" <<JSON
 {
-  "title": "Fluxdo",
+  "title": "KluxDO",
   "contents": [
     { "x": 448, "y": 344, "type": "link", "path": "/Applications" },
     { "x": 192, "y": 344, "type": "file", "path": "$app" }

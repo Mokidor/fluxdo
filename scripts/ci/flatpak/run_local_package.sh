@@ -67,8 +67,8 @@ docker run --rm --privileged \
       --ccache \
       --verbose \
       flatpak_app \
-      flatpak/com.github.lingyan000.fluxdo.yml
-    flatpak build-bundle repo fluxdo-linux-x86_64.flatpak com.github.lingyan000.fluxdo stable
+      flatpak/com.github.mokidor.fluxdo.yml
+    flatpak build-bundle repo fluxdo-linux-x86_64.flatpak com.github.mokidor.fluxdo stable
   '
 
 echo "Flatpak bundle ready:"

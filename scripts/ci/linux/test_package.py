@@ -92,11 +92,11 @@ class LinuxPackageTest(unittest.TestCase):
         unpacked = work / "with spaces"
         subprocess.run(["dpkg-deb", "-x", deb, unpacked], check=True)
         usr = unpacked / "usr"
-        self.assertFalse((usr / "lib/fluxdo/ffmpeg").exists())
+        self.assertFalse((usr / "lib/kluxdo/ffmpeg").exists())
         self.assertTrue((usr / f"share/applications/{APP_ID}.desktop").is_file())
-        self.assertEqual(output("patchelf", "--print-rpath", usr / "bin/fluxdo"), "$ORIGIN/lib")
-        subprocess.run([usr / "bin/fluxdo"], check=True)
-        subprocess.run([usr / "lib/fluxdo/libexec/fluxdo-webview"], check=True)
+        self.assertEqual(output("patchelf", "--print-rpath", usr / "bin/kluxdo"), "$ORIGIN/lib")
+        subprocess.run([usr / "bin/kluxdo"], check=True)
+        subprocess.run([usr / "lib/kluxdo/libexec/fluxdo-webview"], check=True)
 
         for name in installers() - {deb.name, rpm.name}:
             (dist / name).write_bytes(name.encode())
@@ -106,9 +106,9 @@ class LinuxPackageTest(unittest.TestCase):
         ], check=True)
         with zipfile.ZipFile(dist / "fluxdo-package-managers.zip") as archive:
             archive.extractall(work)
-        aur = work / "aur/fluxdo-bin"
+        aur = work / "aur/kluxdo-bin"
         self.assertIn("pkgver = 1.2.3", (aur / ".SRCINFO").read_text())
-        shutil.copyfile(deb, aur / "fluxdo-1.2.3-x86_64.deb")
+        shutil.copyfile(deb, aur / "kluxdo-1.2.3-x86_64.deb")
         subprocess.run(["makepkg", "--nodeps"], cwd=aur, check=True)
         arch, = aur.glob("*.pkg.tar.*")
         for archive in (rpm, arch):

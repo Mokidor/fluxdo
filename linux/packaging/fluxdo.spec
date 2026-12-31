@@ -1,9 +1,9 @@
-Name: fluxdo
+Name: kluxdo
 Version: %{app_version}
 Release: 1
-Summary: Desktop client for the Linux.do community
+Summary: Desktop client for the Linux.do community (KluxDO)
 License: GPL-3.0-only
-URL: https://github.com/Lingyan000/fluxdo
+URL: https://github.com/Mokidor/fluxdo
 Requires: webkitgtk6.0 >= 2.42, /usr/bin/ffmpeg, gstreamer1-plugins-base, gstreamer1-plugins-good
 Suggests: gnome-keyring
 
@@ -11,20 +11,20 @@ Suggests: gnome-keyring
 %global debug_package %{nil}
 %global _build_id_links none
 %global __os_install_post %{nil}
-%global __provides_exclude_from ^/usr/lib/fluxdo/
+%global __provides_exclude_from ^/usr/lib/kluxdo/
 
 %description
-FluxDO is a desktop client for the Linux.do community.
+KluxDO is a desktop client for the Linux.do community.
 
 %install
 mkdir -p "%{buildroot}/usr"
 cp -a "%{app_files}/." "%{buildroot}/usr/"
 
 %files
-/usr/bin/fluxdo
-/usr/lib/fluxdo
+/usr/bin/kluxdo
+/usr/lib/kluxdo
 /usr/share/applications/*.desktop
-/usr/share/doc/fluxdo
+/usr/share/doc/kluxdo
 /usr/share/icons/hicolor/*/apps/*.png
 /usr/share/metainfo/*.xml
 /usr/share/mime/packages/*.xml

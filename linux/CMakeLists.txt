@@ -7,7 +7,7 @@ project(runner LANGUAGES CXX)
 set(BINARY_NAME "fluxdo")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "com.github.lingyan000.fluxdo")
+set(APPLICATION_ID "com.github.mokidor.fluxdo")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -170,7 +170,7 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
 endif()
 
 # Install .desktop file for URL scheme handling
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/runner/com.github.lingyan000.fluxdo.xml"
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/runner/com.github.mokidor.fluxdo.xml"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/share/mime/packages"
   COMPONENT Runtime)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/runner/fluxdo.desktop"

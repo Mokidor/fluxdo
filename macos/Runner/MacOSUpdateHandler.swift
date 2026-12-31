@@ -8,7 +8,7 @@ final class MacOSUpdateHandler: NSObject, SPUUpdaterDelegate {
   private var controller: SPUStandardUpdaterController?
   private var githubProxy = ""
   private var releaseVersion = ""
-  private var repository = "Lingyan000/fluxdo"
+  private var repository = "Mokidor/fluxdo"
 
   func register(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "com.fluxdo/macos_update", binaryMessenger: messenger)
@@ -44,7 +44,7 @@ final class MacOSUpdateHandler: NSObject, SPUUpdaterDelegate {
                        options: .regularExpression) != nil {
         repository = rawRepo
       } else {
-        repository = "Lingyan000/fluxdo"
+        repository = "Mokidor/fluxdo"
       }
       githubProxy = (args?["githubProxy"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       if !githubProxy.isEmpty {

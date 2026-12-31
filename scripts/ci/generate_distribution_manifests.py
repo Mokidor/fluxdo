@@ -11,9 +11,9 @@ import tempfile
 import zipfile
 
 
-DEFAULT_REPO = "Lingyan000/fluxdo"
+DEFAULT_REPO = "Mokidor/fluxdo"
 REPOSITORY = f"https://github.com/{DEFAULT_REPO}"
-PACKAGE_ID = "Lingyan000.FluxDO"
+PACKAGE_ID = "Mokidor.KluxDO"
 SCHEMA_VERSION = "1.28.0"
 AUR_TEMPLATE = Path(__file__).resolve().parents[2] / "linux/packaging/PKGBUILD.in"
 
@@ -31,14 +31,14 @@ def _resolve_repo_identity(repo):
     if "/" not in normalized:
         raise ValueError(f"Invalid repository '{normalized}', expected owner/repo")
     if normalized.lower() == DEFAULT_REPO.lower():
-        return DEFAULT_REPO, REPOSITORY, "Lingyan000", PACKAGE_ID
+        return DEFAULT_REPO, REPOSITORY, "Mokidor", PACKAGE_ID
     owner = normalized.split("/", 1)[0]
-    return normalized, f"https://github.com/{normalized}", owner, f"{owner}.FluxDO"
+    return normalized, f"https://github.com/{normalized}", owner, f"{owner}.KluxDO"
 
 
 def manifests(version, hashes, repo=DEFAULT_REPO):
     _, repository_url, owner, package_id = _resolve_repo_identity(repo)
-    cask = f'''cask "fluxdo" do
+    cask = f'''cask "kluxdo" do
   arch arm: "arm64", intel: "x86_64"
 
   version "{version}"
@@ -46,22 +46,22 @@ def manifests(version, hashes, repo=DEFAULT_REPO):
          intel: "{hashes['fluxdo-macos-x86_64.dmg']}"
 
   url "{repository_url}/releases/download/v#{{version}}/fluxdo-macos-#{{arch}}.dmg"
-  name "FluxDO"
+  name "KluxDO"
   desc "Unofficial Linux.do community client"
   homepage "{repository_url}"
 
   auto_updates true
   depends_on macos: :monterey
 
-  app "fluxdo.app"
+  app "KluxDO.app"
 end
 '''
-    root = f"winget/manifests/{owner[0].lower()}/{owner}/FluxDO/{version}/{package_id}"
+    root = f"winget/manifests/{owner[0].lower()}/{owner}/KluxDO/{version}/{package_id}"
     common = f"PackageIdentifier: {package_id}\nPackageVersion: {json.dumps(version)}\n"
     installer = common + f'''InstallerType: inno
 Scope: user
 UpgradeBehavior: install
-ProductCode: '{{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}}_is1'
+ProductCode: '{{DA061FFC-AF13-4A20-AC23-E8477AAA7B84}}_is1'
 Installers:
 - Architecture: x64
   InstallerUrl: {repository_url}/releases/download/v{version}/fluxdo-windows-x86_64-setup.exe
@@ -70,15 +70,15 @@ ManifestType: installer
 ManifestVersion: {SCHEMA_VERSION}
 '''
     locale = common + f'''PackageLocale: en-US
-Publisher: FluxDO
+Publisher: Mokidor
 PublisherUrl: {repository_url}
 PublisherSupportUrl: {repository_url}/issues
-PackageName: FluxDO
+PackageName: KluxDO
 PackageUrl: {repository_url}
 License: GPL-3.0
 LicenseUrl: {repository_url}/blob/main/LICENSE
 ShortDescription: Unofficial Linux.do community client
-Moniker: fluxdo
+Moniker: kluxdo
 ReleaseNotesUrl: {repository_url}/releases/tag/v{version}
 ManifestType: defaultLocale
 ManifestVersion: {SCHEMA_VERSION}
@@ -89,8 +89,8 @@ ManifestVersion: {SCHEMA_VERSION}
         .replace("@VERSION@", version)
     )
     files = {
-        "aur/fluxdo-bin/PKGBUILD": pkgbuild.replace("@SHA256@", hashes["fluxdo-linux-x86_64.deb"]),
-        "homebrew/Casks/fluxdo.rb": cask,
+        "aur/kluxdo-bin/PKGBUILD": pkgbuild.replace("@SHA256@", hashes["fluxdo-linux-x86_64.deb"]),
+        "homebrew/Casks/kluxdo.rb": cask,
         f"{root}.yaml": common + f"DefaultLocale: en-US\nManifestType: version\nManifestVersion: {SCHEMA_VERSION}\n",
         f"{root}.installer.yaml": installer,
         f"{root}.locale.en-US.yaml": locale,
@@ -106,7 +106,7 @@ ManifestVersion: {SCHEMA_VERSION}
 def validate_manifests(path, version, hashes, repo=DEFAULT_REPO):
     # 正式清单必须指向本次上传的安装包，不能复用旧版本或缺少 AUR 的测试清单。
     expected = manifests(version, hashes, repo=repo)
-    srcinfo = "aur/fluxdo-bin/.SRCINFO"
+    srcinfo = "aur/kluxdo-bin/.SRCINFO"
     with zipfile.ZipFile(path) as archive:
         if sorted(archive.namelist()) != sorted([*expected, srcinfo]):
             raise ValueError("包管理器清单不完整")
@@ -135,8 +135,8 @@ def main():
     files = manifests(args.version, hashes, repo=args.repo)
     if args.aur_srcinfo:
         with tempfile.TemporaryDirectory() as directory:
-            (Path(directory) / "PKGBUILD").write_text(files["aur/fluxdo-bin/PKGBUILD"], encoding="utf-8")
-            files["aur/fluxdo-bin/.SRCINFO"] = subprocess.check_output(
+            (Path(directory) / "PKGBUILD").write_text(files["aur/kluxdo-bin/PKGBUILD"], encoding="utf-8")
+            files["aur/kluxdo-bin/.SRCINFO"] = subprocess.check_output(
                 ["makepkg", "--printsrcinfo"], cwd=directory, text=True,
             )
     output = args.assets / "fluxdo-package-managers.zip"

@@ -12,7 +12,7 @@ from scripts.ci.release import LINUX_ASSET, Version
 
 
 ROOT = Path(__file__).resolve().parents[3]
-APP_ID = "com.github.lingyan000.fluxdo"
+APP_ID = "com.github.mokidor.fluxdo"
 
 
 def package_version(tag):
@@ -30,7 +30,7 @@ def output(*args, **kwargs):
 
 
 def stage_bundle(bundle, root):
-    app = root / "usr/lib/fluxdo"
+    app = root / "usr/lib/kluxdo"
     # 桌面文件安装到系统目录。ffmpeg 由发行版维护，沿用应用的 PATH 查找。
     shutil.copytree(
         bundle, app,
@@ -71,10 +71,10 @@ def stage_bundle(bundle, root):
             target.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         else:
             shutil.copyfile(src, target)
-    (share / "doc/fluxdo").mkdir(parents=True)
-    shutil.copyfile(ROOT / "LICENSE", share / "doc/fluxdo/copyright")
+    (share / "doc/kluxdo").mkdir(parents=True)
+    shutil.copyfile(ROOT / "LICENSE", share / "doc/kluxdo/copyright")
     (root / "usr/bin").mkdir()
-    (root / "usr/bin/fluxdo").symlink_to("../lib/fluxdo/fluxdo")
+    (root / "usr/bin/kluxdo").symlink_to("../lib/kluxdo/fluxdo")
     subprocess.run(["chmod", "-R", "u=rwX,go=rX", root], check=True)
     subprocess.run(["desktop-file-validate", share / f"applications/{APP_ID}.desktop"], check=True)
     subprocess.run(["bash", ROOT / "scripts/ci/linux/check_bundle.sh", app], check=True)
@@ -85,23 +85,23 @@ def build_deb(root, binaries, version, dest):
     work = root.parent.parent
     (root / "DEBIAN").mkdir()
     (root / "DEBIAN").chmod(0o755)
-    (work / "debian/control").write_text("Source: fluxdo\n\nPackage: fluxdo\nArchitecture: any\n")
+    (work / "debian/control").write_text("Source: kluxdo\n\nPackage: kluxdo\nArchitecture: any\n")
     # 还要扫描独立进程和运行时动态加载的库，单独检查主程序会漏掉 WebKitGTK。
     deps = output(
-        "dpkg-shlibdeps", "-O", f"-l{root}/usr/lib/fluxdo/lib", "-xfluxdo",
+        "dpkg-shlibdeps", "-O", f"-l{root}/usr/lib/kluxdo/lib", "-xkluxdo",
         *sorted(binaries), cwd=work,
     ).removeprefix("shlibs:Depends=")
-    control = f"""Package: fluxdo
+    control = f"""Package: kluxdo
 Version: {version}-1
 Architecture: amd64
 Section: net
 Priority: optional
-Maintainer: FluxDO <Lingyan000@users.noreply.github.com>
-Homepage: https://github.com/Lingyan000/fluxdo
+Maintainer: KluxDO <Mokidor@users.noreply.github.com>
+Homepage: https://github.com/Mokidor/fluxdo
 Installed-Size: {output("du", "-sk", root / "usr").split()[0]}
 Depends: {deps}, ffmpeg, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav
 Suggests: gnome-keyring
-Description: Desktop client for the Linux.do community
+Description: Desktop client for the Linux.do community (KluxDO)
 """
     (root / "DEBIAN/control").write_text(control)
     subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", root, dest], check=True)
@@ -126,8 +126,8 @@ def package(bundle, directory, tag):
     version = package_version(tag)
     if output("dpkg", "--print-architecture") != "amd64":
         raise ValueError("Linux 发布构建需要 amd64 主机")
-    with tempfile.TemporaryDirectory(prefix="fluxdo-") as temp:
-        root = Path(temp) / "debian/fluxdo"
+    with tempfile.TemporaryDirectory(prefix="kluxdo-") as temp:
+        root = Path(temp) / "debian/kluxdo"
         binaries = stage_bundle(bundle.resolve(), root)
         deb = Path(temp) / f"{LINUX_ASSET}.deb"
         rpm = Path(temp) / f"{LINUX_ASSET}.rpm"

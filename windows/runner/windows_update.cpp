@@ -13,7 +13,7 @@
 namespace {
 constexpr wchar_t kUninstallKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
-    L"{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}_is1";
+    L"{DA061FFC-AF13-4A20-AC23-E8477AAA7B84}_is1";
 
 std::filesystem::path ApplicationDirectory() {
   std::vector<wchar_t> path(32768);

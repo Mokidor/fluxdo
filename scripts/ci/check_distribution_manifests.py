@@ -39,11 +39,11 @@ def main():
         if invalid.returncode == 0:
             raise ValueError("Prerelease version was accepted")
 
-    pkgbuild = (args.output / "aur/fluxdo-bin/PKGBUILD").read_text(encoding="utf-8")
+    pkgbuild = (args.output / "aur/kluxdo-bin/PKGBUILD").read_text(encoding="utf-8")
     if "pkgver=1.0.0\n" not in pkgbuild or hashes["fluxdo-linux-x86_64.deb"] not in pkgbuild:
         raise ValueError("AUR version or checksum mismatch")
     if args.platform != "Windows":
-        cask = (args.output / "homebrew/Casks/fluxdo.rb").read_text()
+        cask = (args.output / "homebrew/Casks/kluxdo.rb").read_text()
         for architecture in MACOS:
             if hashes[f"fluxdo-macos-{architecture}.dmg"] not in cask:
                 raise ValueError("Cask archive checksum mismatch")
